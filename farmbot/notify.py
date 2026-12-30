@@ -263,7 +263,7 @@ def _desktop(title: str, body: str) -> None:
     if sys.platform != "win32":
         raise OSError("Windows notifications work on Windows only")
     text = body if len(body) <= TOAST_TEXT else body[:TOAST_TEXT - 1] + "…"
-    env = dict(os.environ, COCFARM_TOAST_TITLE=f"COCFARM · {title}", COCFARM_TOAST_TEXT=text)
+    env = dict(os.environ, USE_PS5="1", COCFARM_TOAST_TITLE=f"COCFARM · {title}", COCFARM_TOAST_TEXT=text)
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                            "-Command", TOAST_SCRIPT], env=env, capture_output=True, text=True, timeout=30,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

@@ -61,6 +61,8 @@ def available(folder: Path | None = None, first: str = "") -> list[tuple[str, st
     first (the language Windows is in), then English, then by English name."""
     found = []
     for path in sorted((folder or LOCALES).glob("*.json")):
+        if path.stem.endswith(".extra"):
+            continue
         meta = read(path.stem, folder).get("meta", {})
         found.append((meta.get("code", path.stem), meta.get("name", path.stem), meta.get("native_name", path.stem)))
     return sorted(found, key=lambda lang: (lang[0] != first, lang[0] != ENGLISH, lang[1]))
@@ -154,19 +156,37 @@ class Catalog:
         own = flatten(read(code, folder)) if code != ENGLISH else {}
         self.texts: dict[str, str] = {}
         shapes = []
-        for key, text in english.items():
-            done = own.get(key)
+
+        def add_pair(text: str, done: str, label: str = "") -> None:
             if not done or done == text or text in self.texts:
-                continue
+                return
             if not same_placeholders(text, done):
-                log.debug("The %s text of %s has other placeholders than the English: left in English", code, key)
-                continue
-            # The English's spaces round it, whatever the translation kept (" and " joins words).
+                log.debug("The %s text of %s has other placeholders than the English: left in English", code, label)
+                return
             done = text[:len(text) - len(text.lstrip())] + done.strip() + text[len(text.rstrip()):]
             self.texts[text] = done
             shape = _shape(text)
             if shape is not None:
                 shapes.append((len(PLACEHOLDER.sub("", text)), shape[0], done))
+
+        for key, text in english.items():
+            add_pair(text, own.get(key, ""), key)
+        if code != ENGLISH:
+            extra_path = (folder or LOCALES) / f"{code}.extra.json"
+            if extra_path.is_file():
+                try:
+                    extra = json.loads(extra_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    extra = {}
+                if isinstance(extra, dict):
+                    for text, done in extra.items():
+                        if isinstance(text, str) and isinstance(done, str):
+                            add_pair(text, done, f"extra:{text[:30]}")
+            if code.lower().startswith("zh"):
+                from farmbot import zh_terms
+
+                for text, done in zh_terms.ENTITY_ZH.items():
+                    add_pair(text, done, f"entity:{text}")
         # What's already translated (the window shows it, and hands it back when a widget shows again).
         self.done = set(self.texts.values())
         self.upper = {text.upper(): done.upper() for text, done in self.texts.items()}
@@ -197,6 +217,11 @@ class Catalog:
             done = self.upper.get(inner)
             if done is not None:
                 return text.replace(inner, done, 1)
+        if "\n" in text:
+            lines = [self._tr(line) for line in text.split("\n")]
+            joined = "\n".join(lines)
+            if joined != text:
+                return joined
         capitals = inner.isupper()
         for pattern, any_case, done in self.shapes:
             m = pattern.fullmatch(text) or (any_case.fullmatch(text) if capitals else None)
@@ -205,6 +230,36 @@ class Catalog:
                 values = {k: self._tr(v) for k, v in m.groupdict().items()}
                 out = PLACEHOLDER.sub(lambda p: values.get(p.group(1), p.group(0)), done)
                 return out.upper() if capitals else out
+        if "&&" in text:
+            unesc = self._tr(text.replace("&&", "&"))
+            if unesc != text.replace("&&", "&"):
+                return unesc.replace("&", "&&")
+        for prefix in ("•  ", "  • ", "✓ "):
+            if text.startswith(prefix):
+                rest = self._tr(text[len(prefix):])
+                if rest != text[len(prefix):]:
+                    return prefix + rest
+        m_grp = re.fullmatch(r"([A-Za-z][A-Za-z /&-]*?)\s*\((\d+)\)", inner)
+        if m_grp:
+            head = self._tr(m_grp.group(1))
+            if head != m_grp.group(1):
+                return f"{head} ({m_grp.group(2)})"
+        if not inner.startswith(("http://", "https://")) and re.search(r":\s+", inner):
+            left, right = re.split(r":\s+", inner, 1)
+            t_left, t_right = self._tr(left), self._tr(right)
+            if t_left != left or t_right != right:
+                sep = "：" if self.code.lower().startswith("zh") else ": "
+                return f"{t_left}{sep}{t_right}"
+        if inner[:1].isupper() and inner[1:2].islower():
+            lowered = inner[0].lower() + inner[1:]
+            if lowered in self.texts:
+                return text.replace(inner, self.texts[lowered], 1)
+        if self.code.lower().startswith("zh"):
+            from farmbot import zh_terms
+
+            mapped = zh_terms.zh_dynamic(inner)
+            if mapped != inner:
+                return text.replace(inner, mapped, 1)
         return text
 
 

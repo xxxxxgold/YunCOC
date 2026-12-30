@@ -11,6 +11,7 @@ from qfluentwidgets import (Action, CaptionLabel, FluentIcon as FIF, IconWidget,
                             setCustomStyleSheet, SimpleCardWidget, StrongBodyLabel, SwitchButton, TogglePushButton,
                             TransparentPushButton, TransparentToolButton)
 
+from farmbot import i18n
 from farmbot.guiparts.bindings import _fade, Binding
 from farmbot.guiparts.cards import Wrapping
 from farmbot.guiparts.looks import _muted, _wrapping, pill, RESOURCE_TAGS, tint
@@ -44,13 +45,14 @@ class LevelTile(TogglePushButton):
         self.level: int | None = None
         self.top: int | None = None
         self.maxed = False
-        self.setAccessibleName(name)
+        shown = i18n.tr(name)
+        self.setAccessibleName(shown)
         font = QFont(self.font())
         font.setPixelSize(NAME_PX)
         font.setWeight(QFont.DemiBold)  # (picked, it's bold: room for that)
         small = QFont(font)
         small.setPixelSize(LEVEL_PX)
-        width = max(QFontMetrics(font).horizontalAdvance(name), QFontMetrics(small).horizontalAdvance("Lv 99"))
+        width = max(QFontMetrics(font).horizontalAdvance(shown), QFontMetrics(small).horizontalAdvance("Lv 99"))
         self.setFixedSize(width + 2 * TILE_PAD, TILE_HEIGHT)
 
     def set_level(self, level: int | None, top: int | None, maxed: bool) -> None:
@@ -105,7 +107,7 @@ class LevelTile(TogglePushButton):
             top += level_h - 2
         painter.setFont(font)
         painter.setPen(name_ink)
-        painter.drawText(QRect(pad, top, self.width() - 2 * pad, name_h), Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        painter.drawText(QRect(pad, top, self.width() - 2 * pad, name_h), Qt.AlignLeft | Qt.AlignVCenter, i18n.tr(self.name))
         painter.end()
 
 
@@ -121,11 +123,12 @@ class UnitTile(LevelTile):
         font.setWeight(QFont.DemiBold)
         small = QFont(font)
         small.setPixelSize(LEVEL_PX)
-        width = max(QFontMetrics(font).horizontalAdvance(name), QFontMetrics(small).horizontalAdvance(note))
+        width = max(QFontMetrics(font).horizontalAdvance(i18n.tr(name)),
+                    QFontMetrics(small).horizontalAdvance(i18n.tr(note)))
         self.setFixedSize(width + 2 * TILE_PAD, TILE_HEIGHT)
 
     def level_text(self) -> str:
-        return self.note
+        return i18n.tr(self.note)
 
 
 WAR_MOST = 5  # of a unit for each war base, picked with a click on its count
@@ -178,7 +181,7 @@ def bind_unit_picker(w: ListWidget, units, has_picture: Callable[[str], bool]) -
         w.clear()
         order = [u for name in chosen for u in units if u.name == name] + [u for u in units if u.name not in chosen]
         for unit in order:
-            text = f"{unit.name}  ·  {unit.housing} space" + ("" if has_picture(unit.name) else "  (no picture yet)")
+            text = i18n.tr(f"{unit.name}  ·  {unit.housing} space" + ("" if has_picture(unit.name) else "  (no picture yet)"))
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, unit.name)
             # Ticked by a click anywhere on the row (below), not only on the small box.
@@ -286,15 +289,15 @@ class Picks:
         for i, name in enumerate(chosen, 1):
             done = name in self.done
             short, long = self.busy.get(name, ("", ""))
-            left = "  · maxed" if name in self.maxed else "  · nothing left"
-            item = QListWidgetItem(f"{i}.  {name}" + (left if done else f"  · {short}" if short else ""))
+            left = f"  · {i18n.tr('maxed')}" if name in self.maxed else f"  · {i18n.tr('nothing left')}"
+            item = QListWidgetItem(f"{i}.  {i18n.tr(name)}" + (left if done else f"  · {i18n.tr(short)}" if short else ""))
             item.setData(Qt.UserRole, name)
             item.setSizeHint(QSize(0, ORDER_ROW))
             if done:
                 item.setForeground(QColor(str(MUTED)))
-                item.setToolTip(self.why)
+                item.setToolTip(i18n.tr(self.why))
             elif long:
-                item.setToolTip(long)
+                item.setToolTip(i18n.tr(long))
             order.addItem(item)
             if self.counts is not None:
                 order.setItemWidget(item, count_row(self.counts.get(name),
@@ -525,7 +528,7 @@ class CastleArmies(QWidget):
         for i, entry in enumerate(entries, 1):
             parsed = parse_entry(entry)
             name, count = parsed if parsed else (entry, None)
-            item = QListWidgetItem(f"{i}.  {name}" + ("" if parsed else "  · not a unit"))
+            item = QListWidgetItem(f"{i}.  {i18n.tr(name)}" + ("" if parsed else f"  · {i18n.tr('not a unit')}"))
             item.setData(Qt.UserRole, entry)
             item.setSizeHint(QSize(0, ORDER_ROW))
             lst.addItem(item)
@@ -590,9 +593,9 @@ class CastleArmies(QWidget):
         menu = RoundMenu(parent=self)
         for heading, units in self.groups.items():
             room = {"spell": c.spells, "siege": c.siege}.get(units[0].kind, c.troops) if units else 0
-            sub = RoundMenu(heading if room else f"{heading} (no room at this level)", menu)
+            sub = RoundMenu(i18n.tr(heading) if room else f"{i18n.tr(heading)} ({i18n.tr('no room at this level')})", menu)
             for unit in units:
-                action = Action(f"{unit.name}  ·  {unit.housing} space")
+                action = Action(i18n.tr(f"{unit.name}  ·  {unit.housing} space"))
                 action.setEnabled(bool(room) and unit.name not in had)
                 action.triggered.connect(lambda _=False, n=unit.name: self._add(n))
                 sub.addAction(action)

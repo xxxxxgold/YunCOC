@@ -12,7 +12,7 @@ from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, Editabl
                             IconWidget, LineEdit, ListWidget, PushButton, SegmentedWidget, SimpleCardWidget,
                             StrongBodyLabel, SwitchButton, TogglePushButton, TransparentPushButton)
 
-from farmbot import icons, upgradable
+from farmbot import i18n, icons, upgradable
 from farmbot.commander import TARGET_TEXT
 from farmbot.config import Config
 from farmbot.form import form_values
@@ -805,7 +805,7 @@ class HomeVillageMixin:
         found = advice.recommend(village, path, time.time(),
                                  research_wanted=tuple(self.config.upgrade.research_only or ()))
         self.advice = found
-        lines = [f"<b>{html.escape(t.title)}</b><br><span style='color:{MUTED}'>{html.escape(t.why)}</span>"
+        lines = [f"<b>{html.escape(tr(t.title))}</b><br><span style='color:{MUTED}'>{html.escape(tr(t.why))}</span>"
                  for t in found.tips]
         self.advice_text.setText("<br><br>".join(lines) if lines else
                                  "Nothing stands out: every builder and the Laboratory are busy, and no "
@@ -1033,18 +1033,28 @@ class HomeVillageMixin:
         def summary(names: list[str]) -> str:
             if not names:
                 return f"None picked: {empty[0].lower() + empty[1:]}" if empty else f"None picked: any of the {what}"
-            if counted:  # entries: "1 Super Wizard" → "Super Wizard (1 at most)"
+            is_zh = i18n.current().lower().startswith("zh")
+            if picks.counts is not None:  # entries: "1 Super Wizard" → "Super Wizard (1 at most)"
                 from farmbot.castle import parse_entry
 
                 said = []
                 for entry in names[:4]:
                     name, count = parse_entry(entry) or (entry, None)
-                    said.append(name if count is None else f"{name} ({count} at most)")
+                    disp = tr(name)
+                    said.append(disp if count is None else (f"{disp}（最多 {count} 个）" if is_zh else f"{name} ({count} at most)"))
+                if is_zh:
+                    more = f" 及另外 {len(names) - 4} 项" if len(names) > 4 else ""
+                    return f"已选 {len(names)} 项（按优先顺序）：{'、'.join(said)}{more}"
                 more = f" and {len(names) - 4} more" if len(names) > 4 else ""
                 return f"{len(names)} picked, first to last: {', '.join(said)}{more}"
             open_ = [n for n in names if n not in picks.done]
             if not open_:
                 return f"{len(names)} picked, with nothing left to upgrade of them for now: none upgraded"
+            if is_zh:
+                listed = "、".join(f"{i}. {tr(n)}" for i, n in enumerate(names[:4], 1))
+                more = f" 及另外 {len(names) - 4} 项" if len(names) > 4 else ""
+                gone = f"（其中 {len(names) - len(open_)} 项无可升级）" if len(open_) < len(names) else ""
+                return f"已选 {len(names)} 项（按优先顺序）：{listed}{more}{gone}"
             listed = ", ".join(f"{i}. {n}" for i, n in enumerate(names[:4], 1))
             more = f" and {len(names) - 4} more" if len(names) > 4 else ""
             gone = f" ({len(names) - len(open_)} with nothing left)" if len(open_) < len(names) else ""

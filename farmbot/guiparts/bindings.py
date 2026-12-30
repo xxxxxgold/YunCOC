@@ -240,18 +240,33 @@ def bind_segments(w: SegmentedWidget, keys: list[str] | dict[str, str]) -> Bindi
 def _busy_notes(village, which: str, choices: tuple[str, ...]) -> dict[str, tuple[str, str]]:
     """What's being upgraded of ``choices``, by the village data: name ->
     (a note for its row in the order, a longer one for its tooltip)."""
+    from farmbot import i18n, zh_terms
+
     now = time.time()
     out = {}
+    is_zh = i18n.current().lower().startswith("zh")
     doing = "researching" if which == "research" else "upgrading"
+    doing_zh = "研究" if which == "research" else "升级"
     for name, (n, total, end) in upgradable.busy(village, which, choices, now).items():
-        part = f"{n}/{total}, " if total > 1 else ""
-        if end is None:
-            short, long = f"{part}done by now", f"Done by now: {doing} when the village data was read"
+        if is_zh:
+            part = f"{n}/{total}，" if total > 1 else ""
+            if end is None:
+                short = f"{part}现应已完工"
+                long = f"现应已完工：上次读取村庄数据时正在{doing_zh}"
+            else:
+                at = datetime.fromtimestamp(end)
+                short = f"{part}剩余 {zh_terms.zh_duration(upgradable.time_left(end - now))}"
+                what = f"共 {total} 个中有 {n} 个正在{doing_zh}" if total > 1 else f"正在{doing_zh}"
+                long = f"{what}：首个预计 {zh_terms.zh_date(f'{at:%a %H:%M}')} 完工（按每日一次读取的村庄数据推算）"
         else:
-            at = datetime.fromtimestamp(end)
-            short = f"{part}{upgradable.time_left(end - now)} left"
-            what = f"{n} of {total} {doing}" if total > 1 else doing.capitalize()
-            long = f"{what}: the first done {at:%a %H:%M} (by the village data, read once a day)"
+            part = f"{n}/{total}, " if total > 1 else ""
+            if end is None:
+                short, long = f"{part}done by now", f"Done by now: {doing} when the village data was read"
+            else:
+                at = datetime.fromtimestamp(end)
+                short = f"{part}{upgradable.time_left(end - now)} left"
+                what = f"{n} of {total} {doing}" if total > 1 else doing.capitalize()
+                long = f"{what}: the first done {at:%a %H:%M} (by the village data, read once a day)"
         out[name] = (short, long)
     return out
 

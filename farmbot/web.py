@@ -41,9 +41,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from farmbot import look, webauth, webdata
+from farmbot import i18n, look, webauth, webdata, zh_terms
 
 log = logging.getLogger(__name__)
+
+
+def _is_zh() -> bool:
+    return i18n.current().lower().startswith("zh")
+
+
+def _t(text: str) -> str:
+    return i18n.tr(text) if (_is_zh() and text) else text
+
+
+def _when(text: str) -> str:
+    return zh_terms.zh_date(text) if (_is_zh() and text) else text
+
+
+def _dur(text: str) -> str:
+    return zh_terms.zh_duration(text) if (_is_zh() and text) else text
+
+
+def _ent(text: str) -> str:
+    return zh_terms.zh_entity(text) if (_is_zh() and text) else text
 
 LOOK = 5  # seconds between the page's own looks for what's new
 PICKING = 20  # ...that a mode picker being used holds them back, at most
@@ -335,9 +355,10 @@ def _logo() -> bytes:
 
 
 def _head(title: str, nonce: str) -> str:
-    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+    lang = "zh-CN" if _is_zh() else "en"
+    return (f"<!doctype html><html lang='{lang}'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
-            f"<link rel='icon' href='/logo.png'><title>{title}</title><style nonce='{nonce}'>{STYLE}{CLASSES}</style>")
+            f"<link rel='icon' href='/logo.png'><title>{html.escape(_t(title))}</title><style nonce='{nonce}'>{STYLE}{CLASSES}</style>")
 
 
 def _form(kind: str, farm: dict, token: str, inside: str) -> str:
@@ -351,63 +372,70 @@ def _mode(farm: dict, token: str) -> str:
     """Farm ``farm``'s mode picker (its ``modes``)."""
     if not farm.get("modes"):
         return ""
-    options = "".join(f"<option{' selected' if m == farm.get('mode') else ''}>{html.escape(m)}</option>"
-                      for m in farm["modes"])
-    return _form("mode", farm, token, f"{_icon('PLAY')}<label for='mode{farm['farm']}'>Mode<span class='small soft'>A saved "
-                 "way to play.</span></label><input type='hidden' name='do' value='mode'>"
-                 f"<select id='mode{farm['farm']}' name='mode' aria-label='Mode'>{options}</select>"
-                 "<button class='apply'>Change mode</button>")
+    options = "".join(f"<option value='{html.escape(m)}'{' selected' if m == farm.get('mode') else ''}>"
+                      f"{html.escape(_t(m))}</option>" for m in farm["modes"])
+    return _form("mode", farm, token, f"{_icon('PLAY')}<label for='mode{farm['farm']}'>{html.escape(_t('Mode'))}"
+                 f"<span class='small soft'>{html.escape(_t('A saved way to play.'))}</span></label>"
+                 "<input type='hidden' name='do' value='mode'>"
+                 f"<select id='mode{farm['farm']}' name='mode' aria-label='{html.escape(_t('Mode'))}'>{options}</select>"
+                 f"<button class='apply'>{html.escape(_t('Change mode'))}</button>")
 
 
 def _buttons(farm: dict, token: str) -> str:
     """Farm ``farm``'s buttons (its ``actions``)."""
-    buttons = "".join(f"<button class='{do}' name='do' value='{do}'>{_icon(BUTTON_ICONS[do])}{ACTIONS[do]}</button>"
+    buttons = "".join(f"<button class='{do}' name='do' value='{do}'>{_icon(BUTTON_ICONS[do])}{html.escape(_t(ACTIONS[do]))}</button>"
                       for do in farm.get("actions", []))
     return _form("do", farm, token, buttons) if buttons else ""
 
 
 def _said(farm: dict) -> str:
     """Why what was asked of the farm didn't work."""
-    return f"<div class='lost small'>{html.escape(farm['said'])}</div>" if farm.get("said") else ""
+    return f"<div class='lost small'>{html.escape(_t(farm['said']))}</div>" if farm.get("said") else ""
 
 
 def _own(person: dict, farms: dict[int, dict]) -> dict:
     """What the account is doing and what can be done with it, as one of the snapshot's farms: the farm playing
     it, or (sharing one with other accounts, which it plays one at a time) a Start of its own (``play``)."""
-    name = person["name"]
+    name, zh = person["name"], _is_zh()
     playing = [farms[n] for n in person["playing"] if n in farms]
     if playing:
         return next((f for f in playing if f.get("actions") != ["start"]), playing[0])
     if person["playing"]:
         return {"farm": person["playing"][0], "account": name, "state": "Not open"}
     if not person["also"]:
-        return {"farm": 0, "account": name, "state": "No farm", "detail": "No farm is set to play this account."}
+        return {"farm": 0, "account": name, "state": "No farm",
+                "detail": "尚未为该账号分配挂机实例。" if zh else "No farm is set to play this account."}
     n, now_on = person["also"][0]
-    farm, on = farms.get(n, {}), now_on or "another account"
+    farm, on = farms.get(n, {}), now_on or ("其他账号" if zh else "another account")
     if farm.get("next") == name:
         return {"farm": n, "account": name, "state": "Starting", "play": name,
-                "detail": f"Farm {n} switches to it once it's done with what it's doing on {on}."}
+                "detail": f"实例 {n} 完成当前在 {on} 上的任务后将切换至该账号。" if zh else
+                f"Farm {n} switches to it once it's done with what it's doing on {on}."}
     can = bool(farm.get("actions") and farm.get("switches"))
     return {"farm": n, "account": name, "state": "Not playing", "play": name, "actions": ["start"] if can else [],
-            "detail": f"Farm {n} plays one account at a time and is on {on}."
-                      + (f" Start switches it to {name}." if can else "")}
+            "detail": (f"实例 {n} 一次仅运行一个账号，目前正在运行 {on}。"
+                       + (f"点击“开始”即可切换至 {name}。" if can else "")) if zh else
+                      (f"Farm {n} plays one account at a time and is on {on}."
+                       + (f" Start switches it to {name}." if can else ""))}
 
 
 def _farm(farm: dict, token: str | None) -> str:
-    state, n = str(farm.get("state") or ""), int(farm["farm"])
-    name, detail = farm.get("account") or f"Farm {n}", farm.get("detail")
+    state, n, zh = str(farm.get("state") or ""), int(farm["farm"]), _is_zh()
+    farm_label = f"实例 {n}" if zh else f"Farm {n}"
+    name, detail = farm.get("account") or farm_label, farm.get("detail")
     return (f"<article class='farm {html.escape(state.lower())}' data-farm='{n}' data-key='{html.escape(name)}'>"
             f"<div class='now'><div><div class='who'><span class='name'>{html.escape(name)}</span>"
-            + (f"<span class='chip'>{_cell(state)}</span>" if farm.get("headline") else "")
-            + (f"<span class='small soft'>Farm {n}</span>" if n else "") + "</div>"
-            f"<div class='headline'>{_cell(farm.get('headline') or state)}</div>"
-            + (f"<div class='soft'>{html.escape(detail)}</div>" if detail else "")
+            + (f"<span class='chip'>{_cell(_t(state))}</span>" if farm.get("headline") else "")
+            + (f"<span class='small soft'>{farm_label}</span>" if n else "") + "</div>"
+            f"<div class='headline'>{_cell(_t(farm.get('headline') or state))}</div>"
+            + (f"<div class='soft'>{html.escape(_t(detail))}</div>" if detail else "")
             + f"{_said(farm)}</div></div>{_mode(farm, token) + _buttons(farm, token) if token else ''}</article>")
 
 
 def _lines(people: list[dict], farms: list[dict], token: str | None) -> str:
     """Every account on a line of its own, with its buttons (and, but on a phone, today's loot, what's done
     next and its mode); then the farms that haven't seen an account yet."""
+    zh = _is_zh()
     by = {f["farm"]: f for f in farms}
     lines = [(p, _own(p, by)) for p in people]
     seen = {n for p in people for n in p["playing"]}
@@ -415,49 +443,63 @@ def _lines(people: list[dict], farms: list[dict], token: str | None) -> str:
     rows = ""
     for person, farm in lines:
         n, state = int(farm["farm"]), str(farm.get("state") or "")
-        name = person["name"] if person else farm.get("account") or f"Farm {n}"
+        farm_label = f"实例 {n}" if zh else f"Farm {n}"
+        name = person["name"] if person else farm.get("account") or farm_label
         v = person["village"] if person else None
         jobs = [j for g in v["groups"] for j in g["jobs"]] if v and not v["old"] else []
-        where = ", ".join(filter(None, (f"farm {n}" if n and name != f"Farm {n}" else "", f"TH {v['town_hall']}" if v else "")))
+        where_parts = ((f"实例 {n}" if zh else f"farm {n}") if n and name != farm_label else "",
+                       (f"{v['town_hall']} 本" if zh else f"TH {v['town_hall']}") if v else "")
+        where = ("，" if zh else ", ").join(filter(None, where_parts))
         what = (f"{_face(name)}<span><span class='name'>{html.escape(name)}</span><span class='small soft'>"
-                f"<b>{_cell(state)}</b><span class='wide where'>{', ' + where if where else ''}</span></span></span>")
+                f"<b>{_cell(_t(state))}</b><span class='wide where'>{('，' if zh else ', ') + where if where else ''}</span></span></span>")
         what = f"<a class='whom' {_to(name)}>{what}</a>" if person else f"<span class='whom'>{what}</span>"
         loot = person["loot"] if person else None
         rows += (f"<li class='line {html.escape(state.lower())}' data-farm='{n}' data-key='{html.escape(name)}'>{what}"
                  + "".join(f"<span class='wide n'>{value}</span>" for value in (
                      webdata.short(loot["gold"]) if loot else "", webdata.short(loot["elixir"]) if loot else "",
-                     _cell(min(jobs, key=lambda j: j["ends"])["left"]) if jobs else ""))
+                     _cell(_dur(min(jobs, key=lambda j: j["ends"])["left"])) if jobs else ""))
                  + f"<div class='wide'>{_mode(farm, token) if token else ''}</div>"
                  f"<div>{_buttons(farm, token) if token else ''}</div>{_said(farm)}</li>")
-    return ("<section class='panel lines'><h2 class='sr'>Accounts</h2><div class='line heads wide' aria-hidden='true'><span>Account</span>"
-            "<span class='n'>Gold today</span><span class='n'>Elixir today</span><span class='n'>Next upgrade</span>"
-            f"<span>{'Mode' if token else ''}</span><span></span></div><ul>{rows}</ul></section>")
+    return (f"<section class='panel lines'><h2 class='sr'>{html.escape(_t('Accounts'))}</h2>"
+            f"<div class='line heads wide' aria-hidden='true'><span>{html.escape(_t('Account'))}</span>"
+            f"<span class='n'>{html.escape(_t('Gold today'))}</span><span class='n'>{html.escape(_t('Elixir today'))}</span>"
+            f"<span class='n'>{html.escape(_t('Next upgrade'))}</span>"
+            f"<span>{html.escape(_t('Mode')) if token else ''}</span><span></span></div><ul>{rows}</ul></section>")
 
 
 def _attacks(n: int) -> str:
-    return f"{n:,} attack" + ("" if n == 1 else "s")
+    return f"{n:,} 场进攻" if _is_zh() else (f"{n:,} attack" + ("" if n == 1 else "s"))
 
 
 def _today(loot: dict) -> str:
-    rows = "".join(f"<div class='{kind}'><dt>{name}</dt><dd>{loot[kind]:,}</dd>"
-                   f"<dd class='small soft'>Best day this week {loot['best'][kind]:,}</dd></div>" for kind, name in KINDS)
-    return f"<section class='panel'><h2>Today, {_attacks(loot['attacks'])}</h2><dl class='loot'>{rows}</dl></section>"
+    zh = _is_zh()
+    best = loot["best"]
+    rows = "".join(f"<div class='{kind}'><dt>{html.escape(_t(name))}</dt><dd>{loot[kind]:,}</dd>"
+                   f"<dd class='small soft'>{'本周最高' if zh else 'Best day this week'} {best[kind]:,}</dd></div>"
+                   for kind, name in KINDS)
+    heading = f"今日战绩（{_attacks(loot['attacks'])}）" if zh else f"Today, {_attacks(loot['attacks'])}"
+    return f"<section class='panel'><h2>{heading}</h2><dl class='loot'>{rows}</dl></section>"
 
 
 def _week(days: list[dict], tiles: list) -> str:
     """Each resource's week over its own bars, as on the app's History page, and how it went under them."""
+    zh = _is_zh()
     columns = ""
     for kind, name in KINDS:
         top = max((d[kind] for d in days), default=0) or 1
-        bars = "".join(f"<div title='{html.escape(d['day'])}: {d[kind]:,}'><div class='room'>"
-                       f"<i class='h{100 * d[kind] / top:.0f}'></i></div>"
-                       f"<span class='small soft'>{html.escape(d['day'][:1])}<span class='rest'>{html.escape(d['day'][1:])}</span></span></div>"
-                       for d in days)
-        columns += (f"<div class='{kind}'><dt>{name}</dt><dd>{sum(d[kind] for d in days):,}</dd>"
+        bars = ""
+        for d in days:
+            day_disp = _when(d["day"])
+            axis = (f"<span class='rest'>{html.escape(day_disp[:-1])}</span>{html.escape(day_disp[-1:])}" if zh
+                    else f"{html.escape(day_disp[:1])}<span class='rest'>{html.escape(day_disp[1:])}</span>")
+            bars += (f"<div title='{html.escape(day_disp)}: {d[kind]:,}'><div class='room'>"
+                     f"<i class='h{100 * d[kind] / top:.0f}'></i></div>"
+                     f"<span class='small soft'>{axis}</span></div>")
+        columns += (f"<div class='{kind}'><dt>{html.escape(_t(name))}</dt><dd>{sum(d[kind] for d in days):,}</dd>"
                     f"<dd class='bars'>{bars}</dd></div>")
-    facts = "".join(f"<div><span class='small soft'>{html.escape(label)}</span><strong>{_cell(value)}</strong>"
-                    f"<span class='small soft'>{html.escape(note or '')}</span></div>" for label, value, note in tiles)
-    return (f"<section class='panel history'><h2>Last 7 days</h2><dl class='loot'>{columns}</dl>"
+    facts = "".join(f"<div><span class='small soft'>{html.escape(_t(label))}</span><strong>{_cell(value)}</strong>"
+                    f"<span class='small soft'>{html.escape(_t(note or ''))}</span></div>" for label, value, note in tiles)
+    return (f"<section class='panel history'><h2>{html.escape(_t('Last 7 days'))}</h2><dl class='loot'>{columns}</dl>"
             + (f"<div class='facts'>{facts}</div>" if facts else "") + "</section>")
 
 
@@ -486,34 +528,49 @@ def _next(village: dict) -> str:
     if village["old"]:
         return ""
     jobs = [(g["jobs"][0]["name"], g["jobs"][0]["left"], g["jobs"][0]["ends"]) for g in village["groups"] if g["jobs"]]
-    return "{0} in {1}".format(*min(jobs, key=lambda j: j[2])) if jobs else ""
+    if not jobs:
+        return ""
+    name, left, _ = min(jobs, key=lambda j: j[2])
+    return f"{_ent(name)}（剩余 {_dur(left)}）" if _is_zh() else f"{name} in {left}"
 
 
 def _builders(village: dict) -> str:
     """"4 of 6", of the home village's builders."""
     home = next((g for g in village["groups"] if g["of"]), None)
-    return f"{home['busy']} of {home['of']}" if home and not village["old"] else ""
+    if not home or village["old"]:
+        return ""
+    return f"{home['busy']}/{home['of']}" if _is_zh() else f"{home['busy']} of {home['of']}"
 
 
 def _pairs(pairs: list[tuple[str, object]]) -> str:
-    return "<dl class='pairs'>" + "".join(f"<div><dt>{name}</dt><dd>{_cell(value)}</dd></div>"
+    return "<dl class='pairs'>" + "".join(f"<div><dt>{html.escape(_t(name))}</dt><dd>{_cell(value)}</dd></div>"
                                           for name, value in pairs) + "</dl>"
 
 
 def _on(person: dict) -> str:
     """Which farm plays the account, or has it in turn with others."""
+    zh = _is_zh()
     if person["playing"]:
-        return f", on farm {person['playing'][0]}"
-    return f", shares farm {person['also'][0][0]}" if person["also"] else ""
+        return f"，实例 {person['playing'][0]}" if zh else f", on farm {person['playing'][0]}"
+    if person["also"]:
+        return f"，共用实例 {person['also'][0][0]}" if zh else f", shares farm {person['also'][0][0]}"
+    return ""
 
 
 def _work_lines(people: list[dict]) -> str:
     """Every account's builders in short, a line each (a phone's Builders page): tapped, the account's own open."""
+    zh = _is_zh()
     rows = ""
     for p in people:
         v = p["village"]
         busy, soon = (_builders(v), _next(v)) if v else ("", "")
-        short = f"{busy} builders busy" if busy else f"Last read {v['read'].split(',')[0]}" if v else "Village not read yet"
+        if busy:
+            short = f"{busy} 名工人忙碌" if zh else f"{busy} builders busy"
+        elif v:
+            read_day = _when(v["read"].split(",")[0])
+            short = f"上次读取 {read_day}" if zh else f"Last read {read_day}"
+        else:
+            short = _t("Village not read yet")
         rows += (f"<li class='line'><a class='whom' {_to(p['name'])}>{_face(p['name'])}<span><span class='name'>"
                  f"{html.escape(p['name'])}</span><span class='small soft'>{html.escape(short)}</span>"
                  + (f"<span class='small soft'>{html.escape(soon)}</span>" if soon else "") + "</span></a></li>")
@@ -521,53 +578,60 @@ def _work_lines(people: list[dict]) -> str:
 
 
 def _job(job: dict) -> str:
-    return (f"<li><b>{html.escape(job['name'])}</b><b>{html.escape(job['left'])}</b>"
-            f"<span class='small soft'>{'To level ' + str(job['to']) if job['to'] else ''}</span>"
-            f"<span class='small soft'>{html.escape(job['done'])}</span></li>")
+    zh = _is_zh()
+    to_text = (f"升至 {job['to']} 级" if zh else f"To level {job['to']}") if job["to"] else ""
+    return (f"<li><b>{html.escape(_ent(job['name']))}</b><b>{html.escape(_dur(job['left']))}</b>"
+            f"<span class='small soft'>{html.escape(to_text)}</span>"
+            f"<span class='small soft'>{html.escape(_when(job['done']))}</span></li>")
 
 
 def _group(group: dict, old: bool) -> str:
     """A village's builders, or a laboratory: how many are busy, then what each is on."""
+    zh = _is_zh()
     busy, of = group["busy"], 0 if old else group["of"]  # (an old reading doesn't tell who's busy by now)
-    count = f"<span class='soft'>{busy} of {of} busy</span>" if of else ""
+    count = (f"<span class='soft'>{busy}/{of} 忙碌</span>" if zh else f"<span class='soft'>{busy} of {of} busy</span>") if of else ""
     pips = "<div class='pips' aria-hidden='true'>" + "".join(
         f"<i{' class=on' if i < busy else ''}></i>" for i in range(of)) + "</div>" if of else ""
     rows = "".join(map(_job, group["jobs"]))
     free = of - busy
     if of and free:
-        rows += f"<li><span class='soft'>{free} builder{'' if free == 1 else 's'} free</span></li>"
+        free_txt = f"{free} 名工人空闲" if zh else f"{free} builder{'' if free == 1 else 's'} free"
+        rows += f"<li><span class='soft'>{free_txt}</span></li>"
     elif not rows:
-        rows = f"<li><span class='soft'>{'Nothing known to be under way' if old else 'Nothing under way'}</span></li>"
-    return (f"<section class='panel'><div class='head'><h2>{html.escape(group['title'])}</h2>{count}</div>{pips}"
+        rows = f"<li><span class='soft'>{html.escape(_t('Nothing known to be under way' if old else 'Nothing under way'))}</span></li>"
+    return (f"<section class='panel'><div class='head'><h2>{html.escape(_t(group['title']))}</h2>{count}</div>{pips}"
             f"<ul class='jobs'>{rows}</ul></section>")
 
 
 def _account(person: dict) -> str:
     """An account on the one-screen page: what's being built, soonest done first."""
-    v = person["village"]
-    where = (f"Town Hall {v['town_hall']}" if v else "Village not read yet") + _on(person)
+    zh, v = _is_zh(), person["village"]
+    where = ((f"{v['town_hall']} 本" if zh else f"Town Hall {v['town_hall']}") if v else _t("Village not read yet")) + _on(person)
     busy = _builders(v) if v else ""
     jobs = sorted((j for g in v["groups"] for j in g["jobs"]), key=lambda j: j["ends"]) if v else []
     if jobs:
         rows = "".join(map(_job, jobs))
     else:
-        rows = ("<li><span class='soft'>" + ("Read once a farm plays it" if not v else
-                f"Last read {html.escape(v['read'].split(',')[0])}" if v["old"] else "Nothing under way") + "</span></li>")
+        empty_msg = (_t("Read once a farm plays it") if not v else
+                     (f"上次读取 {html.escape(_when(v['read'].split(',')[0]))}" if zh else f"Last read {html.escape(v['read'].split(',')[0])}")
+                     if v["old"] else _t("Nothing under way"))
+        rows = f"<li><span class='soft'>{empty_msg}</span></li>"
+    busy_html = (f"<span class='small soft'>{busy} 名工人忙碌</span>" if zh else f"<span class='small soft'>{busy} builders busy</span>") if busy else ""
     return (f"<a class='panel account wide{'' if jobs else ' quiet'}' {_to(person['name'])}><div class='top'>{_face(person['name'])}<div>"
             f"<div class='name'>{html.escape(person['name'])}</div><div class='small soft'>{where}</div></div>"
-            + (f"<span class='small soft'>{busy} builders busy</span>" if busy else "")
-            + f"</div><ul class='jobs'>{rows}</ul></a>")
+            + busy_html + f"</div><ul class='jobs'>{rows}</ul></a>")
 
 
 def _bob(v: dict) -> str:
     """How far the 6th builder is, while it's being worked toward."""
     if not v["bob"]:
         return ""
-    done = v["bob"]["done"]
-    return (f"<section class='panel bob'><div class='head'><h2>Unlock B.O.B, the 6th builder</h2><span class='soft'>{done} of 4 "
-            "done</span></div><div class='pips' aria-hidden='true'>"
+    zh, done = _is_zh(), v["bob"]["done"]
+    done_txt = f"已完成 {done}/4" if zh else f"{done} of 4 done"
+    return (f"<section class='panel bob'><div class='head'><h2>{html.escape(_t('Unlock B.O.B, the 6th builder'))}</h2>"
+            f"<span class='soft'>{done_txt}</span></div><div class='pips' aria-hidden='true'>"
             + "".join(f"<i{' class=on' if i < done else ''}></i>" for i in range(4)) + "</div>"
-            + _pairs([(name, f"{min(have, need)} of {need}") for name, have, need in v["bob"]["tasks"]]) + "</section>")
+            + _pairs([(name, f"{min(have, need)}/{need}" if zh else f"{min(have, need)} of {need}") for name, have, need in v["bob"]["tasks"]]) + "</section>")
 
 
 def _extras(v: dict, sheets: bool) -> str:
@@ -575,32 +639,35 @@ def _extras(v: dict, sheets: bool) -> str:
     B.O.B is), or (``sheets``) that open over the page, a button each."""
     out = ""
     if v["heroes"]:
-        out += ("<section class='panel'><h2>Heroes</h2><div class='levels'>" + "".join(
-            f"<span>{html.escape(name)}<b>{level}</b></span>" for name, level in v["heroes"]) + "</div></section>")
+        out += (f"<section class='panel'><h2>{html.escape(_t('Heroes'))}</h2><div class='levels'>" + "".join(
+            f"<span>{html.escape(_ent(name))}<b>{level}</b></span>" for name, level in v["heroes"]) + "</div></section>")
     if not sheets:
         out += _bob(v)
-    lists = [(title, len(rows), "<dl class='holds'>" + "".join(
-        f"<div><dt>{html.escape(name)}</dt><dd class='soft'>{html.escape(detail)}</dd></div>" for name, detail in rows)
+    lists = [(title, _t(title), len(rows), "<dl class='holds'>" + "".join(
+        f"<div><dt>{html.escape(_ent(name))}</dt><dd class='soft'>{html.escape(_t(detail))}</dd></div>" for name, detail in rows)
         + "</dl>") for title, rows in v["holds"]]
     if lists and sheets:
         out += "<div class='more'>" + "".join(
-            f"<button popovertarget='all-{title}'>{title} ({n})</button>" for title, n, _ in lists) + "</div>" + "".join(
-            f"<div class='sheet' popover id='all-{title}'><h2>{title}</h2>{inside}</div>" for title, _, inside in lists)
+            f"<button popovertarget='all-{html.escape(raw)}'>{html.escape(disp)} ({n})</button>" for raw, disp, n, _ in lists) + "</div>" + "".join(
+            f"<div class='sheet' popover id='all-{html.escape(raw)}'><h2>{html.escape(disp)}</h2>{inside}</div>" for raw, disp, _, inside in lists)
     elif lists:
-        out += "<section class='panel'><h2>In the village</h2>" + "".join(
-            f"<details data-of='{title}'><summary>{title} ({n})</summary>{inside}</details>"
-            for title, n, inside in lists) + "</section>"
+        out += f"<section class='panel'><h2>{html.escape(_t('In the village'))}</h2>" + "".join(
+            f"<details data-of='{html.escape(raw)}'><summary>{html.escape(disp)} ({n})</summary>{inside}</details>"
+            for raw, disp, n, inside in lists) + "</section>"
     return out
 
 
 def _village(person: dict) -> str:
     """An account's builders and laboratories."""
-    v = person["village"]
+    zh, v = _is_zh(), person["village"]
     if v is None:
-        return ("<p class='soft'>This village hasn't been read yet. COCFARM reads it in the game once a day while a farm "
+        return ("<p class='soft'>尚未读取该村庄数据。挂机运行该账号期间，COCFARM 每天会自动在游戏内读取一次。</p>" if zh else
+                "<p class='soft'>This village hasn't been read yet. COCFARM reads it in the game once a day while a farm "
                 "plays the account.</p>")
-    note = (f"<p class='note'>Read {html.escape(v['read']) or 'a while ago'}, so this may be out of date. It's read "
-            "again when a farm plays this account.</p>" if v["old"] else "")
+    read_str = html.escape(_when(v["read"]))
+    note = ((f"<p class='note'>读取时间：{read_str or '较早以前'}，当前进度可能已有变化；下次挂机运行该账号时会自动刷新。</p>" if zh else
+             f"<p class='note'>Read {read_str or 'a while ago'}, so this may be out of date. It's read "
+             "again when a farm plays this account.</p>") if v["old"] else "")
     return note + "<div class='work'>" + "".join(_group(g, v["old"]) for g in v["groups"]) + "</div>"
 
 
@@ -613,19 +680,21 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
     screen, side by side (``wide`` parts); on a phone it's pages, with tabs
     along the bottom (``phone`` parts). ``nonce`` marks its own style and script as
     the only ones to run."""
+    zh = _is_zh()
     people = snap.get("people", [])
     person = next((p for p in people if p["name"] == account), None)
     shown = person or snap  # what's earned: the account's, or everyone's
     farms = snap.get("farms", [])
     several = person is None and len(people) > 1
-    links = "".join(f"<a href='#{page}' title='{name}'>{_icon(icon)}<span>{name}</span></a>" for page, name, icon in PAGES)
-    who = "<div class='people' role='navigation' aria-label='Accounts'>" + "".join(
+    links = "".join(f"<a href='#{page}' title='{html.escape(_t(name))}'>{_icon(icon)}<span>{html.escape(_t(name))}</span></a>"
+                    for page, name, icon in PAGES)
+    who = f"<div class='people' role='navigation' aria-label='{html.escape(_t('Accounts'))}'>" + "".join(
         f"<a {_to(name)}{' aria-current=true' if name == (person['name'] if person else '') else ''}>"
-        f"{_face(name) if name else ''}{html.escape(name) or 'All accounts'}</a>"
+        f"{_face(name) if name else ''}{html.escape(name) or html.escape(_t('All accounts'))}</a>"
         for name in ["", *(p["name"] for p in people)]) + "</div>" if len(people) > 1 else ""
 
-    def page(name: str, about: str, inside: str) -> str:
-        return f"<section id='{name.lower()}'><div class='title'><h1>{name}</h1><p class='soft'>{about}</p></div>{inside}</section>"
+    def page(key: str, title: str, about: str, inside: str) -> str:
+        return f"<section id='{key}'><div class='title'><h1>{html.escape(title)}</h1><p class='soft'>{about}</p></div>{inside}</section>"
 
     key = token if control else None
     if several:
@@ -635,7 +704,7 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
     else:
         cards = [_own(person, {f["farm"]: f for f in farms})] if person else farms
         dashboard = (f"<div class='farms{' one' if len(cards) == 1 else ' many' if len(cards) > 2 else ''}'>"
-                     + "".join(_farm(f, key) for f in cards) + "</div>") if cards else "<p>No farm is open.</p>"
+                     + "".join(_farm(f, key) for f in cards) + "</div>") if cards else f"<p>{html.escape(_t('No farm is open.'))}</p>"
         if shown.get("loot"):
             dashboard += _today(shown["loot"])
     one = person or (people[0] if len(people) == 1 else None)
@@ -645,67 +714,83 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
         dashboard += f"<div class='phone'>{_village(person)}</div>"
 
     recent, accounts = shown.get("recent", []), [] if person else snap.get("accounts", [])
-    history = _week(shown.get("days", []), shown.get("tiles", [])) if recent else \
-        "<p class='soft'>No attacks yet. Once COCFARM has made some, the loot of each day and every attack show here.</p>"
+    no_attacks = ("暂无进攻记录。挂机打过几场后，每日战利品与详细战绩会显示在这里。" if zh else
+                  "No attacks yet. Once COCFARM has made some, the loot of each day and every attack show here.")
+    history = _week(shown.get("days", []), shown.get("tiles", [])) if recent else f"<p class='soft'>{no_attacks}</p>"
     if len(accounts) >= 2:
-        history += "<section class='panel phone'><h2>Accounts side by side, last 7 days</h2>" + _table(
-            ["Account", "Attacks", "Won", "Stars", "Damage", "Searched", "Gold + elixir/h", "Dark/h"],
+        history += f"<section class='panel phone'><h2>{html.escape(_t('Accounts side by side, last 7 days'))}</h2>" + _table(
+            [_t(h) for h in ("Account", "Attacks", "Won", "Stars", "Damage", "Searched", "Gold + elixir/h", "Dark/h")],
             [[a["account"], a["attacks"], a["won"], a["stars"], a["damage"], a["searches"], a["per_hour"],
               a["dark_per_hour"]] for a in accounts]) + "</section>"
     if recent:
         of = 0 if person else 1  # (one account's own don't say whose)
-        history += f"<section class='panel latest'><h2>Latest attacks</h2><div class='{'of' if of else 'own'}'>" + _table(
-            ["Time", *["Account"] * of, "Stars", "Gold", "Elixir", "Dark"],
-            [[r["time"], *[r["account"]] * of, r["stars"], r["gold"], r["elixir"], r["dark"]] for r in recent],
+        history += f"<section class='panel latest'><h2>{html.escape(_t('Latest attacks'))}</h2><div class='{'of' if of else 'own'}'>" + _table(
+            [_t(h) for h in ("Time", *["Account"] * of, "Stars", "Gold", "Elixir", "Dark")],
+            [[_when(r["time"]), *[r["account"]] * of, r["stars"], r["gold"], r["elixir"], r["dark"]] for r in recent],
             1 + of) + "</div></section>"
 
     if one:
         v = one["village"]
         work = _village(one) + (f"<div class='wide'>{_bob(v)}</div><div class='phone'>{_extras(v, False)}</div>" if v else "")
     else:
-        work = _work_lines(people) if people else \
-            "<p class='soft'>Nothing to show yet. Accounts show here once a farm has played them.</p>"
+        empty_work = ("暂无可展示内容。账号运行挂机后将在此显示。" if zh else
+                      "Nothing to show yet. Accounts show here once a farm has played them.")
+        work = _work_lines(people) if people else f"<p class='soft'>{empty_work}</p>"
     out = (f"<form method='post' action='/out'><input type='hidden' name='token' value='{html.escape(token)}'>"
-           f"<button title='Sign out'>{_icon('CANCEL')}<span>Sign out</span></button></form>" if token and leave else "")
-    of = f" of {html.escape(person['name'])}" if person else ""
+           f"<button title='{html.escape(_t('Sign out'))}'>{_icon('CANCEL')}<span>{html.escape(_t('Sign out'))}</span></button></form>"
+           if token and leave else "")
+    pname = html.escape(person["name"]) if person else ""
+    d_about = (f"{pname or 'COCFARM'} 的实时运行状态与今日收益。" if zh else
+               f"What {pname or 'COCFARM'} is doing right now, and what it has earned.")
+    h_about = ((f"{pname} 的战利品与每场进攻记录。" if person else "COCFARM 的历史收益与每场进攻记录。") if zh else
+               (f"The loot and every attack of {pname}." if person else "What COCFARM has earned, and every attack it made."))
+    b_about = ((f"{pname} 村庄正在升级和研究的项目及剩余时间。" if person else "当前正在升级和研究的项目及剩余时间。") if zh else
+               (f"What's being built and researched in {pname}'s village, and when it's done." if person else
+                "What's being built and researched, and when it's done."))
     main = "".join((
-        who, page("Dashboard", f"What {html.escape(person['name']) if person else 'COCFARM'} is doing right now, and what it "
-                               "has earned.", dashboard),
-        page("History", f"The loot and every attack{of}." if person else "What COCFARM has earned, and every attack it made.",
-             history),
-        page("Builders", f"What's being built and researched in {html.escape(person['name'])}'s village, and when it's done." if person else
-             "What's being built and researched, and when it's done.", work)))
+        who, page("dashboard", _t("Dashboard"), d_about, dashboard),
+        page("history", _t("History"), h_about, history),
+        page("builders", _t("Builders"), b_about, work)))
+    updated = html.escape(_when(snap.get("updated", "")))
+    updated_txt = f"更新于 {updated}" if zh else f"Updated {updated}"
+    script = (SCRIPT.replace("LOOK", str(LOOK)).replace("PICKING", str(PICKING))
+              .replace('"Can\'t reach COCFARM. Trying again."', json.dumps(_t("Can't reach COCFARM. Trying again."))))
     return "".join((
         _head("COCFARM", nonce), f"<noscript><meta http-equiv='refresh' content='{REFRESH}'></noscript></head><body>",
         "<header class='bar'><img src='/logo.png' alt=''><strong>COCFARM</strong>",
-        f"<span id='when' class='small soft'>Updated {html.escape(snap.get('updated', ''))}</span></header>",
+        f"<span id='when' class='small soft'>{updated_txt}</span></header>",
         f"<div class='shell' data-page='dashboard'><nav aria-label='Pages'>{links}{out}</nav>",
         # (what the page's own looks compare: the browser rewrites the rest)
         f"<main class='{'all' if several else 'only'}' data-is='{hashlib.sha256(main.encode()).hexdigest()[:16]}'>{main}</main></div><script nonce='{nonce}'>",
-        SCRIPT.replace("LOOK", str(LOOK)).replace("PICKING", str(PICKING)), "</script></body></html>"))
+        script, "</script></body></html>"))
 
 
 def sign_in_page(nonce: str, problem: str = "") -> str:
     """Asks for the PIN. It says nothing about the farms, nor the version."""
+    zh = _is_zh()
     if problem:
         problem = f"<p class='lost' role='alert'>{html.escape(problem)}</p>"
+    forgot = ("忘记 PIN 码？在电脑端打开 COCFARM，依次进入 <b>设置</b> → <b>应用</b> → <b>PIN 与设备</b> 重新设置即可。" if zh else
+              "Forgot it? In COCFARM on the PC, open <b>Settings</b>, <b>App</b>, <b>PIN and devices</b> and set a new one.")
     return (f"{_head('Sign in', nonce)}</head><body class='door'><main class='panel sign'><img src='/logo.png' alt=''>"
-            f"<h1>Sign in to COCFARM</h1><p class='soft'>Type your PIN.</p>{problem}"
+            f"<h1>{html.escape(_t('Sign in to COCFARM'))}</h1><p class='soft'>{html.escape(_t('Type your PIN.'))}</p>{problem}"
             "<form method='post' action='/in'><input name='pin' type='password' aria-label='PIN' "
             f"inputmode='numeric' autocomplete='current-password' maxlength='{webauth.PIN_LENGTH[1]}' required autofocus>"
-            "<button class='start'>Sign in</button></form><p class='soft help'>Forgot it? In COCFARM on the PC, open "
-            "<b>Settings</b>, <b>App</b>, <b>PIN and devices</b> and set a new one.</p></main></body></html>")
+            f"<button class='start'>{html.escape(_t('Sign in'))}</button></form><p class='soft help'>{forgot}</p></main></body></html>")
 
 
 def _refused(devices: webauth.Devices, address: str) -> str:
     """Why the PIN from ``address`` wasn't taken."""
+    zh = _is_zh()
     if devices.locked:
-        return ("Too many wrong PINs, so nobody can sign in now. In COCFARM on the PC, open Settings, App, "
+        return ("错误次数过多，已暂时锁定登录。请在电脑端 COCFARM 打开“设置 → 应用 → PIN 与设备”重新允许登录。" if zh else
+                "Too many wrong PINs, so nobody can sign in now. In COCFARM on the PC, open Settings, App, "
                 "PIN and devices and allow it again.")
     if wait := devices.wait(address):
         minutes = -(-wait // 60)
-        return f"Too many wrong PINs. Try again in {minutes} minute{'s' if minutes > 1 else ''}."
-    return "Wrong PIN."
+        return (f"PIN 码连续输错次数过多，请在 {minutes} 分钟后重试。" if zh else
+                f"Too many wrong PINs. Try again in {minutes} minute{'s' if minutes > 1 else ''}.")
+    return _t("Wrong PIN.")
 
 
 class _Server(ThreadingHTTPServer):

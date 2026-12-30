@@ -25,6 +25,7 @@ never changed: what's shared is the blocked copy.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -204,6 +205,7 @@ def read_text(image: np.ndarray, zoom: float) -> list[tuple[Rect, str]] | None:
             out = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                  str(OCR_LINES), str(path)],
+                env=dict(os.environ, USE_PS5="1"),
                 capture_output=True, timeout=OCR_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.TimeoutExpired):
             return None

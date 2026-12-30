@@ -1202,7 +1202,7 @@ class FarmsPage(Page):
                               and instances.same_instance(c.device(source), source)), None)
                 text = (f"{emulator.name}: a copy of "
                         f"{_instance_name(named) if named else instances.describe(source)}")
-            new = Action(FIF.COPY, text)
+            new = Action(FIF.COPY, tr(text))
             new.setEnabled(not self.hub.creating)
             new.triggered.connect(lambda _=False, e=emulator: self.hub.create_farm(e))
             self.add_menu.addAction(new)

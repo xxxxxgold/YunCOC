@@ -148,7 +148,17 @@ class _Read:
                           ctypes.c_uint32(pixels.nbytes), ctypes.c_void_p(pixels.ctypes.data))
         bitmap = self.get(self.factory("Windows.Graphics.Imaging.SoftwareBitmap"), 10, buffer, ctypes.c_int(_BGRA8),
                           ctypes.c_int(w), ctypes.c_int(h), ctypes.c_int(_PREMULTIPLIED))
-        engine = self.get(self.factory("Windows.Media.Ocr.OcrEngine"), 10)
+        ocr_factory = self.factory("Windows.Media.Ocr.OcrEngine")
+        engine = None
+        for lang in _items(self, self.get(ocr_factory, 7)):
+            if self.text(lang, 6).lower().startswith("en"):
+                try:
+                    engine = self.get(ocr_factory, 9, lang)
+                    break
+                except OSError:
+                    pass
+        if engine is None:
+            engine = self.get(ocr_factory, 10)
         return self.finished(self.get(engine, 6, bitmap), deadline)
 
 

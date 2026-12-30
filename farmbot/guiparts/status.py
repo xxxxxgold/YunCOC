@@ -325,7 +325,13 @@ class StatusMixin:
             self.gained_value[key].setText(_short(value))
 
     def _append_log(self, level: int, line: str, links=()) -> None:
+        from farmbot import i18n
+
         colour = BAD if level >= logging.ERROR else WARN if level >= logging.WARNING else GOOD if "→ attack" in line else TEXT
+        if i18n.current().lower().startswith("zh"):
+            from farmbot.zh_log import translate_log
+
+            line, links = translate_log(line, links)
         self.log_view.appendHtml(f'<span style="color:{colour}; font-family: Consolas, monospace;">'
                                  f'{linked_log_line(line, links)}</span>')
         if level >= logging.ERROR:
