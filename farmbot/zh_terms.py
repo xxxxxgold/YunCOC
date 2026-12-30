@@ -340,7 +340,7 @@ def zh_date(text: str) -> str:
     if text in _WEEKDAYS:
         return _WEEKDAYS[text]
     out = re.sub(
-        r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:, (\d{2}:\d{2}))?\b",
+        r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)(?:, (\d{2}:\d{2}(?::\d{2})?))?\b",
         lambda m: f"{_MONTHS[m.group(3)]}月{int(m.group(2))}日（{_WEEKDAYS[m.group(1)]}）"
                   + (f" {m.group(4)}" if m.group(4) else ""),
         text,
@@ -516,6 +516,30 @@ def zh_dynamic(text: str) -> str:
     m = re.fullmatch(r"Gained gold (.+?) · elixir (.+?) · dark (.+)", s)
     if m:
         return f"实得 金币 {m.group(1)} · 圣水 {m.group(2)} · 黑油 {m.group(3)}"
+    m = re.fullmatch(r"(.+?)  · required", s)
+    if m:
+        return f"{m.group(1)} · 必需"
+    if s.startswith("Blocked: ") or s.startswith("Nothing is blocked."):
+        parts = s
+        rep = (
+            ("Nothing is blocked.", "尚未遮挡任何隐私区域。"),
+            ("Blocked: ", "已自动打码："),
+            ("the name and clan at the top left", "左上角玩家名与部落名"),
+            ("the war's clan and player names", "部落战双方部落与玩家名"),
+            ("clan chat", "部落聊天记录"),
+            ("the Clan Castle", "部落城堡标识"),
+            ("The Clan Castle wasn't found: if it shows, drag a box over it before sharing.",
+             "未自动识别到部落城堡：如画面中露出，分享前请手动拖框遮挡。"),
+            ("You took the box off ", "你移除了以下区域的遮挡框："),
+            (": it will show.", "（分享时将会露出）。"),
+        )
+        for old, new in rep:
+            parts = parts.replace(old, new)
+        parts = re.sub(r"(\d+) areas? you added", r"你手动添加的 \1 处区域", parts)
+        parts = parts.replace(" and ", "、").replace(", ", "、").replace("。", "。").replace(". ", " ")
+        if parts.endswith("."):
+            parts = parts[:-1] + "。"
+        return parts
     ent = zh_entity(s)
     if ent != s:
         return ent

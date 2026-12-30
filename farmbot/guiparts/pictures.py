@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QListWidgetItem, QVBoxLayout
 from qfluentwidgets import (BodyLabel, CaptionLabel, FluentIcon as FIF, LineEdit, ListWidget, PrimaryPushButton,
                             PushButton, SubtitleLabel)
 
-from farmbot import catalog, diag, instances
+from farmbot import catalog, diag, i18n, instances
 from farmbot.geometry import Rect
 from farmbot.glyphs import Glyph
 from farmbot.guiparts.canvas import CropCanvas, RedactEditor
@@ -143,7 +143,7 @@ class PicturesMixin:
         lst.blockSignals(True)
         lst.clear()
         for path in self.error_screens:
-            lst.addItem(f"{redact.taken_at(path):%a %d %b, %H:%M:%S}")
+            lst.addItem(i18n.tr(f"{redact.taken_at(path):%a %d %b, %H:%M:%S}"))
         lst.blockSignals(False)
         if not self.error_screens:
             self._error_shot = None

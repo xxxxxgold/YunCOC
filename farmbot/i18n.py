@@ -131,6 +131,8 @@ def _shape(english: str) -> tuple[re.Pattern, list[str]] | None:
     names = PLACEHOLDER.findall(english)
     if not names or len(re.findall(r"[^\W\d_]", PLACEHOLDER.sub("", english))) < TEMPLATE_LETTERS:
         return None
+    if re.fullmatch(r"(?:\{[A-Za-z_]\w*\})+\s+[A-Za-z]{1,5}", english):
+        return None
     endings = english_endings(english)
     parts, at, seen = [], 0, set()
     for m in PLACEHOLDER.finditer(english):
