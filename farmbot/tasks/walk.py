@@ -210,7 +210,8 @@ def ready(game: Game, cfg: Config) -> str | None:
     troops = [c for c in cards if c.kind == "troop"]
     # (25 Dec: a Queen walk with no Queen in the army; the Champion was there, and the walk's spells stayed in the bar)
     other = stand_in(how, bool(_like(game, singles, PICTURES["champion"])),
-                     bool(_like(game, singles, PICTURES["queen"]) and _like(game, troops, T.HEALER_CARD)))
+                     bool(_like(game, singles, PICTURES["queen"]) and
+                          (_like(game, troops, T.HEALER_CARD) or _like(game, troops, HEALER_TOO))))
     log.info("%s walk: her card isn't on the bar (not brought, or down): %s", NAMES[how],
              f"the {NAMES[other]} walks instead" if other else "no walk, the army goes in as usual")
     return other
@@ -461,14 +462,12 @@ def walk(game: Game, cfg: Config, singles: list[Card], troops: list[Card], spell
     log.info("%s walk: she goes in at %s on the %s side; the army follows once she falls (%.0f s at most)",
              name, start, side, acfg.walk_time)
     if acfg.hero_walk == "queen":
-        done.healers = _like(game, troops, T.HEALER_CARD)
-        if not done.healers and getattr(game, "commanding", False):
-            done.healers = _like(game, troops, HEALER_TOO)
+        done.healers = _like(game, troops, T.HEALER_CARD) or _like(game, troops, HEALER_TOO)
         for card in done.healers:
             taps = counts.get(card) or HEALERS_UNREAD
             log.info("%s walk: %d Healer(s) behind her", name, taps)
             atk.deploy_taps(game, card, itertools.repeat(start), taps, cfg)
-        if not done.healers and _pictures(game, T.HEALER_CARD):
+        if not done.healers and (_pictures(game, T.HEALER_CARD) or _pictures(game, HEALER_TOO)):
             log.info("%s walk: no Healers on the bar", name)
     done.invisibility = invisibility
     left = {id(c): counts.get(c) for c in done.invisibility}

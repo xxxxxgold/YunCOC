@@ -100,6 +100,10 @@ _EXACT: dict[str, str] = {
     "Farming again after you played in the emulator": "检测到你已结束手动操作，恢复自动挂机",
     "The maintenance break is over: farming again": "游戏维护结束，恢复自动挂机",
     "The account's player tag couldn't be read, so it's told by its name alone": "未能读取账号玩家标签，暂按账号名区分档案",
+    "Lightning: no Air Defense found": "雷电法术：未检测到防空火箭",
+    "Lightning: none in the army for the Air Defenses": "雷电法术：配兵中未检测到雷电法术",
+    "Lightning: the Air Defenses found are under a button or at the screen's edge": "雷电法术：检测到的防空火箭位于按钮或屏幕边缘，无法点击",
+    "Archer Queen walk: no Healers on the bar": "天女滑步：出兵栏中未检测到天使",
 }
 
 _RULES: tuple[tuple[re.Pattern, object], ...] = (
@@ -156,6 +160,17 @@ _RULES: tuple[tuple[re.Pattern, object], ...] = (
      r"账号识别：玩家标签显示当前村庄与档案 \1 不是同一个账号"),
     (re.compile(r"^You're playing in the emulator: farming again once it's left alone for (\d+) min$"),
      r"检测到你正在模拟器中手动操作，已暂停；闲置 \1 分钟后自动继续"),
+    (re.compile(r"^Lightning: (\d+) left, too few for another Air Defense: kept$"),
+     r"雷电法术：剩余 \1 发不够劈爆下一座防空火箭，保留给下一场"),
+    (re.compile(r"^Archer Queen walk from the (nw|ne|sw|se) side; the army follows her in$"),
+     lambda m: f"天女滑步从{_SIDE_ZH[m.group(1)]}侧开局，大部队随后同侧推进"),
+    (re.compile(r"^Archer Queen walk: she goes in at (\([^)]+\)) on the (nw|ne|sw|se) side; the army follows once she falls \((\d+) s at most\)$"),
+     lambda m: f"天女滑步：女皇已从{_SIDE_ZH[m.group(2)]}侧 {m.group(1)} 进场，倒地或最多 {m.group(3)} 秒后大部队跟进"),
+    (re.compile(r"^Archer Queen walk: (\d+) Healer\(s\) behind her$"), r"天女滑步：已在女皇身后放下 \1 个天使"),
+    (re.compile(r"^Archer Queen walk: health (\d+)%, no Invisibility left: her ability$"),
+     r"天女滑步：女皇血量降至 \1%，自动开启技能"),
+    (re.compile(r"^Archer Queen walk: health (\d+)% even so: her ability$"),
+     r"天女滑步：女皇血量告急（\1%），立即开启技能保命"),
     (re.compile(r"^Troop bar: (.+)$"), _troop_bar),
     (re.compile(r"^Heroes and siege go on the (nw|ne|sw|se) side, with the troops$"),
      lambda m: f"英雄与攻城机器随大部队从{_SIDE_ZH[m.group(1)]}侧进场"),
