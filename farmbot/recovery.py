@@ -461,15 +461,17 @@ def _message_box(text: str, buttons: list, detail: str) -> int | None:
     if sys.platform != "win32":
         return None
     import ctypes
+    from farmbot import i18n
 
     buttons = [b[0] if isinstance(b, tuple) else b for b in buttons]
     offered = [b for b in buttons if b != "Close"][:3]
-    keys = ["Yes", "No", "Cancel"][:len(offered)]
-    lines = [text, "", *(f"{key}: {words}" for key, words in zip(keys, offered))]
+    keys = [i18n.tr(k) for k in ["Yes", "No", "Cancel"][:len(offered)]]
+    lines = [i18n.tr(text), "", *(f"{key}: {i18n.tr(words)}" for key, words in zip(keys, offered))]
     if len(offered) < 3:
-        lines.append("Cancel: Close" if len(offered) == 2 else "No: Close")
+        close_lbl = i18n.tr("Close")
+        lines.append(f"{i18n.tr('Cancel')}: {close_lbl}" if len(offered) == 2 else f"{i18n.tr('No')}: {close_lbl}")
     style = (0x3 if len(offered) >= 2 else 0x4) | 0x30  # MB_YESNOCANCEL or MB_YESNO, with a warning icon
-    answer = ctypes.windll.user32.MessageBoxW(None, "\n".join(lines + ["", detail]), "COCFARM", style | 0x10000)
+    answer = ctypes.windll.user32.MessageBoxW(None, "\n".join(lines + ["", i18n.tr(detail)]), "COCFARM", style | 0x10000)
     pressed = {6: 0, 7: 1, 2: 2}.get(answer)  # IDYES, IDNO, IDCANCEL
     if pressed is None or pressed >= len(offered):
         return buttons.index("Close") if "Close" in buttons else None

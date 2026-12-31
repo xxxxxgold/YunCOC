@@ -29,7 +29,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from farmbot import __version__, imagefile
+from farmbot import __version__, i18n, imagefile
 from farmbot.config import NotifyConfig
 
 if TYPE_CHECKING:
@@ -377,10 +377,21 @@ class Notifier:
             return
         lines, files = loot_parts(attacks, loot)
         fields = lines + list(fields)
+        zh = i18n.current().lower().startswith("zh")
+        if zh:
+            from farmbot import zh_notify
+
+            title = zh_notify.translate_title(title)
+            text = zh_notify.translate_body(text)
+            fields = zh_notify.translate_fields(fields)
         payload = message(title, text, kind, fields, image=bool(files), who=self.who)
         # (The loot card is a picture: the text-only channels get it as a line.)
         extra = [f"Loot: {' · '.join(f'{name} {compact(getattr(loot, name))}' for name, _ in RESOURCES)}"] \
             if files and loot is not None else []
+        if zh and extra:
+            from farmbot import zh_notify
+
+            extra = [zh_notify.translate_loot_line(line) for line in extra]
         if self._background:
             threading.Thread(target=self._send, args=(payload, files, extra), daemon=True).start()
         else:
@@ -423,7 +434,12 @@ class Notifier:
         set up: whether each took it, by name (empty: none set up)."""
         if not self.configured:
             return {}
-        return self._send(message(
-            "Notifications work", "COCFARM can reach you here. You'll hear from it when storage is "
-            "full, when it stops, when it restarts the emulator, and with a daily summary (and, if turned on, "
-            "with progress updates and alerts when something goes wrong).", "info"))
+        title = "Notifications work"
+        body = ("COCFARM can reach you here. You'll hear from it when storage is full, when it stops, "
+                "when it restarts the emulator, and with a daily summary (and, if turned on, with progress "
+                "updates and alerts when something goes wrong).")
+        if i18n.current().lower().startswith("zh"):
+            from farmbot import zh_notify
+
+            title, body = zh_notify.translate_title(title), zh_notify.translate_body(body)
+        return self._send(message(title, body, "info"))

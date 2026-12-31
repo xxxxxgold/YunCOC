@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF,
-                            IconWidget, LineEdit, ListWidget, PushButton, SegmentedWidget, SimpleCardWidget,
-                            StrongBodyLabel, SwitchButton, TogglePushButton, TransparentPushButton)
+                            IconWidget, LineEdit, ListWidget, PrimaryPushButton, PushButton, SegmentedWidget,
+                            SimpleCardWidget, StrongBodyLabel, SwitchButton, TogglePushButton, TransparentPushButton)
 
 from farmbot import i18n, icons, upgradable
 from farmbot.commander import TARGET_TEXT
@@ -20,11 +20,11 @@ from farmbot.glyphs import Glyph
 from farmbot.guiparts.bindings import (_OffFader, _shown_value, _summarised, bind_choice, bind_line, bind_switch, bind_toggles,
                                        Binding, with_commas)
 from farmbot.guiparts.cards import _add_expanding, _fold_of, _refit, _show_card, Card, FoldCard, MoreCard, Wrapping
-from farmbot.guiparts.looks import _muted, _wrapping, ICON_TOOLS
+from farmbot.guiparts.looks import _muted, _wrapping, ICON_TOOLS, tint
 from farmbot.guiparts.pages import _all, _on_resize, Group, Page, Pieces, SettingSlider, TabbedPage
 from farmbot.guiparts.pickers import LevelTile, Picks, toggle_button
 from farmbot.i18n import tr
-from farmbot.look import MUTED
+from farmbot.look import ACCENT, GOOD, LINE, MUTED, WARN
 
 log = logging.getLogger("farmbot.gui")  # (its lines keep the name they had in gui.py)
 
@@ -113,39 +113,67 @@ class HomeVillageMixin:
         self.depends("search.lower_after", "search.lower_by")
 
     def _attacking_tab(self, page: Page) -> Pieces:
-        saved = page.add(Group("Saved attacks"))
-        self.setup_name = EditableComboBox()
-        self.setup_name.setFixedWidth(200)
-        self.setup_name.setPlaceholderText("Name a setup")
-        load = PushButton(FIF.DOWNLOAD, "Load")
-        load.setToolTip("Set every attack setting on this tab as the setup named here has them")
-        load.clicked.connect(self._load_setup)
-        keep = PushButton(FIF.SAVE, "Save")
-        keep.setToolTip("Save this tab's attack settings under the name here (replacing one of that name)")
-        keep.clicked.connect(self._save_setup)
-        drop = TransparentPushButton(FIF.DELETE, "Delete")
-        drop.clicked.connect(self._delete_setup)
-        self._card(saved, None, FIF.BOOK_SHELF, "Attack setups",
-                   "Save your attack settings under a name and load them later. Built-in strategies for each Town "
-                   "Hall are listed too.", self.setup_name, load, keep, drop)
+        from farmbot import archetypes
+
+        card = self.archetype_card = SimpleCardWidget()
+        card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        root = QVBoxLayout(card)
+        root.setContentsMargins(18, 14, 18, 14)
+        root.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        icon = IconWidget(FIF.GAME)
+        icon.setFixedSize(18, 18)
+        top.addWidget(icon, 0, Qt.AlignVCenter)
+        top.addWidget(StrongBodyLabel(archetypes.ui_text("group_title")), 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        self.archetype_status = CaptionLabel("")
+        top.addWidget(self.archetype_status, 0, Qt.AlignVCenter)
+        root.addLayout(top)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        self.archetype_box = ComboBox()
+        self.archetype_box.setMinimumWidth(260)
+        self.archetype_box.currentIndexChanged.connect(self._preview_archetype)
+        self.archetype_apply = PrimaryPushButton(FIF.ACCEPT, archetypes.ui_text("apply_btn"))
+        self.archetype_apply.setToolTip(archetypes.ui_text("apply_tip"))
+        self.archetype_apply.clicked.connect(lambda: self._apply_archetype())
+        self.archetype_reset = TransparentPushButton(FIF.RETURN, archetypes.ui_text("reset_btn"))
+        self.archetype_reset.setToolTip(archetypes.ui_text("reset_tip"))
+        self.archetype_reset.clicked.connect(self._reset_archetype)
+        self.archetype_tune = PushButton(FIF.SETTING, archetypes.ui_text("tune_btn"))
+        self.archetype_tune.setToolTip(archetypes.ui_text("tune_tip"))
+        self.archetype_tune.clicked.connect(self._open_archetype_details)
+        controls.addWidget(self.archetype_box, 1)
+        for widget in (self.archetype_apply, self.archetype_reset, self.archetype_tune):
+            controls.addWidget(widget, 0, Qt.AlignVCenter)
+        root.addLayout(controls)
+
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        tint(divider, None, lambda: f"background: {LINE}; border: none;")
+        root.addWidget(divider)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(12)
+        accent_bar = QFrame()
+        accent_bar.setFixedWidth(3)
+        tint(accent_bar, None, lambda: f"background: {ACCENT}; border-radius: 2px;")
+        body.addWidget(accent_bar)
+        self.archetype_preview = _muted(CaptionLabel(""))
+        self.archetype_preview.setTextFormat(Qt.RichText)
+        self.archetype_preview.setWordWrap(True)
+        self.archetype_preview.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        body.addWidget(self.archetype_preview, 1)
+        root.addLayout(body)
+
+        page.add(card)
         yield
-        self._show_setups()
-        self.share_part = ComboBox()
-        self.share_part.addItems(["Attack settings", "All settings"])
-        self.share_part.setFixedWidth(160)
-        copy_code = PushButton(FIF.COPY, "Copy code")
-        copy_code.setToolTip("Copy a share code of these settings, to paste in Discord")
-        copy_code.clicked.connect(self._copy_share_code)
-        paste_code = PushButton(FIF.PASTE, "Paste code")
-        paste_code.setToolTip("Load the settings of a share code you've copied")
-        paste_code.clicked.connect(self._paste_share_code)
-        history = PushButton(FIF.HISTORY, "History")
-        history.setToolTip("Undo a copy, paste or setup load from the last 7 days")
-        history.clicked.connect(self._show_settings_history)
-        self._card(saved, None, FIF.SHARE, "Share codes",
-                   "Settings as one line of text to share. Your emulator, alerts and storages never go in one.",
-                   self.share_part, copy_code, paste_code, history)
-        yield
+        self._show_archetypes()
+
         deploy = self.attack_group = page.add(Group("Your attack"))
         grid = QWidget()
         grid.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # laid out like the map, in any language
@@ -218,6 +246,39 @@ class HomeVillageMixin:
         yield
         self.switch(more, "attack.speed_up", Glyph.FAST, "Play battles at 4x",
                     "Presses the 1x button as soon as it shows, while the army goes down.")
+        yield
+        saved = page.add(Group("Saved attacks"))
+        self.setup_name = EditableComboBox()
+        self.setup_name.setFixedWidth(200)
+        self.setup_name.setPlaceholderText("Name a setup")
+        load = PushButton(FIF.DOWNLOAD, "Load")
+        load.setToolTip("Set every attack setting on this tab as the setup named here has them")
+        load.clicked.connect(self._load_setup)
+        keep = PushButton(FIF.SAVE, "Save")
+        keep.setToolTip("Save this tab's attack settings under the name here (replacing one of that name)")
+        keep.clicked.connect(self._save_setup)
+        drop = TransparentPushButton(FIF.DELETE, "Delete")
+        drop.clicked.connect(self._delete_setup)
+        self._card(saved, None, FIF.BOOK_SHELF, "Attack setups",
+                   "Save your attack settings under a name and load them later. Built-in strategies for each Town "
+                   "Hall are listed too.", self.setup_name, load, keep, drop)
+        yield
+        self._show_setups()
+        self.share_part = ComboBox()
+        self.share_part.addItems(["Attack settings", "All settings"])
+        self.share_part.setFixedWidth(160)
+        copy_code = PushButton(FIF.COPY, "Copy code")
+        copy_code.setToolTip("Copy a share code of these settings, to paste in Discord")
+        copy_code.clicked.connect(self._copy_share_code)
+        paste_code = PushButton(FIF.PASTE, "Paste code")
+        paste_code.setToolTip("Load the settings of a share code you've copied")
+        paste_code.clicked.connect(self._paste_share_code)
+        history = PushButton(FIF.HISTORY, "History")
+        history.setToolTip("Undo a copy, paste or setup load from the last 7 days")
+        history.clicked.connect(self._show_settings_history)
+        self._card(saved, None, FIF.SHARE, "Share codes",
+                   "Settings as one line of text to share. Your emulator, alerts and storages never go in one.",
+                   self.share_part, copy_code, paste_code, history)
 
     def _learned_file(self) -> Path | None:
         """Where what was learned from this account's battles is kept (None: no farm folder yet)."""
@@ -284,7 +345,7 @@ class HomeVillageMixin:
         yield
 
     def _army_options(self, yours) -> Pieces:
-        heroes = MoreCard(FIF.CERTIFICATE, "Hero options", "Abilities, hero walks, the Grand Warden and Revive Spells")
+        heroes = self.hero_options = MoreCard(FIF.CERTIFICATE, "Hero options", "Abilities, hero walks, the Grand Warden and Revive Spells")
         self.switch(yours, "attack.super_troops", FIF.ASTERISK, "Activate super troops",
                     "Before a battle, boosts the super troops in your army for 25,000 dark elixir each. Never "
                     "with a Super Potion or gems.")
@@ -350,7 +411,7 @@ class HomeVillageMixin:
                         "attack.walk_fox", when=("queen", "champion"))
         self.shown_when("attack.hero_walk", "attack.walk_spear_early", when=("champion",))
 
-        spells = MoreCard(FIF.BRUSH, "Spell options", "Which spells to cast, and where they land")
+        spells = self.spell_options = MoreCard(FIF.BRUSH, "Spell options", "Which spells to cast, and where they land")
         _add_expanding(yours, spells)
         yield
         self.segments(spells, "attack.spells", Glyph.FLASK, "Spells to cast",
@@ -1120,3 +1181,116 @@ class HomeVillageMixin:
         card.set_total = set_total
         _show_card(card, False, "builders")  # until the village data is read
         return card
+
+    def _show_archetypes(self) -> None:
+        from farmbot import archetypes
+
+        if hasattr(self, "archetype_box"):
+            village = self.current_village()
+            th = village.town_hall if village is not None else None
+            items = archetypes.ordered(th)
+            prev_id = self.archetype_box.currentData()
+            _, active_arch, _ = archetypes.status_for(self.config.attack)
+            wanted_id = active_arch.id if active_arch is not None else (prev_id or items[0].id)
+            self.archetype_box.blockSignals(True)
+            try:
+                self.archetype_box.clear()
+                target_idx = 0
+                for idx, arch in enumerate(items):
+                    self.archetype_box.addItem(archetypes.combo_label(arch, th), userData=arch.id)
+                    if arch.id == wanted_id:
+                        target_idx = idx
+                self.archetype_box.setCurrentIndex(target_idx)
+            finally:
+                self.archetype_box.blockSignals(False)
+            self._preview_archetype()
+        self._refresh_archetype_status()
+
+    def _selected_archetype(self):
+        from farmbot import archetypes
+
+        if not hasattr(self, "archetype_box"):
+            return None
+        return archetypes.by_id(self.archetype_box.currentData())
+
+    def _preview_archetype(self) -> None:
+        from farmbot import archetypes
+
+        if not hasattr(self, "archetype_preview"):
+            return
+        arch = self._selected_archetype()
+        self.archetype_preview.setText(archetypes.preview_html(arch) if arch is not None else "")
+
+    def _open_archetype_details(self) -> None:
+        self.show_page("Home village", "army")
+        page = self.pages.get("Home village")
+        if page is not None and hasattr(page, "build_tab"):
+            page.build_tab("army")
+        for card in (getattr(self, "hero_options", None), getattr(self, "spell_options", None)):
+            if card is not None and not card.isExpand:
+                card.setExpand(True)
+
+    def _apply_archetype(self, arch=None, *, is_reset: bool = False) -> None:
+        import copy
+
+        from qfluentwidgets import InfoBarIcon
+
+        from farmbot import archetypes, snapshots
+        from farmbot.gui import notice, undo_notice
+
+        arch = arch or self._selected_archetype()
+        if arch is None:
+            return
+        self._autosave()
+        before = copy.deepcopy(self.config)
+        account = self.config.profiles.active
+        new = copy.deepcopy(self.config)
+        new.attack = archetypes.applied(new.attack, arch)
+        changed = snapshots.changes(self.config, new)
+        shown = archetypes.display_name(arch)
+        if not changed:
+            notice(InfoBarIcon.INFORMATION, archetypes.ui_text("toast_already", name=shown), "",
+                   duration=3000, parent=self)
+            self._refresh_archetype_status()
+            return
+        label = archetypes.ui_text("history_label", name=arch.name_en)
+        self._apply_changes(label, new, changed)
+        self._autosave()
+
+        def undo() -> None:
+            if self.config.profiles.active != account:
+                return
+            revert = snapshots.changes(self.config, before)
+            if revert:
+                self._apply_changes(archetypes.ui_text("history_undo", name=arch.name_en), before, revert)
+                self._autosave()
+            self._show_archetypes()
+            notice(InfoBarIcon.SUCCESS, archetypes.ui_text("toast_undone"), "", duration=3000, parent=self)
+
+        toast_key = "toast_reset" if is_reset else "toast_applied"
+        undo_notice(archetypes.ui_text(toast_key, name=shown), undo, self)
+
+    def _reset_archetype(self) -> None:
+        from farmbot import archetypes
+
+        self._autosave()
+        state, arch, _ = archetypes.status_for(self.config.attack)
+        if state == "modified" and arch is not None:
+            self._apply_archetype(arch, is_reset=True)
+
+    def _refresh_archetype_status(self, values: dict[str, Any] | None = None) -> None:
+        from farmbot import archetypes
+        from farmbot.form import validate
+
+        if values is None and hasattr(self, "bindings") and not getattr(self, "_loading", False):
+            values, _ = validate(self.collect())
+        state, text, _ = archetypes.status_summary(self.config.attack, values, for_dashboard=False)
+        if hasattr(self, "archetype_status"):
+            self.archetype_status.setText(text)
+            tint(self.archetype_status, GOOD if state == "exact" else WARN if state == "modified" else MUTED,
+                 "font-weight: 600;" if state != "custom" else "")
+        if hasattr(self, "archetype_reset"):
+            self.archetype_reset.setVisible(state == "modified")
+        if hasattr(self, "archetype_row"):
+            _, dash_text, _ = archetypes.status_summary(self.config.attack, values, for_dashboard=True)
+            self.archetype_row.setContent(dash_text)

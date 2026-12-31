@@ -28,7 +28,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from farmbot import ai
+from farmbot import ai, i18n
 from farmbot.form import BY_PATH, _parse
 
 log = logging.getLogger(__name__)
@@ -777,7 +777,8 @@ def _ask_part(base: str, model: str, sentence: str, part: str, settings: list[Se
     limits, context = schema(shown, _offered(sentence)), SHORT_CONTEXT if fits else COMMAND_CONTEXT
 
     def answer(text: str) -> dict:
-        said = ai.json_object(ai.chat(base, model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}],
+        sys_prompt = SYSTEM + (' Write "wants" and "note" in Simplified Chinese.' if i18n.current().lower().startswith("zh") else "")
+        said = ai.json_object(ai.chat(base, model, [{"role": "system", "content": sys_prompt}, {"role": "user", "content": text}],
                                       ANSWER_TIMEOUT, json_answer=limits, context=context, temperature=0.0))
         if said is None:
             raise ai.AIError("The model's answer wasn't understood: try saying it another way")
