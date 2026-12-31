@@ -18,8 +18,9 @@ import functools
 import logging
 
 from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QLabel, QLineEdit, QPlainTextEdit,
-                               QTableWidget, QTextEdit, QWidget)
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QDoubleSpinBox, QLabel, QLineEdit, QMenu,
+                               QPlainTextEdit, QSpinBox, QTableWidget, QTextEdit, QWidget)
 
 from farmbot import i18n
 from farmbot.i18n import tr
@@ -29,17 +30,21 @@ log = logging.getLogger(__name__)
 _installed: list[tuple[type, str, object]] = []  # (class, method, the original) to put back
 
 
-def _wrap(cls: type, name: str, *at: int | str) -> None:
+def _wrap(cls: type, name: str, *at: int | str, after=None) -> None:
     """``cls.name`` translates its arguments at the positions (after self)
-    or keywords ``at`` before going on."""
+    or keywords ``at`` before going on, optionally running ``after(self)``."""
     original = cls.__dict__.get(name)
     if original is None or getattr(original, "_translates", False):
         return
 
     @functools.wraps(original)
     def translating(self, *args, **kwargs):
+        call = original.__get__(self, type(self)) if hasattr(original, "__get__") else (lambda *a, **kw: original(self, *a, **kw))
         if name != "setPlaceholderText" and _skip(self):  # (a hint isn't the player's text)
-            return original(self, *args, **kwargs)
+            result = call(*args, **kwargs)
+            if after is not None:
+                after(self)
+            return result
         args = list(args)
         for spot in at:
             if isinstance(spot, int) and spot < len(args) and isinstance(args[spot], str):
@@ -48,7 +53,10 @@ def _wrap(cls: type, name: str, *at: int | str) -> None:
                 args[spot] = [tr(t) if isinstance(t, str) else t for t in args[spot]]
             elif isinstance(spot, str) and isinstance(kwargs.get(spot), str):
                 kwargs[spot] = tr(kwargs[spot])
-        return original(self, *args, **kwargs)
+        result = call(*args, **kwargs)
+        if after is not None:
+            after(self)
+        return result
 
     translating._translates = True
     setattr(cls, name, translating)
@@ -67,15 +75,58 @@ def _skip(widget) -> bool:
 def _qt_setters() -> None:
     _wrap(QLabel, "setText", 0)
     _wrap(QAbstractButton, "setText", 0)
+    _wrap(QAction, "setText", 0)
+    _wrap(QAction, "setToolTip", 0)
+    _wrap(QMenu, "setTitle", 0)
     _wrap(QWidget, "setToolTip", 0)
     _wrap(QWidget, "setWindowTitle", 0)
     _wrap(QLineEdit, "setPlaceholderText", 0)
     _wrap(QTextEdit, "setPlaceholderText", 0)
     _wrap(QPlainTextEdit, "setPlaceholderText", 0)
+    _wrap(QSpinBox, "setSuffix", 0)
+    _wrap(QSpinBox, "setPrefix", 0)
+    _wrap(QDoubleSpinBox, "setSuffix", 0)
+    _wrap(QDoubleSpinBox, "setPrefix", 0)
     _wrap(QComboBox, "addItem", 0)  # (text, data): the text only
     _wrap(QComboBox, "addItems", 0)
     _wrap(QComboBox, "setItemText", 1)
     _wrap(QTableWidget, "setHorizontalHeaderLabels", 0)
+
+
+def _wrap_after(cls: type, name: str, fix) -> None:
+    """Run ``fix(self)`` right after ``cls.name`` (reverted on uninstall)."""
+    original = cls.__dict__.get(name)
+    if original is None or getattr(original, "_translates", False):
+        return
+
+    @functools.wraps(original)
+    def wrapped(self, *args, **kwargs):
+        call = original.__get__(self, type(self)) if hasattr(original, "__get__") else (lambda *a, **kw: original(self, *a, **kw))
+        result = call(*args, **kwargs)
+        fix(self)
+        return result
+
+    wrapped._translates = True
+    setattr(cls, name, wrapped)
+    _installed.append((cls, name, original))
+
+
+def _translate_switch(sw) -> None:
+    sw.setOffText(sw.getOffText())
+    sw.setOnText(sw.getOnText())
+    sw.setText(sw.getText())
+
+
+def _translate_dialog(dlg) -> None:
+    for attr in ("titleLabel", "contentLabel", "yesButton", "cancelButton"):
+        child = getattr(dlg, attr, None)
+        if child is not None and callable(getattr(child, "text", None)) and child.text():
+            child.setText(child.text())
+
+
+def _translate_menu_action(menu, action) -> None:
+    if action is not None and callable(getattr(action, "text", None)) and action.text():
+        action.setText(action.text())
 
 
 def _fluent_setters() -> None:
@@ -87,6 +138,16 @@ def _fluent_setters() -> None:
     for cls in (fw.SettingCard, fw.CardGroupWidget):
         _wrap(cls, "setTitle", 0)
         _wrap(cls, "setContent", 0)
+    _wrap(fw.SettingCard, "__init__", 1, 2, "title", "content")
+    _wrap(fw.SettingCardGroup, "__init__", 0, "title")
+    _wrap(fw.InfoBar, "__init__", 1, 2, "title", "content")
+    _wrap(fw.MessageBox, "__init__", 0, 1, "title", "content", after=_translate_dialog)
+    _wrap_after(fw.MessageBoxBase, "__init__", _translate_dialog)
+    _wrap_after(fw.SwitchButton, "__init__", _translate_switch)
+    _wrap_after(fw.Action, "__init__", lambda act: act.setText(act.text()) if act.text() else None)
+    _wrap(fw.RoundMenu, "__init__", 0, "title")
+    _wrap(fw.RoundMenu, "setTitle", 0)
+    _wrap_after(fw.RoundMenu, "addAction", lambda menu: [_translate_menu_action(menu, a) for a in menu.actions()])
     _wrap(fw.HeaderCardWidget, "setTitle", 0)
     _wrap(fw.NavigationAvatarWidget, "setName", 0)
     _wrap(fw.SwitchButton, "setOnText", 0)
@@ -153,6 +214,11 @@ def translate(widget: QWidget) -> None:
     elif isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit)):
         if widget.placeholderText():
             widget.setPlaceholderText(widget.placeholderText())
+    elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
+        if widget.suffix():
+            widget.setSuffix(widget.suffix())
+        if widget.prefix():
+            widget.setPrefix(widget.prefix())
     elif isinstance(widget, QComboBox) and not _skip(widget):
         for i in range(widget.count()):
             widget.setItemText(i, widget.itemText(i))
@@ -170,6 +236,15 @@ def _translate_fluent(widget: QWidget) -> None:
         for i, item in enumerate(list(getattr(widget, "items", []))):
             if item.text:
                 widget.setItemText(i, item.text)
+    elif isinstance(widget, fw.SwitchButton):
+        _translate_switch(widget)
+    elif isinstance(widget, (fw.MessageBox, fw.MessageBoxBase)):
+        _translate_dialog(widget)
+    elif isinstance(widget, fw.SettingCard):
+        if widget.titleLabel.text():
+            widget.titleLabel.setText(widget.titleLabel.text())
+        if widget.contentLabel.text():
+            widget.contentLabel.setText(widget.contentLabel.text())
     elif isinstance(widget, fw.NavigationAvatarWidget):
         if getattr(widget, "name", ""):
             widget.setName(widget.name)

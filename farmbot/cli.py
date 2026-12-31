@@ -167,6 +167,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         # The farm's folder, as the window has it: the village data is kept there and read once a
         # day, not again every run (18 Nov: each run from the command line went to Data Export).
         cfg.home = Path(args.config or "farmbot.toml").resolve().parent
+    from farmbot import i18n
+
+    i18n.use(cfg.bot.language)
     if args.max_attacks is not None:
         cfg.bot.max_attacks = args.max_attacks
     missing = [] if cfg.search.maintain_only else catalog.missing(TemplateLibrary(cfg.bot.templates), required_only=True)
@@ -193,8 +196,19 @@ def cmd_gui(args: argparse.Namespace) -> int:
             return 0
     elif bring_up_open(Path(args.config or "farmbot.toml").resolve().parent):
         return 0  # COCFARM is open on these settings already: shown instead of a second one
-    from farmbot import recovery, splash  # Qt is only needed here
+    from farmbot import gui_lang, i18n, recovery, splash  # Qt is only needed here
 
+    cfg_path = Path(args.config or "farmbot.toml")
+    early_lang = ""
+    if cfg_path.is_file():
+        try:
+            import tomllib
+
+            early_lang = str(tomllib.loads(cfg_path.read_text(encoding="utf-8-sig")).get("bot", {}).get("language", ""))
+        except Exception:
+            early_lang = ""
+    splash.application()
+    i18n.use(early_lang or gui_lang.system_language())
     splash.show()  # while the rest loads
     if recovery.locked_folder(Path(args.config or "farmbot.toml").resolve().parent):
         return 1
@@ -319,6 +333,30 @@ def _farm_tag(record: logging.LogRecord) -> bool:
     return True
 
 
+_LEVEL_ZH = {"DEBUG": "调试", "INFO": "信息", "WARNING": "警告", "ERROR": "错误", "CRITICAL": "严重"}
+
+
+class _ConsoleFormatter(logging.Formatter):
+    """Display-only Chinese console log formatter; disk log (farmbot.log) stays English."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        from farmbot import i18n
+
+        if not i18n.current().lower().startswith("zh"):
+            return super().format(record)
+        from farmbot.zh_log import translate_log
+
+        ts = self.formatTime(record, self.datefmt)
+        lvl = _LEVEL_ZH.get(record.levelname, record.levelname)
+        msg, _ = translate_log(record.getMessage())
+        line = f"{ts} {lvl:<4s} {msg}"
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self.formatException(record.exc_info)
+        if record.exc_text:
+            line = f"{line}\n{record.exc_text}"
+        return line
+
+
 def gui_main() -> int:
     """``cocfarm``: open the GUI (a windowed program, so no console opens)."""
     return main(["gui", *sys.argv[1:]])
@@ -330,10 +368,11 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    console = logging.StreamHandler()
+    console.setFormatter(_ConsoleFormatter("%(asctime)s %(levelname)-7s %(message)s", "%H:%M:%S"))
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)-7s %(message)s",
-        datefmt="%H:%M:%S",
+        handlers=[console],
     )
     if args.func in (cmd_run, cmd_gui):
         log_to_file(LOG_FILE)

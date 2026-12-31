@@ -73,6 +73,37 @@ Remove-Item $PSCommandPath -Force
 """
 
 
+UNINSTALLER_ZH = r"""
+param([int]$ParentId, [string]$App, [string]$Exe, [string]$Link, [string]$Key)
+# 由 COCFARM.exe uninstall 生成；完成后自动删除自身。
+Add-Type -AssemblyName System.Windows.Forms
+function Ask($text, $buttons, $icon) {
+    [System.Windows.Forms.MessageBox]::Show($text, "卸载 COCFARM", $buttons, $icon,
+        [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
+}
+$sure = Ask "确定卸载 COCFARM 吗？`n`n此操作将删除整个 COCFARM 目录及其中的设置、日志与截图：`n$App" "YesNo" "Warning"
+if ($sure -ne "Yes") { Remove-Item $PSCommandPath -Force; exit }
+try { Wait-Process -Id $ParentId -Timeout 60 -ErrorAction Stop } catch {}
+Get-Process -Name COCFARM -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+Start-Sleep -Milliseconds 500
+$shell = New-Object -ComObject WScript.Shell
+if ((Test-Path $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item $Link -Force }
+$entry = "HKCU:\$Key"
+if ((Test-Path $entry) -and (Get-ItemProperty $entry).InstallLocation -eq $App) { Remove-Item $entry -Recurse -Force }
+for ($i = 1; $i -le 20 -and (Test-Path $App); $i++) {
+    Remove-Item $App -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $App) { Start-Sleep -Milliseconds 500 }
+}
+if (Test-Path $App) {
+    Ask "部分 COCFARM 文件未能自动删除，请手动删除以下目录：`n$App" "OK" "Information" | Out-Null
+    Start-Process explorer.exe $App
+} else {
+    Ask "COCFARM 已卸载完成。" "OK" "Information" | Out-Null
+}
+Remove-Item $PSCommandPath -Force
+"""
+
+
 def start_menu() -> Path | None:
     appdata = os.environ.get("APPDATA")
     return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" if appdata else None
@@ -181,8 +212,18 @@ def uninstall(exe: Path | None = None, launch: Callable[[list[str]], object] | N
         print(f"error: {app} doesn't look like a COCFARM folder; delete it yourself", file=sys.stderr)
         return 1
     # Outside the folder it deletes.
+    from farmbot import i18n
+
+    zh = i18n.current().lower().startswith("zh")
+    if not zh and sys.platform == "win32":
+        try:
+            import ctypes
+
+            zh = (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x04
+        except Exception:
+            pass
     script = Path(tempfile.gettempdir()) / "cocfarm-uninstall.ps1"
-    script.write_text(UNINSTALLER, encoding="utf-8-sig")
+    script.write_text(UNINSTALLER_ZH if zh else UNINSTALLER, encoding="utf-8-sig")
     command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                "-File", str(script), "-ParentId", str(os.getpid()), "-App", str(app), "-Exe", str(exe),
                "-Link", str((start_menu() or app) / NAME), "-Key", KEY]

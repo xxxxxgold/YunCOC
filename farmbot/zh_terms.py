@@ -317,6 +317,95 @@ SPELLS_HEROES_EQUIP_ZH: dict[str, str] = {
     "K.A.N.E": "凯恩",
     "The Disarmer": "缴械者",
     "YEETer": "抛投猛男",
+    "M.E.C.H.A": "M.E.C.H.A 机甲",
+    "Rune of Gold": "金币符石",
+    "Rune of Elixir": "圣水符石",
+    "Rune of Dark Elixir": "暗黑重油符石",
+    "Rune of Builder Gold": "建筑大师金币符石",
+    "Rune of Builder Elixir": "建筑大师圣水符石",
+    "Book of Building": "建筑之书",
+    "Book of Fighting": "战斗之书",
+    "Book of Heroes": "英雄之书",
+    "Book of Spells": "法术之书",
+    "Book of Everything": "万能之书",
+    "Hammer of Building": "建筑之锤",
+    "Hammer of Fighting": "战斗之锤",
+    "Hammer of Heroes": "英雄之锤",
+    "Hammer of Spells": "法术之锤",
+    "Builder Potion": "建筑工人药水",
+    "Clock Tower Potion": "时光钟楼药水",
+    "Hero Potion": "英雄药水",
+    "Pet Potion": "战宠药水",
+    "Power Potion": "力量药水",
+    "Research Potion": "研究药水",
+    "Resource Potion": "资源药水",
+    "Super Potion": "超级药水",
+    "Training Potion": "训练药水",
+    "Builder Bite": "建筑工人点心",
+    "Study Soup": "学习浓汤",
+    "Mighty Morsel": "强力零食",
+    "Training Treat": "训练零食",
+    "Clan Castle Cake": "部落城堡蛋糕",
+    "Star Bonus Snack": "胜利之星零食",
+    "Shiny Ore": "闪亮矿石",
+    "Glowy Ore": "璀璨矿石",
+    "Starry Ore": "星辉矿石",
+    "Star Jar": "星辰罐",
+    "Raid Medals": "突袭奖章",
+}
+
+CHALLENGES_ZH: dict[str, str] = {
+    "star collector": "星星收集者",
+    "gold grab": "掠夺金币",
+    "elixir embezzlement": "圣水大盗",
+    "heavy lifting": "暗黑重油掠夺",
+    "dark elixir challenge": "暗黑重油挑战",
+    "dark elixir heist": "暗黑重油劫案",
+    "gold challenge": "金币挑战",
+    "elixir challenge": "圣水挑战",
+    "speedy stars": "极速摘星",
+    "sudden stars": "突袭摘星",
+    "builder battle destructor": "夜世界摧毁者",
+    "crushing the crushers": "粉碎撼地巨石",
+    "bombs away": "炸弹奇袭",
+    "fire all barrels": "炮火全开",
+    "unguarding the posts": "摧毁守卫岗哨",
+    "breaking glass": "击碎防御",
+    "building breakdown": "拆迁专家",
+    "elixir pump elimination": "摧毁圣水收集器",
+    "hero level hunter": "英雄等级猎手",
+    "king level hunter": "蛮王等级猎手",
+    "queen level hunter": "女皇等级猎手",
+    "warden level hunter": "永王等级猎手",
+    "champion level hunter": "闰土等级猎手",
+    "prince level hunter": "亡灵王子等级猎手",
+    "bad weather day": "恶劣天气",
+    "building boom boom": "建筑大爆破",
+    "builder hall blow up": "爆破夜世界大本营",
+    "healing hut havoc": "破坏治疗小屋",
+    "destroy tesla towers": "摧毁电磁塔",
+    "destroy bomb towers": "摧毁炸弹塔",
+    "destroy inferno towers": "摧毁地狱之塔",
+    "mortar mauling": "摧毁迫击炮",
+    "gold storage raid": "摧毁储金罐",
+    "gold mine mayhem": "摧毁金矿",
+    "dark elixir plumbers": "摧毁重油钻井",
+    "destroy air sweepers": "摧毁空气炮",
+    "builder basher": "摧毁建筑工人小屋",
+    "lord of destruction": "毁灭之王",
+    "elixir storage raid": "摧毁圣水瓶",
+    "destroy air defenses": "摧毁防空火箭",
+    "destroy x bows": "摧毁X连弩",
+    "dark spell factory sabotage": "摧毁暗黑法术工厂",
+    "spell factory sabotage": "摧毁法术工厂",
+    "anger management": "怒气管理",
+    "getting over it": "翻山越岭",
+    "lava is love": "熔岩之爱",
+    "rocking along": "巨石滚滚",
+    "icy onslaught": "寒冰猛攻",
+    "battle blimp boogie": "飞艇舞步",
+    "queen supreme": "女皇至尊",
+    "reigning champion": "卫冕战神",
 }
 
 ENTITY_ZH: dict[str, str] = {
@@ -330,7 +419,15 @@ _COUNT_UNIT = re.compile(r"^(\d+)\s+(.+)$")
 _WEEKDAYS = {"Mon": "周一", "Tue": "周二", "Wed": "周三", "Thu": "周四", "Fri": "周五", "Sat": "周六", "Sun": "周日"}
 _MONTHS = {"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
            "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12}
-_EMU_ZH = {"MuMu Player": "MuMu 模拟器", "LDPlayer": "雷电模拟器", "BlueStacks": "蓝叠模拟器"}
+_EMU_ZH = {"MuMu Player": "MuMu 模拟器", "LDPlayer": "雷电模拟器", "BlueStacks": "蓝叠模拟器", "the emulator": "模拟器"}
+
+
+def zh_emulator(name: str) -> str:
+    return _EMU_ZH.get(name, name)
+
+
+def zh_challenge(name: str) -> str:
+    return CHALLENGES_ZH.get(name.strip().lower(), name)
 
 
 def zh_date(text: str) -> str:
@@ -377,6 +474,9 @@ def zh_duration(text: str) -> str:
     m = re.fullmatch(r"(\d+)m", s)
     if m:
         return f"{m.group(1)}分钟"
+    m = re.fullmatch(r"(\d+)s", s)
+    if m:
+        return f"{m.group(1)}秒"
     return text
 
 
@@ -519,6 +619,52 @@ def zh_dynamic(text: str) -> str:
     m = re.fullmatch(r"(.+?)  · required", s)
     if m:
         return f"{m.group(1)} · 必需"
+    m = re.fullmatch(r"waiting for farm (\d+)", s, re.I)
+    if m:
+        return f"等待实例 {m.group(1)}"
+    m = re.fullmatch(r"Farm (\d+)", s)
+    if m:
+        return f"实例 {m.group(1)}"
+    m = re.fullmatch(r"TH (\d+)", s)
+    if m:
+        return f"{m.group(1)} 本"
+    m = re.fullmatch(r"(\d+) of (\d+)", s)
+    if m:
+        return f"{m.group(1)} / {m.group(2)}"
+    m = re.fullmatch(r"Stopped at (\d\d:\d\d) after (\d+) attacks?\. (.+)", s)
+    if m:
+        from farmbot import i18n
+
+        return f"已于 {m.group(1)} 停止（共完成 {m.group(2)} 场进攻）。{i18n.tr(m.group(3))}"
+    m = re.fullmatch(r"(\d+) pictures?", s)
+    if m:
+        return f"{m.group(1)} 张图片"
+    m = re.fullmatch(r"(\d+) instances?", s)
+    if m:
+        return f"{m.group(1)} 个实例"
+    m = re.fullmatch(r"(.+?) · not a farm yet: switch it on to farm with it", s)
+    if m:
+        return f"{zh_emulator(m.group(1))} · 尚未设为挂机实例：开启右侧开关即可用来挂机"
+    m = re.fullmatch(r"(.+?) · its connection port is farm (\d+)'s instance's: the two can't farm at the same time", s)
+    if m:
+        return f"{zh_emulator(m.group(1))} · 其连接端口与实例 {m.group(2)} 冲突：两者不能同时挂机"
+    m = re.fullmatch(r"(.+?) · its account is found when it runs", s)
+    if m:
+        return f"{m.group(1)} · 启动运行后将自动识别所属账号"
+    if s in ("s", "sec"):
+        return "秒"
+    if s == "min":
+        return "分钟"
+    if s == "h":
+        return "小时"
+    if s in ("base", "bases"):
+        return "个阵型"
+    if s in ("attack", "attacks"):
+        return "场进攻"
+    if s in ("day", "days"):
+        return "天"
+    if s in ("round", "rounds"):
+        return "轮"
     if s.startswith("Blocked: ") or s.startswith("Nothing is blocked."):
         parts = s
         rep = (

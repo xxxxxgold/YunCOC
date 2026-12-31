@@ -759,7 +759,7 @@ def render(snap: dict, token: str | None = None, control: bool = True, nonce: st
         _head("COCFARM", nonce), f"<noscript><meta http-equiv='refresh' content='{REFRESH}'></noscript></head><body>",
         "<header class='bar'><img src='/logo.png' alt=''><strong>COCFARM</strong>",
         f"<span id='when' class='small soft'>{updated_txt}</span></header>",
-        f"<div class='shell' data-page='dashboard'><nav aria-label='Pages'>{links}{out}</nav>",
+        f"<div class='shell' data-page='dashboard'><nav aria-label='{html.escape('页面导航' if zh else 'Pages')}'>{links}{out}</nav>",
         # (what the page's own looks compare: the browser rewrites the rest)
         f"<main class='{'all' if several else 'only'}' data-is='{hashlib.sha256(main.encode()).hexdigest()[:16]}'>{main}</main></div><script nonce='{nonce}'>",
         script, "</script></body></html>"))
@@ -907,7 +907,8 @@ class Dashboard:
                 if len(hosts) == 1 and (hosts[0] == here or self._this_pc()
                                         and hosts[0] == f"localhost:{here.rsplit(':', 1)[1]}"):
                     return True
-                self._send(403, "COCFARM: open the address shown in Settings > App")
+                self._send(403, "COCFARM：请打开“设置 → 应用”中显示的访问地址" if _is_zh()
+                           else "COCFARM: open the address shown in Settings > App")
                 return False
 
             def _key(self) -> str:
@@ -940,10 +941,11 @@ class Dashboard:
                 if not self._named_right():
                     return
                 if self.headers.get("Origin") != f"http://{self.headers['Host']}":
-                    self._send(403, "COCFARM: this has to come from the page itself")
+                    self._send(403, "COCFARM：该请求必须来自面板页面本身" if _is_zh()
+                               else "COCFARM: this has to come from the page itself")
                     return
                 if not 0 <= size <= MOST_SENT:
-                    self._send(400, "Bad request")
+                    self._send(400, "无效请求" if _is_zh() else "Bad request")
                     return
                 fields = parse_qs(sent.decode("utf-8", "replace"))
                 path = urlparse(self.path).path
@@ -965,26 +967,29 @@ class Dashboard:
                     self._ask()
                     return
                 if not hmac.compare_digest(field("token").encode(), webauth.form_key(key).encode()):
-                    self._send(403, "COCFARM: this page is out of date. Reload it.")
+                    self._send(403, "COCFARM：页面已过期，请刷新后重试。" if _is_zh()
+                               else "COCFARM: this page is out of date. Reload it.")
                     return
                 if path == "/out":
                     dashboard.devices.leave(key)
                     self._go((self._cookie("", 0),))
                     return
                 if not self._may_control():
-                    self._send(403, "COCFARM: this device can only look (see Settings > App)")
+                    self._send(403, "COCFARM：当前设备仅可查看，无法远程控制（见“设置 → 应用”）" if _is_zh()
+                               else "COCFARM: this device can only look (see Settings > App)")
                     return
                 farm, do, mode, account = field("farm"), field("do"), field("mode"), field("account")
                 if path != "/do" or not (farm.isascii() and farm.isdecimal() and len(farm) < 6) \
                         or not (do in ACTIONS or do == "mode" and mode):
-                    self._send(400, "Bad request")
+                    self._send(400, "无效请求" if _is_zh() else "Bad request")
                     return
                 log.info("Dashboard in a browser: farm %s: %s (from: %s)", farm, do, who)
                 try:
                     dashboard.control(int(farm), do, mode, account)
                 except Exception:
                     log.exception("Dashboard: %s farm %s failed", do, farm)
-                    self._send(500, "COCFARM couldn't do that (see its log)")
+                    self._send(500, "COCFARM 无法执行该操作（请查看日志）" if _is_zh()
+                               else "COCFARM couldn't do that (see its log)")
                     return
                 self._go()  # (back to the page, so reloading it doesn't send it again)
 
@@ -1010,13 +1015,14 @@ class Dashboard:
                         self._ask()
                         return
                 if url.path not in ("/", "/api"):
-                    self._send(404, "Not found")
+                    self._send(404, "页面不存在" if _is_zh() else "Not found")
                     return
                 try:
                     snap = dashboard.snapshot()
                 except Exception:
                     log.exception("Dashboard page not made")
-                    self._send(500, "COCFARM couldn't make the page (see its log)")
+                    self._send(500, "COCFARM 生成页面失败（请查看日志）" if _is_zh()
+                               else "COCFARM couldn't make the page (see its log)")
                     return
                 if url.path == "/api":
                     self._send(200, json.dumps(snap), "application/json")

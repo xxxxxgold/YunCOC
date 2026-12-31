@@ -925,7 +925,7 @@
       "troops_and_spells": "兵种和法术",
       "only_this_equipment": "仅限此装备",
       "town_hall_n": "大本营 {n}",
-      "th_lvnow_describe": "TH {lv}{now}：{describe}",
+      "th_lvnow_describe": "{lv} 本{now}：{describe}",
       "plan_removed": "已移除计划",
       "either": "任一",
       "no_such_setup": "没有此配置",
@@ -1240,7 +1240,7 @@
       "what_the_game_showed_when": "最近 {KEEP_DAYS} 天一轮失败时游戏显示的画面。COCFARM 会自动遮盖左上角的名称和部落（你的，或进攻时防守方的）、部落聊天、部落战地图上的名称，以及有图片时的部落要塞（图片 → 部落要塞）。在图片上拖动可遮盖更多；拖动框可移动，拖动边和角可调整大小；右键点击可移除。保存的文件不会改变。",
       "in_place": "原地",
       "something_went_wrong_exc": "出错了：{exc}",
-      "okay": "Okay",
+      "okay": "确定",
       "town_hall_th_locked": "大本营 {th}：{locked}",
       "town_hall_th_hasn_t_2": "大本营 {th} 尚未解锁这些，因此显示为灰色并跳过：\n",
       "connected_to_name": "✓ 已连接到 {name}",
@@ -1336,7 +1336,7 @@
       "none_picked": "未选择"
     },
     "badged": {
-      "beta": "Beta"
+      "beta": "测试版"
     },
     "instance_name": {
       "name_instance_int": "{name}（实例 {int}）"

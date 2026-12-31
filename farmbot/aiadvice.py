@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable
 
-from farmbot import ai
+from farmbot import ai, i18n
 
 if TYPE_CHECKING:
     from farmbot.tasks.search import Loot
@@ -63,6 +63,8 @@ class Suggestion:
 
     def text(self) -> str:
         """The suggestion as a line for the log: the step, then why."""
+        if i18n.current().lower().startswith("zh"):
+            return f"{i18n.tr(ACTIONS[self.action])}。{i18n.tr(self.why)}".strip()
         return f"{ACTIONS[self.action]}. {self.why}".strip()
 
 
@@ -155,7 +157,8 @@ def ask(base: str, model: str, state: str, sensible: dict[str, str] | None = Non
         "action": {"type": "string", "enum": offered}, "why": {"type": "string"}}}
     try:
         model = ai.pick_model(base, model)
-        answer = ai.chat(base, model, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": state}],
+        sys_prompt = SYSTEM + (' Write the "why" field in Simplified Chinese.' if i18n.current().lower().startswith("zh") else "")
+        answer = ai.chat(base, model, [{"role": "system", "content": sys_prompt}, {"role": "user", "content": state}],
                          ANSWER_TIMEOUT, json_answer=limits, context=CONTEXT, temperature=0.0)
         return read_answer(answer, sensible, state)
     except ai.AIError as exc:

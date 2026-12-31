@@ -5055,8 +5055,8 @@ def run_gui(config_path: str, serial: str | None = None, start: bool = False) ->
     else:
         try:
             language = load_config(config_path).bot.language
-        except Exception:  # (an unreadable file: the window says why, in English)
-            language = i18n.ENGLISH
+        except Exception:  # (an unreadable file: fall back to Windows' language)
+            language = gui_lang.system_language()
     gui_lang.install(app, language)
     splash.message("Building the window…")
     window = FarmbotWindow(config_path, serial)

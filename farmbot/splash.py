@@ -15,7 +15,7 @@ from PySide6.QtCore import QEvent, QEventLoop, QObject, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
-from farmbot import __version__, look, motion
+from farmbot import __version__, i18n, look, motion
 
 log = logging.getLogger(__name__)
 
@@ -170,7 +170,7 @@ class _Splash(QWidget):
             p.setPen(FAINT)
             p.setFont(QFont("Segoe UI", 9))
             p.drawText(QRectF(x, top + ASK_VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter,
-                       f"Version {__version__}")
+                       i18n.tr(f"Version {__version__}"))
             p.end()
             return
         if not self.logo.isNull():
@@ -182,7 +182,8 @@ class _Splash(QWidget):
         p.drawText(QRectF(x, middle + TITLE_TOP, width, 36), Qt.AlignmentFlag.AlignCenter, "COCFARM")
         p.setPen(FAINT)
         p.setFont(QFont("Segoe UI", 9))
-        p.drawText(QRectF(x, middle + VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter, f"Version {__version__}")
+        p.drawText(QRectF(x, middle + VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter,
+                   i18n.tr(f"Version {__version__}"))
         p.fillRect(QRectF(card.center().x() - 40, middle + BAR_TOP, 80, 3), ACCENT)
         if self.text:
             p.setFont(QApplication.font())
@@ -209,7 +210,7 @@ def show() -> QWidget | None:
 def message(text: str) -> None:
     """Say what's loading, under the logo."""
     if _splash is not None:
-        _splash.text = text
+        _splash.text = i18n.tr(text)
         _splash.repaint()
         QApplication.processEvents()
 
@@ -265,9 +266,9 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
     texts = QVBoxLayout()
     texts.setSpacing(4)
     if text:
-        texts.addWidget(label(text, TEXT, "10.5pt 'Segoe UI'" if listed else "10pt 'Segoe UI'"))
+        texts.addWidget(label(i18n.tr(text), TEXT, "10.5pt 'Segoe UI'" if listed else "10pt 'Segoe UI'"))
     if detail:
-        texts.addWidget(label(detail, FAINT, "9pt 'Segoe UI'"))
+        texts.addWidget(label(i18n.tr(detail), FAINT, "9pt 'Segoe UI'"))
     rows.addLayout(texts)
     rows.addSpacing(6 if listed else 0)
     if not listed:
@@ -286,7 +287,7 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
         for i, answer in enumerate(buttons):
             button = QPushButton(panel)
             if isinstance(answer, tuple):
-                words, note = answer
+                words, note = i18n.tr(answer[0]), i18n.tr(answer[1])
                 main = i == next(n for n, b in enumerate(buttons) if isinstance(b, tuple))
                 button.setStyleSheet(_CHOICE.format(
                     bg="#22344d" if main else "#2b2b2b", border=ACCENT.name() if main else BORDER.name(),
@@ -305,7 +306,7 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 rows.addWidget(button)
             else:
-                button.setText(answer)
+                button.setText(i18n.tr(answer))
                 button.setStyleSheet(_QUIET)
                 footer.addWidget(button)
             button.clicked.connect(lambda _=False, n=i: pressed(n))
@@ -323,7 +324,7 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
                     rows.addLayout(row)
                 row = QHBoxLayout()
                 row.addStretch(1)
-            button = QPushButton(words, panel)
+            button = QPushButton(i18n.tr(words), panel)
             main = i == 0
             button.setStyleSheet(_BUTTON.format(bg=ACCENT.name() if main else "#2d2d2d", fg="#ffffff",
                                                 border=ACCENT.name() if main else BORDER.name(),
@@ -412,7 +413,7 @@ class Overlay(QWidget):
 
     def __init__(self, window: QWidget, dark: bool, text: str = "", scale: float = 1.0) -> None:
         super().__init__(window)
-        self.dark, self.text, self.base = dark, text, scale
+        self.dark, self.text, self.base = dark, i18n.tr(text), scale
         self.logo = QPixmap(str(LOGO))
         self.started = time.monotonic()
         self.last_frame = self.last_events = 0.0
