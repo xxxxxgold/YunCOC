@@ -1,11 +1,8 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: ❓ Ask a question
-    url: https://github.com/BilinP/COCFARM/discussions/categories/q-a
-    about: Help with setup, settings or how something works. Bug reports are for things that are broken.
-  - name: 💡 Suggest an idea
-    url: https://github.com/BilinP/COCFARM/discussions/categories/ideas
-    about: Feature requests and ideas go in Discussions, where others can upvote them.
-  - name: 💬 Chat with other players
-    url: https://github.com/BilinP/COCFARM/discussions
-    about: Share results and settings, or just talk COCFARM.
+  - name: ❓ Ask a question / 提问交流
+    url: https://github.com/xxxxxgold/YunCOC/discussions
+    about: Help with setup, settings, or how something works. Bug reports belong in Issues.
+  - name: ⬆️ Upstream Project (BilinP/COCFARM)
+    url: https://github.com/BilinP/COCFARM
+    about: Visit the upstream COCFARM repository for upstream-specific discussions and releases.
