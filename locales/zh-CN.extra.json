@@ -244,5 +244,7 @@
   "Heroes and Earthquakes in battle": "修复战斗中的英雄落点与地震配合",
   "Heroes sent past the map's edge go to the edge at once, the army stays behind its Earthquakes, and a Builder Base hero left waiting is sent in.": "落点超出地图边界的英雄会自动拉回边缘立即放下，部队紧跟地震法术方向推进，并修复夜世界英雄未下场的问题。",
   "Quicker and lighter": "全面提速、更省内存与体积",
-  "Pictures and text on the screen are read faster, the window opens its pages sooner, and COCFARM needs less memory and a smaller download.": "找图与屏幕文字识别全面提速，窗口切页更流畅，整体内存占用和安装包体积显著降低。"
+  "Pictures and text on the screen are read faster, the window opens its pages sooner, and COCFARM needs less memory and a smaller download.": "找图与屏幕文字识别全面提速，窗口切页更流畅，整体内存占用和安装包体积显著降低。",
+  "Claiming the Shop's free gift": "正在领取商店免费礼物",
+  "Claiming reward links": "正在领取奖励链接"
 }

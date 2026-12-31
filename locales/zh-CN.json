@@ -1707,10 +1707,20 @@
       "claimed_on_the_supercell_store": "Supercell 官方商城领取",
       "no_reward_links_right_now": "目前没有奖励链接。",
       "checked_at_checked_some_may": "上次刷新：{checked}。部分福利可能已被领完或过期，实际以游戏内为准。",
-      "couldn_t_get_the_reward": "暂时无法获取奖励链接。"
-    },
-    "picture": {
-      "dark_elixir": "黑油"
+      "couldn_t_get_the_reward": "暂时无法获取奖励链接。",
+      "claim_them_automatically": "自动领取奖励链接",
+      "while_farming_this_account_claims": "挂机期间自动在游戏内领取每一条新福利链接。",
+      "each_account_has_its_own": "每个账号独立开关。已过期或失效的链接只会尝试一次并自动标记；Supercell 官方商城礼物需在网页领取，留给你自行操作。",
+      "claim_the_shop_s_free": "自动领取商店免费礼物",
+      "while_farming_when_the_game": "挂机期间当商店按钮显示“Free!”时自动领取，绝不点击任何收费或消耗宝石的项目。",
+      "no_longer_working": "已失效",
+      "couldn_t_be_claimed": "领取失败",
+      "not_claimed_yet": "尚未领取",
+      "claimed": "✓ 已领取",
+      "expired": "已过期",
+      "doesn_t_work": "链接无效",
+      "claimed_on_join": "已在 {join} 上领取",
+      "claimed_on_len_of_len2": "已在 {len}/{len2} 个账号上领取"
     }
   },
   "tour": {

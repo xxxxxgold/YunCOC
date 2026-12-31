@@ -17,6 +17,8 @@ _SRC_ZH = {"red line": "红线", "building ring": "建筑外圈"}
 _STAGE_ZH = {"Attacking": "进攻中", "Waiting": "等待中", "Searching for a base": "搜鱼中",
              "Upgrading": "升级中", "Collecting": "收资源中", "Builder Base": "夜世界中",
              "home village": "主世界", "builder base": "夜世界", "unknown screen": "未知界面"}
+_REWARD_END_ZH = {"claimed": "领取成功", "already claimed": "此前已领过", "expired": "已过期",
+                  "no such link": "链接无效", "couldn't be claimed": "领取失败", "didn't open": "未能在游戏内打开"}
 
 
 def _res_list(text: str) -> str:
@@ -105,6 +107,15 @@ _EXACT: dict[str, str] = {
     "Lightning: none in the army for the Air Defenses": "雷电法术：配兵中未检测到雷电法术",
     "Lightning: the Air Defenses found are under a button or at the screen's edge": "雷电法术：检测到的防空火箭位于按钮或屏幕边缘，无法点击",
     "Archer Queen walk: no Healers on the bar": "天女滑步：出兵栏中未检测到天使",
+    "Battle speed: 4x": "已切换至 4 倍速战斗",
+    "Shop: claimed the free gift": "商店：已自动领取免费礼物",
+    "Shop: no free gift among the offers": "商店：特惠栏中未发现免费礼物",
+    "Shop: it didn't open on the offers; leaving it": "商店：未能打开特惠页，已退出",
+    "Shop: the free gift didn't come": "商店：免费礼物未能成功领取",
+    "Shop: the gift's decoration is put down": "商店：赠送的装饰物已自动摆放到村庄",
+    "Shop: the gift's decoration doesn't fit where the game offers: left unplaced": "商店：赠送的装饰物暂无空位，留待手动摆放",
+    "Reward links: this emulator is played without ADB, so links can't be opened in the game": "奖励链接：当前模拟器未走 ADB，无法在游戏内自动打开链接",
+    "Reward links: the game doesn't open them now; the rest is left for later": "奖励链接：游戏当前无法响应链接，其余留待稍后再试",
 }
 
 _RULES: tuple[tuple[re.Pattern, object], ...] = (
@@ -174,6 +185,19 @@ _RULES: tuple[tuple[re.Pattern, object], ...] = (
      r"天女滑步：女皇血量告急（\1%），立即开启技能保命"),
     (re.compile(r"^Not searching: ([\d,]+) gold is below ([\d,]+)$"),
      r"跳过搜鱼：当前金币 \1 低于设定的最低搜鱼金币门槛 \2"),
+    (re.compile(r"^Upgraded (\d+) walls? with (gold|elixir) \(([\d,]+)\)$"),
+     lambda m: f"已用{_RES_ZH[m.group(2)]}升级 {m.group(1)} 面城墙（花费 {m.group(3)}）"),
+    (re.compile(r"^Lightning stays in the bar \((\d+) left\)$"),
+     r"雷电法术暂留出兵栏（剩余 \1 发）"),
+    (re.compile(r"^Found (\d+) air defense: (.+)$"),
+     r"已识别 \1 座防空火箭：\2"),
+    (re.compile(r"^Lightning: (\d+) on the Air Defense at (\([^)]+\)): destroyed$"),
+     r"雷电法术：连劈 \1 发摧毁防空火箭 \2"),
+    (re.compile(r"^Reward links: (.+?): (claimed|already claimed|expired|no such link|couldn't be claimed|didn't open)$"),
+     lambda m: f"奖励链接「{m.group(1)}」：{_REWARD_END_ZH[m.group(2)]}"),
+    (re.compile(r"^Ability at x=(\d+): health (\d+)%$"), r"英雄技能（x=\1）：血量降至 \2% 自动触发"),
+    (re.compile(r"^Ability at x=(\d+): time's up$"), r"英雄技能（x=\1）：达到最晚等待时长自动触发"),
+    (re.compile(r"^Ability at x=(\d+): health gone$"), r"英雄技能（x=\1）：濒危自动触发保命"),
     (re.compile(r"^Troop bar: (.+)$"), _troop_bar),
     (re.compile(r"^Heroes and siege go on the (nw|ne|sw|se) side, with the troops$"),
      lambda m: f"英雄与攻城机器随大部队从{_SIDE_ZH[m.group(1)]}侧进场"),
