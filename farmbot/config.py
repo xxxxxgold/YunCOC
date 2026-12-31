@@ -827,7 +827,7 @@ class BotConfig:
     history: str = "attacks.csv"  # one line per attack; "" turns it off
     error_screens: str = "screens/errors"  # screenshot saved when a round fails; "" turns it off
     # Where COCFARM's updates come from (GitHub "owner/name"; "" = never look).
-    update_repo: str = "BilinP/COCFARM"
+    update_repo: str = "xxxxxgold/YunCOC"
     check_updates: bool = True  # look for a newer COCFARM by itself (at most once an hour)
 
 
