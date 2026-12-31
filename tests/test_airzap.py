@@ -126,7 +126,7 @@ def test_which_battles_and_before_any_troop(make_game, monkeypatch, for_stars, k
 
     monkeypatch.setattr(airzap, "zap", zap)
     attack.attack(game, cfg, for_stars=for_stars)
-    assert calls == ([([A], for_stars, 0, True)] if zapped else [])
+    assert calls == ([([A], True, 0, True)] if zapped else [])
     assert any(kind == "troop" for kind, _ in battle.deployed) or battle.deployed
 
 

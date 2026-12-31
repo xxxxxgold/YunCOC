@@ -1783,7 +1783,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         from farmbot.tasks import airzap
 
         fits = bar_fits(game, cfg)  # (before the first, as below)
-        struck = airzap.zap(game, cfg, air_defenses, [p for s in sides for p in troop_edges.get(s, [])], for_stars)
+        struck = airzap.zap(game, cfg, air_defenses, [p for s in sides for p in troop_edges.get(s, [])], True)
         zapped = struck.zapped
         # (any Lightning left goes on one that still stands, or where it went before)
         read.air_defenses = [a for a in read.air_defenses if a not in struck.gone]

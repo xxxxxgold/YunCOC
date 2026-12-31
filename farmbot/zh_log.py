@@ -11,7 +11,8 @@ from collections.abc import Sequence
 from farmbot import i18n, zh_terms
 
 _TS = re.compile(r"^(\d{2}:\d{2}:\d{2}\s+)(.*)$")
-_RES_ZH = {"gold": "金币", "elixir": "圣水", "dark": "黑油", "dark elixir": "黑油", "ice": "冰爽资源"}
+_RES_ZH = {"gold": "金币", "elixir": "圣水", "dark": "黑油", "dark elixir": "黑油", "ice": "冰爽资源",
+           "both villages": "主世界与夜世界"}
 _SIDE_ZH = {"nw": "左上", "ne": "右上", "sw": "左下", "se": "右下"}
 _SRC_ZH = {"red line": "红线", "building ring": "建筑外圈"}
 _STAGE_ZH = {"Attacking": "进攻中", "Waiting": "等待中", "Searching for a base": "搜鱼中",
@@ -166,6 +167,10 @@ _RULES: tuple[tuple[re.Pattern, object], ...] = (
      lambda m: f"资源库已满（{_res_list(m.group(1))}）：停止挂机"),
     (re.compile(r"^Storage full \((.+?)\): not attacking; donating, collecting and upgrades go on$"),
      lambda m: f"资源库已满（{_res_list(m.group(1))}）：暂停进攻，继续捐兵、收资源与自动升级"),
+    (re.compile(r"^Storage full in the (home village|builder base): switching to the (home village|builder base)$"),
+     lambda m: f"{_STAGE_ZH[m.group(1)]}资源库已满，自动切换至{_STAGE_ZH[m.group(2)]}"),
+    (re.compile(r"^Storage full in both villages: stopping$"),
+     "主世界与夜世界资源库均已满：停止挂机"),
     (re.compile(r"^Accounts: (.+?) was told by its name alone \(its player tag couldn't be read\)$"),
      r"账号识别：\1 未能读取玩家标签，仅按名称匹配档案"),
     (re.compile(r"^Accounts: this is another account's village than profile (.+?)'s \(its player tag says so\)$"),
