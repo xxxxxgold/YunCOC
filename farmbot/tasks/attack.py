@@ -42,13 +42,14 @@ from farmbot.attackparts.points import (_landed, back_to_rim, base_center, batch
                                         POINT_MAX_BLOCKED, RIGHT_CORNER, SHADED_SIDE_MAX, SIDE_MAX_BLOCKED,
                                         SIDE_REFUSALS, SKIP_POINT, step_out, TAPS_PER_UNIT, TEXTURE_SIDE_MAX,
                                         tight_front, TIGHT_REACH, troop_side_points, warden_points)
-from farmbot.attackparts.spells import (_ring, _side_points, BAR_CLEAR, clear_of_bar, CORNERS, GOLDEN_ANGLE,
-                                        HEAL_DEEPEST, HEAL_GAP, heal_plan, HEAL_STEP, LaterSpell, nearest_air_defense,
-                                        path_spots, QUAKE_CLEAR, QUAKE_DEEPEST, QUAKE_DEPTHS, quake_front, quake_spots,
-                                        QUAKE_STEP, rage_after, RAGE_DEEPEST, RAGE_DEPTH, RAGE_FIRST, RAGE_GAP,
-                                        rage_plan, RAGE_STEP, RIM_ISO, rim_points, RIM_REACH, RING_GAP, ring_sides,
-                                        role_spot, SIDE_ROW, SIDE_STAGGER, spell_aim, spell_points, spell_spot,
-                                        SPOT_MOVE, SPOT_REACH, SPOT_TRIES, SPREAD_JITTER, waits_already)
+from farmbot.attackparts.spells import (_ring, _side_points, BAR_CLEAR, clear_of_bar, CORNERS, FREEZE_DEEPEST,
+                                        FREEZE_STEP, freeze_plan, GOLDEN_ANGLE, HEAL_DEEPEST, HEAL_GAP, heal_plan,
+                                        HEAL_STEP, LaterSpell, nearest_air_defense, path_spots, POISON_GAP, QUAKE_CLEAR,
+                                        QUAKE_DEEPEST, QUAKE_DEPTHS, quake_front, quake_spots, QUAKE_STEP, rage_after,
+                                        RAGE_DEEPEST, RAGE_DEPTH, RAGE_FIRST, RAGE_GAP, rage_plan, RAGE_STEP, RIM_ISO,
+                                        rim_points, RIM_REACH, RING_GAP, ring_sides, role_spot, safe_spell_spot,
+                                        SIDE_ROW, SIDE_STAGGER, spell_aim, spell_points, spell_spot, SPOT_MOVE,
+                                        SPOT_REACH, SPOT_TRIES, SPREAD_JITTER, waits_already)
 from farmbot.config import HEROES, QUAKE_SPELLS, Config
 from farmbot.game import VIEW_STILL, Game, Stopped, T, view_change
 from farmbot.geometry import STANDARD_WIDTH, Point, Rect, middle, points_along, scaled
@@ -206,11 +207,11 @@ def cast_quakes(game: Game, card: Card, spots: Iterator[Point], count: int | Non
     left = count
     groups = QUAKE_SPOTS if count is None else max(1, -(-count // per))
     for group in range(groups):
-        spot = next(spots)
+        spot = safe_spell_spot(next(spots), game, cfg)
         taps = per if left is None else (left if group == groups - 1 else min(per, left))
         game.tap(*card.center)
         _wait(game, cfg, 0.1, SETTLE)
-        game.tap_many([spot] * taps, jitter=3, pause=max(SPELL_GAP, QUAKE_GAP) if _rhythm(cfg) else QUAKE_GAP)
+        game.tap_many([spot] * taps, jitter=2, pause=max(SPELL_GAP, QUAKE_GAP) if _rhythm(cfg) else QUAKE_GAP)
         _wait(game, cfg, 0.3, SETTLE)
         if left is None:
             log.info("Earthquakes: %d on %s", taps, spot)
@@ -262,9 +263,10 @@ def _top_up_quakes(game: Game, card: Card, spot: Point, left: int, taps: int, cf
         if attempt == QUAKE_TOP_UPS:
             break
         log.info("Earthquakes: %d of %d didn't go down on %s; again", missing, taps, spot)
+        spot = safe_spell_spot(spot, game, cfg)
         game.tap(*card.center)
         _wait(game, cfg, 0.15, SETTLE)
-        game.tap_many([spot] * missing, jitter=3, pause=QUAKE_GAP * 2)
+        game.tap_many([spot] * missing, jitter=2, pause=QUAKE_GAP * 2)
         _wait(game, cfg, 0.3, SETTLE)
     log.warning("Earthquakes: %d of %d still didn't go down on %s", missing, taps, spot)
     return missing
@@ -438,7 +440,8 @@ SPELL_GAP = 0.06  # human-like: about this long between one spell and the next (
 
 
 def cast_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) -> None:
-    """``taps`` spells from ``card`` on ``spot``, one right after another (tight jitter for precise aim)."""
+    """``taps`` spells from ``card`` on ``spot``, one right after another (tight jitter and bar-safe aim)."""
+    spot = safe_spell_spot(spot, game, cfg)
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     if _rhythm(cfg):  # spells one after another, not all in one instant
@@ -476,7 +479,7 @@ def cast_round_rim(game: Game, card: Card, edges: dict[str, list[Point]], center
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     for i in range(0, len(spots), RIM_FINGERS):
-        game.tap_many(spots[i:i + RIM_FINGERS], jitter=4, pause=RIM_GAP)
+        game.tap_many(spots[i:i + RIM_FINGERS], jitter=2, pause=RIM_GAP)
         if i + RIM_FINGERS < len(spots):
             game.wait(game.rng.uniform(*RIM_PACE), exact=True)
     _wait(game, cfg, 0.3, SETTLE)
@@ -487,7 +490,8 @@ RAGE_BEFORE = 0.35  # the very first goes this far in just before the troops do:
 
 
 def cast_one(game: Game, card: Card, spot: Point, cfg: Config) -> None:
-    """One spell from ``card`` on ``spot`` (the card keeps the rest; tight jitter for precise aim)."""
+    """One spell from ``card`` on ``spot`` (the card keeps the rest; tight jitter and bar-safe aim)."""
+    spot = safe_spell_spot(spot, game, cfg)
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     game.tap(*spot, jitter=2)
@@ -553,9 +557,11 @@ def cast_due(game: Game, cfg: Config) -> None:
                 if not isinstance(getattr(game, "one_cast_at", None), dict):
                     game.one_cast_at = {}
                 game.one_cast_at[spell.role] = now
-                rest = [s for s in later if s.one and s.role == spell.role and s.role in roles.HURT]
-                for k, other in enumerate(sorted(rest, key=lambda s: s.due), start=1):
-                    other.due = max(other.due, now + k * HEAL_GAP)  # (one brought sooner: the rest keep their gaps)
+                gap = HEAL_GAP if spell.role in roles.HURT else POISON_GAP if spell.role == roles.POISON else 0.0
+                if gap:
+                    rest = [s for s in later if s.one and s.role == spell.role]
+                    for k, other in enumerate(sorted(rest, key=lambda s: s.due), start=1):
+                        other.due = max(other.due, now + k * gap)  # (one delayed/sooner: the rest keep their gaps)
                 continue
             log.info("%s Spell %s%s", spell.role.capitalize(),
                      f"now a hero is hurt ({hurt:.0%})" if hurt is not None and now < spell.due else "on its time",
@@ -2152,6 +2158,25 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
                                                             name=found.get(card) if scrolls else None,
                                                             page=getattr(game, "bar_page", 0)))
                     log.info("Heal: %d one at a time along the push, %.0f s apart", counts.get(card), HEAL_GAP)
+                elif role in roles.FROZEN and (counts.get(card) or 1) > 1:
+                    at = role_spot(role, way(), troop_edges, edges, center, sides, read.castle, cfg)
+                    depth = min(acfg.star_spell_depth + roles.AHEAD + roles.DEEPER * (2 if role == roles.ICE else 1),
+                                0.9 if role == roles.FREEZE else 0.95)
+                    for due, spot_f in freeze_plan(counts.get(card), game.clock() + roles.LATER[role], way(),
+                                                   troop_edges, center, sides, depth, at):
+                        game.later_spells.append(LaterSpell(card, role, due, spot_f, 1, edges, center, one=True,
+                                                            name=name if scrolls else None,
+                                                            page=getattr(game, "bar_page", 0)))
+                    log.info("%s: %d one at a time, %.0f s apart", role.capitalize(), counts.get(card),
+                             roles.FROZEN_GAP)
+                elif role == roles.POISON and (counts.get(card) or 1) > 1:
+                    at = role_spot(role, way(), troop_edges, edges, center, sides, read.castle, cfg)
+                    start = game.clock() + roles.LATER[role]
+                    for i in range(counts.get(card) or 1):
+                        game.later_spells.append(LaterSpell(card, role, start + i * POISON_GAP, at, 1, edges, center,
+                                                            one=True, name=name if scrolls else None,
+                                                            page=getattr(game, "bar_page", 0)))
+                    log.info("Poison: %d one at a time, %.0f s apart", counts.get(card), POISON_GAP)
                 elif role in roles.LATER:
                     at = role_spot(role, way(), troop_edges, edges, center, sides, read.castle, cfg)
                     # (a bar that scrolls: the card may have gone from where it is now; found again when due)
