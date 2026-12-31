@@ -321,15 +321,18 @@ _UI_TEXT: dict[str, tuple[str, str]] = {
                   "17 curated Home Village presets; apply full attack settings in one click and fine-tune below."),
     "apply_btn": ("套用流派", "Apply"),
     "reset_btn": ("恢复默认", "Reset"),
+    "tune_btn": ("英雄与法术微调", "Hero & spells"),
     "apply_tip": ("立即将所选流派的全套 [attack] 战术参数写入当前账号（自动记录历史快照，可一键撤销）",
                   "Apply this archetype's [attack] settings immediately (saved to 7-day History with Undo)."),
     "reset_tip": ("将微调过的参数还原为当前流派的内置默认值",
                   "Restore managed settings back to this archetype's built-in defaults."),
+    "tune_tip": ("跳转到「军队」页并自动展开英雄前戏、咏王空陆、雷电/地震等详细参数进行微调",
+                 "Jump to the Army tab and expand Hero & Spell options to fine-tune details."),
     "dash_title": ("主世界流派", "Home archetype"),
     "dash_btn": ("切换", "Change"),
-    "status_exact": ("当前状态：已套用 {name}", "Active: {name}"),
-    "status_modified": ("当前状态：基于 {name}（已微调 {n} 项）", "Active: {name} (modified {n} setting(s))"),
-    "status_custom": ("当前状态：自定义进攻配置", "Active: Custom attack settings"),
+    "status_exact": ("✓ 已套用：{name}", "✓ Active: {name}"),
+    "status_modified": ("● 基于 {name}（已微调 {n} 项）", "● {name} (modified {n})"),
+    "status_custom": ("自定义进攻配置", "Custom attack settings"),
     "dash_exact": ("{name}（{th}）· {cat}", "{name} ({th}) · {cat}"),
     "dash_modified": ("{name}（已微调 {n} 项）", "{name} (modified {n})"),
     "dash_custom": ("自定义进攻配置（点右侧可一键套用内置流派）", "Custom attack settings (click Change to pick a preset)"),
@@ -395,6 +398,82 @@ def preview_text(arch: Archetype, lang: str | None = None) -> str:
         army=arch.army_zh if zh else arch.army_en,
         how=arch.how_zh if zh else arch.how_en,
     )
+
+
+def highlights(arch: Archetype, lang: str | None = None) -> list[str]:
+    """Concise human-readable tags summarizing the active switches of ``arch``."""
+    zh = is_zh(lang)
+    s = effective_settings(arch)
+    tags: list[str] = []
+    if s["dark_run"]:
+        tags.append("专劈黑油钻井" if zh else "Dark drills zap")
+    elif s["league_bonus"]:
+        tags.append(f"联赛 {int(round(s['league_bonus_damage'] * 100))}% 撤退" if zh
+                    else f"League {int(round(s['league_bonus_damage'] * 100))}%")
+    elif s["zap_air_defenses"]:
+        tags.append("雷电劈防空" if zh else "Zap Air Defenses")
+    elif s["lightning_target"] == "strongest":
+        tags.append("雷电劈最强防御" if zh else "Zap strongest core")
+
+    if s["hero_walk"] == "queen":
+        tags.append(f"天女前戏 {int(s['walk_time'])}s" if zh else f"Queen walk {int(s['walk_time'])}s")
+    elif s["hero_walk"] == "champion":
+        tags.append(f"闰土先手 {int(s['walk_time'])}s" if zh else f"Champion charge {int(s['walk_time'])}s")
+
+    if s["super_troops"]:
+        tags.append("自动开超级兵" if zh else "Auto super troops")
+
+    warden_map = {"air": ("咏王空中", "Warden air"), "ground": ("咏王地面", "Warden ground")}
+    if s["warden_mode"] in warden_map:
+        tags.append(warden_map[s["warden_mode"]][0 if zh else 1])
+
+    if s["quake_aim"] == "path":
+        tags.append(f"{s['quakes_per_spot']}震开墙" if zh else f"{s['quakes_per_spot']}x Quake path")
+    elif s["quake_aim"] == "ring":
+        tags.append("图腾+环震" if zh else "Totem + Ring quake")
+
+    if s["funnel"] == "troops":
+        tags.append("兵种清边" if zh else "Troop funnel")
+    elif s["push_lead"] == "heroes":
+        tags.append("英雄先手清边" if zh else "Hero-lead funnel")
+
+    if s["rage_ahead"]:
+        tags.append("狂暴前置" if zh else "Rage ahead")
+    elif s["spells_follow"]:
+        tags.append("法术跟随" if zh else "Spells follow")
+
+    if s["pair_sides"]:
+        tags.append("对角双边" if zh else "Opposite sides")
+    elif s["placement"] == "loot":
+        tags.append("资源富集侧" if zh else "Toward loot")
+    elif s["placement"] == "layout":
+        tags.append("按阵型下兵" if zh else "By base layout")
+    else:
+        tags.append(f"四周 {s['waves']} 波" if zh else f"Spread {s['waves']} waves")
+
+    if s["use_siege"]:
+        tags.append("攻城开启" if zh else "Siege on")
+    if s["stay_for_star"]:
+        tags.append("保底拿星" if zh else "Stay for star")
+    return tags
+
+
+def preview_html(arch: Archetype, lang: str | None = None) -> str:
+    import html as _html
+
+    zh = is_zh(lang)
+    cat = _html.escape(category_name(arch.category, lang))
+    th = _html.escape(arch.th_label())
+    chips = _html.escape(" · ".join(highlights(arch, lang)))
+    army = _html.escape(arch.army_zh if zh else arch.army_en)
+    how = _html.escape(arch.how_zh if zh else arch.how_en)
+    if zh:
+        return (f"<b>{cat} · {th}</b>　{chips}<br>"
+                f"<b>推荐配兵：</b>{army}<br>"
+                f"<b>打法机制：</b>{how}")
+    return (f"<b>{cat} · {th}</b> — {chips}<br>"
+            f"<b>Army:</b> {army}<br>"
+            f"<b>Tactics:</b> {how}")
 
 
 def effective_settings(arch: Archetype) -> dict[str, Any]:
