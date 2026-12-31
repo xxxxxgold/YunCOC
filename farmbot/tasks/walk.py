@@ -828,9 +828,12 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
                              there, "seen at" if spot is not None else "last seen at" if now - done.seen_at <= FRESH
                              else f"by her heading, {now - done.seen_at:.1f} s since she was seen at", done.seen,
                              ": to land as the fox's turn ends" if early else "")
+                    from farmbot.attackparts.spells import safe_spell_spot
+
+                    target = safe_spell_spot(there, game, cfg)
                     game.tap(*spell.center)
                     game.wait(SPELL_TAP_WAIT)
-                    game.tap(*there, jitter=3)
+                    game.tap(*target, jitter=2)
                     done.cast += 1
                     done.casts.append(now)
                     done.cast_at, done.held, done.missed, done.still = now, None, False, False

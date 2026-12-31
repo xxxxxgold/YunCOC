@@ -1429,6 +1429,17 @@ class Commander:
             self.tries = 2  # (refused every way: the normal code has a last go at them)
         return bool(out)
 
+    def _defense_aim(self, name: str, at: Point) -> Point:
+        """Calibrate a detected defense center down to its ground base (e.g. Inferno +14px, Monolith +17px)."""
+        from farmbot.attackparts import zapspot
+        from farmbot.tasks import darkrun
+
+        screen = getattr(self.game, "screen", None)
+        if screen is None or screen.ndim < 2 or screen.shape[1] < 200:
+            return at
+        drop = zapspot.stands_at(name, at, screen.shape[1])
+        return drop if darkrun.aimable(drop, self.game, self.cfg) else at
+
     def spot(self, zone: str, role: str | None) -> Point:
         """Where ``zone`` is on this base now (the only place a point is made)."""
         _, troop_edges, center, _, _ = self.f.view()
@@ -1441,8 +1452,11 @@ class Commander:
             if target is None:  # (gone since the order was listed)
                 return self.spot(CORE, role)
             self.frozen[target.at] = self.game.clock()
-            return target.at
+            return self._defense_aim(target.name, target.at) if target.patch is not None else target.at
         if zone == AIR_DEFENSE and self.f.air_defense:
+            screen = getattr(self.game, "screen", None)
+            if screen is not None and screen.ndim >= 2 and float(screen.std()) >= 10.0:
+                return self._defense_aim("air_defense", self.f.air_defense)
             return self.f.air_defense
         since = 0.0 if self.troops_at is None else self.game.clock() - self.troops_at
         depth = {ENTRY: 0.2, CORE: 0.95}.get(zone)

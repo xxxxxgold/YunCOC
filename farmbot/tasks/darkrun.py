@@ -34,7 +34,9 @@ LEAST_GAIN = 200  # dark elixir, as shown: a Lightning that brings less is the d
 MOST_GAIN = 0.25  # of the dark elixir left: a Lightning that seems to bring more is read once more (live, 22 Dec: 13%
 # at most, a loot boost changing nothing, as both numbers have it; a number with a digit cut off loses half or more)
 STRIKE_WAIT = 2.5  # s for the bolts to land and the loot to count down
-TAP_OFF = 4  # px a spell's tap can land off its spot (attack.cast_one's jitter)
+TAP_OFF = 4  # px a spell's tap can land off its spot (safety margin for aimable)
+DRILL_FEET = 5  # px below drill template center to its 3x3 ground base at 1177px width (measured on real bases)
+DRILL_STD_MIN = 10.0  # ignore flat synthetic blank screens when applying ground-base calibration
 ROW_RIGHT = 605  # px from the left of End Battle's picture to the right end of Boost Heroes, the last in its row
 NEXT_LEFT = 90  # px from the left of Next's picture to the button's own left end (both measured on two screens)
 BUTTON_BOXES = [box for box in ZoneConfig().exclude if box[1] < 0 < box[2]]  # the settings' boxes for the buttons
@@ -101,6 +103,20 @@ def _buttons(game: Game) -> list[Rect] | None:
         return None  # (not where they belong: one of them is something else)
     return [Rect(0, end.y - end.h // 2 - clear, right, h),
             Rect(left, following.y - following.h // 2 - clear, w - left, h)]
+
+
+def aim_point(game: Game, at: Point, cfg: Config) -> Point:
+    """Calibrate Dark Elixir Drill tap point down to its 3x3 ground base center on real frames."""
+    screen = getattr(game, "screen", None)
+    if screen is None or screen.ndim < 2 or screen.shape[1] < 200:
+        return at
+    h, w = screen.shape[:2]
+    x, y = at
+    roi = screen[max(0, y - 12):min(h, y + 12), max(0, x - 12):min(w, x + 12)]
+    if roi.size == 0 or float(roi.std()) < DRILL_STD_MIN:
+        return at
+    drop = (x, round(y + DRILL_FEET * w / 1177))
+    return drop if aimable(drop, game, cfg) else at
 
 
 def aimable(at: Point, game: Game, cfg: Config) -> bool:
@@ -239,8 +255,9 @@ def _zap_fast(game: Game, cfg: Config, drills: list[Point], card: Card, count: i
     for at, taps in turns:
         if spent():
             break
+        drop = aim_point(game, at, cfg)
         cast.extend([(card, getattr(game, "bar_page", 0))] * taps)
-        attack.cast_burst(game, card, at, taps, cfg)
+        attack.cast_burst(game, card, drop, taps, cfg)
         on[at] = on.get(at, 0) + taps
         game.refresh()  # (the card as it is now, for spent())
     if not on:
@@ -281,9 +298,10 @@ def _zap(game: Game, cfg: Config, drills: list[Point], cast: list[tuple[Card, in
         return
     for at in clear:
         here, before, last, why = 0, left, None, None  # (last: what the one before brought)
+        drop = aim_point(game, at, cfg)
         while here < MOST_ON_ONE and not spent():
             cast.append((card, getattr(game, "bar_page", 0)))
-            attack.cast_one(game, card, at, cfg)
+            attack.cast_one(game, card, drop, cfg)
             here += 1
             attack._wait(game, cfg, STRIKE_WAIT, attack.SETTLE)
             now = _dark_after(game, cfg, left)

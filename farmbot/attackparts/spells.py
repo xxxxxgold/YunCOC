@@ -273,6 +273,14 @@ def clear_of_bar(spots: list[Point], game: Game, cfg: Config) -> list[Point]:
     return [(min(max(x, BAR_CLEAR), w - BAR_CLEAR), min(max(y, BAR_CLEAR), low)) for x, y in spots]
 
 
+def safe_spell_spot(spot: Point, game: Game, cfg: Config) -> Point:
+    """Keep a single spell tap off the troop bar and screen edges on real-sized frames."""
+    screen = getattr(game, "screen", None)
+    if screen is None or screen.ndim < 2 or screen.shape[0] < 200 or screen.shape[1] < 200:
+        return spot
+    return clear_of_bar([spot], game, cfg)[0]
+
+
 RAGE_FIRST = 4.0  # rage_ahead: s after the troops are down that the first Rage goes, as they reach the walls
 RAGE_GAP = 9.0  # ...and between one Rage and the next (Valkyries fight their way in slowly)
 RAGE_DEPTH = 0.6  # the first this far in along the way (0: the deploy line, 1: the centre)
@@ -311,6 +319,24 @@ def heal_plan(count: int | None, start: float, edges: dict[str, list[Point]], ce
     way in from ``sides``, each next one further in as the troops get there."""
     return [(start + i * HEAL_GAP, plan.push_spot(edges, center, sides, min(depth + i * HEAL_STEP, HEAL_DEEPEST)))
             for i in range(count or 1)]
+
+
+FREEZE_STEP = 0.06  # each follow-up Freeze/Ice advances slightly deeper toward core defenses
+FREEZE_DEEPEST = 0.95
+POISON_GAP = 10.0  # s between Poison spells on one spot (Poison does not stack)
+
+
+def freeze_plan(count: int | None, start: float, focus: list[str] | None, edges: dict[str, list[Point]],
+                center: Point | None, sides: list[str], depth: float,
+                fallback: Point | None) -> list[tuple[float, Point]]:
+    """Schedule Freeze/Ice Block spells one at a time (``FROZEN_GAP`` apart) so durations never overlap."""
+    n = count or 1
+    if focus:
+        return [(start + i * roles.FROZEN_GAP,
+                 plan.push_spot(edges, center, sides, min(depth + i * FREEZE_STEP, FREEZE_DEEPEST)))
+                for i in range(n)]
+    spot = fallback or center or base_center(edges)
+    return [(start + i * roles.FROZEN_GAP, spot) for i in range(n)]
 
 
 @dataclass
