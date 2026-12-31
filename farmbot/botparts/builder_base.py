@@ -3,6 +3,7 @@ upgrades and walls, and its battle."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
 
 from farmbot import bob, human, screens
@@ -283,6 +284,16 @@ class BuilderBaseMixin:
         self.status("Attacking (builder base)")
         if self._not_yet("builder_heroes", "the builder base hero"):
             bcfg = builder.without_hero(bcfg)
+        elif self.village is not None:
+            now = self._now().timestamp()
+            bb_heroes = [i for i in self.village.bb_levels if i // 1_000_000 == 28]
+            if bb_heroes:
+                awake = [i for i in bb_heroes if not any(end > now for _, end in self.village.bb_rising.get(i, ()))]
+                if not awake:
+                    log.info("Builder base hero is upgrading: attacking without a hero")
+                    bcfg = builder.without_hero(bcfg)
+                elif len(awake) < 2 and bcfg.switch_hero:
+                    bcfg = replace(bcfg, switch_hero=False)
         # (A Clan Games challenge's note: caught right after Return Home, and read once home.)
         self.game.note_wanted, self.game.games_note = bool(self.config.clan_games.enabled and self._games_going), None
         result = builder.attack(self.game, bcfg,

@@ -177,8 +177,8 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
             last = wait
         log.info("The next request in %s", f"{wait / 60:.0f} min at most" if wait else "an unknown time")
     elif _request_free(game):
-        log.info("The request didn't go out, though its button is free: trying again next round")
-        wait = 0.0
+        log.info("The request didn't go out, though its button is free (Clan Castle full?): waiting before trying again")
+        wait = None
     else:
         log.info("Request is on cooldown%s", f" for {wait / 60:.0f} more min" if wait else "")
     if close:

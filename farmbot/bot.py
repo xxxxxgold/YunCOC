@@ -1160,6 +1160,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self.attacks += 1
         self.attacks_today += 1
         self._since_break += 1
+        if getattr(self, "_request_full", False):
+            self._next_request = None
+            self._request_full = False
         log.info("Attack #%d done", self.attacks)
         # Read the gain as soon as we're home, so the last attack of a run
         # is logged with it too.

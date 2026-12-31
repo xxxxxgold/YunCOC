@@ -69,8 +69,10 @@ class ClanMixin:
                 self._next_request = None  # still on cooldown, or it couldn't be done: again next round
                 return
             wait = None
+            self._request_full = False
         else:
-            _, wait = clan.request_troops(self.game, self.config.clan, close=False)
+            sent, wait = clan.request_troops(self.game, self.config.clan, close=False)
+            self._request_full = not sent and wait is None
         # Back when the game's cooldown (read off the button) may be over, or
         # after the configured interval when it couldn't be read. (0: it couldn't
         # be tried, the chat didn't open: due again the next round.)
