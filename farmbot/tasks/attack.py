@@ -438,7 +438,7 @@ SPELL_GAP = 0.06  # human-like: about this long between one spell and the next (
 
 
 def cast_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) -> None:
-    """``taps`` spells from ``card`` on ``spot``, one right after another."""
+    """``taps`` spells from ``card`` on ``spot``, one right after another (tight jitter for precise aim)."""
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
     if _rhythm(cfg):  # spells one after another, not all in one instant
@@ -447,7 +447,7 @@ def cast_burst(game: Game, card: Card, spot: Point, taps: int, cfg: Config) -> N
     else:
         pause = 0.0
         game.note("battle_rhythm", SPELL_GAP * (taps - 1) + human.pauses_extra(taps, SPELL_GAP))
-    game.tap_many([spot] * taps, jitter=4, pause=pause)
+    game.tap_many([spot] * taps, jitter=2, pause=pause)
     _wait(game, cfg, 0.3, SETTLE)
 
 
@@ -487,10 +487,10 @@ RAGE_BEFORE = 0.35  # the very first goes this far in just before the troops do:
 
 
 def cast_one(game: Game, card: Card, spot: Point, cfg: Config) -> None:
-    """One spell from ``card`` on ``spot`` (the card keeps the rest)."""
+    """One spell from ``card`` on ``spot`` (the card keeps the rest; tight jitter for precise aim)."""
     game.tap(*card.center)
     _wait(game, cfg, 0.1, SETTLE)
-    game.tap(*spot, jitter=4)
+    game.tap(*spot, jitter=2)
     _wait(game, cfg, 0.2, SETTLE)
 
 
