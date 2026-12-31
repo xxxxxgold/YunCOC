@@ -289,7 +289,7 @@ class Picks:
         for i, name in enumerate(chosen, 1):
             done = name in self.done
             short, long = self.busy.get(name, ("", ""))
-            left = f"  · {i18n.tr('maxed')}" if name in self.maxed else f"  · {i18n.tr('nothing left')}"
+            left = i18n.tr("  · maxed") if name in self.maxed else i18n.tr("  · nothing left")
             item = QListWidgetItem(f"{i}.  {i18n.tr(name)}" + (left if done else f"  · {i18n.tr(short)}" if short else ""))
             item.setData(Qt.UserRole, name)
             item.setSizeHint(QSize(0, ORDER_ROW))
@@ -528,7 +528,7 @@ class CastleArmies(QWidget):
         for i, entry in enumerate(entries, 1):
             parsed = parse_entry(entry)
             name, count = parsed if parsed else (entry, None)
-            item = QListWidgetItem(f"{i}.  {i18n.tr(name)}" + ("" if parsed else f"  · {i18n.tr('not a unit')}"))
+            item = QListWidgetItem(f"{i}.  {i18n.tr(name)}" + ("" if parsed else i18n.tr("  · not a unit")))
             item.setData(Qt.UserRole, entry)
             item.setSizeHint(QSize(0, ORDER_ROW))
             lst.addItem(item)
@@ -593,7 +593,8 @@ class CastleArmies(QWidget):
         menu = RoundMenu(parent=self)
         for heading, units in self.groups.items():
             room = {"spell": c.spells, "siege": c.siege}.get(units[0].kind, c.troops) if units else 0
-            sub = RoundMenu(i18n.tr(heading) if room else f"{i18n.tr(heading)} ({i18n.tr('no room at this level')})", menu)
+            heading = i18n.tr(heading)
+            sub = RoundMenu(heading if room else i18n.tr(f"{heading} (no room at this level)"), menu)
             for unit in units:
                 action = Action(i18n.tr(f"{unit.name}  ·  {unit.housing} space"))
                 action.setEnabled(bool(room) and unit.name not in had)

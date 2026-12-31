@@ -83,6 +83,8 @@ def template(node: ast.JoinedStr) -> str | None:
 
 
 def is_text(s: str) -> bool:
+    if re.search(r"[\u4e00-\u9fff]", s):
+        return False  # localized CJK branch literal, not English source text
     # (a placeholder's name is no word shown, nor a tag's: '<span style=...>{line}</span>' is markup only)
     words = re.sub(r"<[^<>]*>", "", i18n.PLACEHOLDER.sub("", s)).strip()
     if not words or not WORD.search(words) or NOT_TEXT.search(s) or "\\" in s:
@@ -229,6 +231,8 @@ def check(folder: Path = ROOT / "locales", code: bool = True) -> list[str]:
     if code and i18n.flatten(build(i18n.read("en", folder))) != english:
         problems.append("en.json: not up to date with the window's text: run python packaging/locales.py")
     for path in sorted(folder.glob("*.json")):
+        if path.stem.endswith(".extra"):
+            continue
         data = i18n.read(path.stem, folder)
         meta = data.get("meta", {})
         if meta.get("code") != path.stem or not meta.get("name") or not meta.get("native_name"):
