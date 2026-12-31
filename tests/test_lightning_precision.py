@@ -213,3 +213,73 @@ def test_cast_one_uses_tight_jitter_radius() -> None:
     with patch.object(attack, "_wait", lambda *a: None):
         attack.cast_one(_FakeGame(), CARD, (600, 350), Config())
     assert taps[-1] == (600, 350, 2)
+
+
+def test_star_bonus_zaps_air_defenses_when_switch_on_and_army_unrecognized() -> None:
+    """Regression: during Star Bonus (for_stars=True, push=False), read.kind is None;
+    explicit zap_air_defenses=True must still scan and zap Air Defenses (while known ground skips)."""
+    import pathlib
+    import random
+    import tempfile
+    from farmbot import buildings
+    from tests import conftest
+    from tests.conftest import FakeClock, FakeDevice
+    from tests.test_plan import CountingBattle, base_screen, battle_on
+
+    def run_case(kind: str | None) -> list:
+        calls: list = []
+        with tempfile.TemporaryDirectory(prefix="yuncoc_starzap_") as tmp:
+            tpl_root = conftest.template_root(pathlib.Path(tmp))
+            vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
+            battle = CountingBattle([("troop", 6), ("spell", 4)])
+            device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+            clock = FakeClock()
+            game = Game(device, vision, sleep=clock.sleep, clock=clock, ui_scale=1.0)
+            game.rng = random.Random(0)
+            cfg = Config()
+            cfg.attack.zap_air_defenses = True
+            cfg.attack.spells = "auto"
+            with patch.object(attack, "RESULT_SCREENS", pathlib.Path(tmp) / "results"), \
+                 patch.object(attack, "read_army_and_base", return_value=attack.BaseRead(kind)), \
+                 patch.object(buildings, "find", side_effect=lambda v, s, n, *a: [(600, 350)] if n == T.AIR_DEFENSE else []), \
+                 patch.object(airzap, "zap", side_effect=lambda g, c, ads, *a: (calls.append(list(ads)), airzap.Struck(gone=list(ads)))[1]):
+                attack.attack(game, cfg, for_stars=True, push=(kind is not None))
+        return calls
+
+    assert run_case(None) == [[(600, 350)]], "Star Bonus with zap_air_defenses=True and unknown army must zap ADs"
+    assert run_case("ground") == [], "Star Bonus with recognized ground army must still skip airzap"
+
+
+def test_remaining_lightning_fallback_uses_ground_base_aim_without_darkrun_scope_error() -> None:
+    """Regression: cast_spells() fallback for surviving read.air_defenses works with dark=False and aims at AD base."""
+    import pathlib
+    import random
+    import tempfile
+    from farmbot import roles
+    from tests import conftest
+    from tests.conftest import FakeClock, FakeDevice
+    from tests.test_plan import CountingBattle, base_screen, battle_on
+
+    spots: list[tuple[int, int]] = []
+    ad = (600, 350)
+    with tempfile.TemporaryDirectory(prefix="yuncoc_adfb_") as tmp:
+        tpl_root = conftest.template_root(pathlib.Path(tmp))
+        vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
+        battle = CountingBattle([("troop", 6), ("spell", 4)])
+        device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+        clock = FakeClock()
+        game = Game(device, vision, sleep=clock.sleep, clock=clock, ui_scale=1.0)
+        game.rng = random.Random(0)
+        cfg = Config()
+        cfg.attack.spells = "auto"
+        with patch.object(attack, "RESULT_SCREENS", pathlib.Path(tmp) / "results"), \
+             patch.object(attack, "read_army_and_base", return_value=attack.BaseRead("air", air_defenses=[ad])), \
+             patch.object(airzap, "zap", return_value=airzap.Struck(gone=[])), \
+             patch.object(roles, "spell_role", return_value=roles.ZAP), \
+             patch.object(darkrun, "aimable", return_value=True), \
+             patch.object(attack, "cast_together", side_effect=lambda g, c, at, *a: spots.append(at)):
+            attack.attack(game, cfg, for_stars=True, push=True)
+    expected = zapspot.stands_at("air_defense", ad, base_screen().shape[1])
+    assert spots == [expected], (spots, expected)
+
+
