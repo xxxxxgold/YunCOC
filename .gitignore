@@ -89,3 +89,32 @@ onboarding.json
 
 # Measurements made while optimizing (tools/perf_bench.py, tools/detection_compare.py): kept locally
 .perf/
+
+# Local AI workflow & agent directories (kept locally, never pushed)
+.trellis/
+.agent/
+.agents/
+.codex/
+AGENTS.md
+.cursor/
+.trae/
+.windsurf/
+.gemini/
+
+# Secrets, API keys, certificates & local credential files (never committed)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*secret*.json
+*secret*.toml
+*secret*.yaml
+*secret*.yml
+*credential*.json
+*token*.json
+*.local.toml
+*.local.json
+*.log
