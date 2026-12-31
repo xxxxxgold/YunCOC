@@ -163,6 +163,8 @@ def clean_army(entries: list) -> list[dict[str, int]]:
 
 @dataclass
 class AttackConfig:
+    # Built-in Home Village archetype id (farmbot/archetypes.py): "" for custom settings.
+    archetype: str = ""
     # The army: one of the game's saved recipes (Battle, Edit Army, Saved
     # Recipes) by its name, made the army at the bot's next visit home when it
     # changes ("": the army is left as it is). Saved with each attack setup.

@@ -1823,6 +1823,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.army_row.setContent(f"Built for you: {strategy.name}" if strategy is not None else
                                  f"Built for you: {picked}" if picked else
                                  f"Your saved recipe: {recipe}" if recipe else "The army you have now in the game")
+        self._refresh_archetype_status(values)
 
     def _mode_card(self, group) -> Card:
         self.mode_box = ComboBox()

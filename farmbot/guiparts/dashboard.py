@@ -353,12 +353,17 @@ class DashboardMixin:
                       {"home": "Home village", "builder": "Builder base"}, width=130)
         self.shown_when("bot.mode", "bot.auto_first", when="auto")
         # What it's set to look for and fight with, each a click from where it's set.
+        from farmbot import archetypes
+
         look, fight = PushButton(FIF.EDIT, "Change"), PushButton(FIF.EDIT, "Change")
+        pick_arch = PushButton(FIF.EDIT, archetypes.ui_text("dash_btn"))
         look.clicked.connect(lambda: self.show_page("Home village", "bases"))
+        pick_arch.clicked.connect(lambda: self.show_page("Home village", "attacking"))
         fight.clicked.connect(lambda: self.show_page("Home village", "army"))
         self.loot_row = self._card(farm, None, FIF.SEARCH, "Loot to look for", " ", look)
+        self.archetype_row = self._card(farm, None, FIF.GAME, archetypes.ui_text("dash_title"), " ", pick_arch)
         self.army_row = self._card(farm, None, FIF.PEOPLE, "Army", " ", fight)
-        self.shown_when("bot.mode", self.loot_row, self.army_row, when=("home", "auto"))
+        self.shown_when("bot.mode", self.loot_row, self.archetype_row, self.army_row, when=("home", "auto"))
         # The builder panel is shorter than the page: keep this group from stretching into the gap.
         farm.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         # Builders above the battle's cards, so the scouting, the session and the log stay together.

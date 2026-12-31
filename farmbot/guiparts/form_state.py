@@ -59,6 +59,7 @@ class FormStateMixin:
         self._fit_search_minimums()  # this account's Town Hall's, if known and never set by hand
         self._adopt_army()
         self._show_army()  # (not on the form: shown from the settings)
+        self._show_archetypes()
         self._show_learned()
         self._watch_army_file()  # (this account's: only a newer army in it is taken)
 

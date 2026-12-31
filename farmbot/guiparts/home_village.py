@@ -113,6 +113,34 @@ class HomeVillageMixin:
         self.depends("search.lower_after", "search.lower_by")
 
     def _attacking_tab(self, page: Page) -> Pieces:
+        from farmbot import archetypes
+
+        arch_group = page.add(Group(archetypes.ui_text("group_title")))
+        self.archetype_box = ComboBox()
+        self.archetype_box.setMinimumWidth(260)
+        self.archetype_box.currentIndexChanged.connect(self._preview_archetype)
+        self.archetype_apply = PushButton(FIF.ACCEPT, archetypes.ui_text("apply_btn"))
+        self.archetype_apply.setToolTip(archetypes.ui_text("apply_tip"))
+        self.archetype_apply.clicked.connect(lambda: self._apply_archetype())
+        self.archetype_reset = TransparentPushButton(FIF.RETURN, archetypes.ui_text("reset_btn"))
+        self.archetype_reset.setToolTip(archetypes.ui_text("reset_tip"))
+        self.archetype_reset.clicked.connect(self._reset_archetype)
+        self._card(arch_group, None, FIF.GAME, archetypes.ui_text("card_title"), archetypes.ui_text("card_desc"),
+                   self.archetype_box, self.archetype_apply, self.archetype_reset)
+        preview_card = SimpleCardWidget()
+        preview_layout = QVBoxLayout(preview_card)
+        preview_layout.setContentsMargins(16, 12, 16, 12)
+        preview_layout.setSpacing(6)
+        self.archetype_status = StrongBodyLabel("")
+        self.archetype_status.setWordWrap(True)
+        self.archetype_preview = _muted(CaptionLabel(""))
+        self.archetype_preview.setWordWrap(True)
+        preview_layout.addWidget(self.archetype_status)
+        preview_layout.addWidget(self.archetype_preview)
+        arch_group.addSettingCard(preview_card)
+        yield
+        self._show_archetypes()
+
         saved = page.add(Group("Saved attacks"))
         self.setup_name = EditableComboBox()
         self.setup_name.setFixedWidth(200)
@@ -1120,3 +1148,105 @@ class HomeVillageMixin:
         card.set_total = set_total
         _show_card(card, False, "builders")  # until the village data is read
         return card
+
+    def _show_archetypes(self) -> None:
+        from farmbot import archetypes
+
+        if hasattr(self, "archetype_box"):
+            village = self.current_village()
+            th = village.town_hall if village is not None else None
+            items = archetypes.ordered(th)
+            prev_id = self.archetype_box.currentData()
+            _, active_arch, _ = archetypes.status_for(self.config.attack)
+            wanted_id = active_arch.id if active_arch is not None else (prev_id or items[0].id)
+            self.archetype_box.blockSignals(True)
+            try:
+                self.archetype_box.clear()
+                target_idx = 0
+                for idx, arch in enumerate(items):
+                    self.archetype_box.addItem(archetypes.combo_label(arch, th), userData=arch.id)
+                    if arch.id == wanted_id:
+                        target_idx = idx
+                self.archetype_box.setCurrentIndex(target_idx)
+            finally:
+                self.archetype_box.blockSignals(False)
+            self._preview_archetype()
+        self._refresh_archetype_status()
+
+    def _selected_archetype(self):
+        from farmbot import archetypes
+
+        if not hasattr(self, "archetype_box"):
+            return None
+        return archetypes.by_id(self.archetype_box.currentData())
+
+    def _preview_archetype(self) -> None:
+        from farmbot import archetypes
+
+        if not hasattr(self, "archetype_preview"):
+            return
+        arch = self._selected_archetype()
+        self.archetype_preview.setText(archetypes.preview_text(arch) if arch is not None else "")
+
+    def _apply_archetype(self, arch=None, *, is_reset: bool = False) -> None:
+        import copy
+
+        from qfluentwidgets import InfoBarIcon
+
+        from farmbot import archetypes, snapshots
+        from farmbot.gui import notice, undo_notice
+
+        arch = arch or self._selected_archetype()
+        if arch is None:
+            return
+        self._autosave()
+        before = copy.deepcopy(self.config)
+        account = self.config.profiles.active
+        new = copy.deepcopy(self.config)
+        new.attack = archetypes.applied(new.attack, arch)
+        changed = snapshots.changes(self.config, new)
+        shown = archetypes.display_name(arch)
+        if not changed:
+            notice(InfoBarIcon.INFORMATION, archetypes.ui_text("toast_already", name=shown), "",
+                   duration=3000, parent=self)
+            self._refresh_archetype_status()
+            return
+        label = archetypes.ui_text("history_label", name=arch.name_en)
+        self._apply_changes(label, new, changed)
+        self._autosave()
+
+        def undo() -> None:
+            if self.config.profiles.active != account:
+                return
+            revert = snapshots.changes(self.config, before)
+            if revert:
+                self._apply_changes(archetypes.ui_text("history_undo", name=arch.name_en), before, revert)
+                self._autosave()
+            self._show_archetypes()
+            notice(InfoBarIcon.SUCCESS, archetypes.ui_text("toast_undone"), "", duration=3000, parent=self)
+
+        toast_key = "toast_reset" if is_reset else "toast_applied"
+        undo_notice(archetypes.ui_text(toast_key, name=shown), undo, self)
+
+    def _reset_archetype(self) -> None:
+        from farmbot import archetypes
+
+        self._autosave()
+        state, arch, _ = archetypes.status_for(self.config.attack)
+        if state == "modified" and arch is not None:
+            self._apply_archetype(arch, is_reset=True)
+
+    def _refresh_archetype_status(self, values: dict[str, Any] | None = None) -> None:
+        from farmbot import archetypes
+        from farmbot.form import validate
+
+        if values is None and hasattr(self, "bindings") and not getattr(self, "_loading", False):
+            values, _ = validate(self.collect())
+        state, text, _ = archetypes.status_summary(self.config.attack, values, for_dashboard=False)
+        if hasattr(self, "archetype_status"):
+            self.archetype_status.setText(text)
+        if hasattr(self, "archetype_reset"):
+            self.archetype_reset.setVisible(state == "modified")
+        if hasattr(self, "archetype_row"):
+            _, dash_text, _ = archetypes.status_summary(self.config.attack, values, for_dashboard=True)
+            self.archetype_row.setContent(dash_text)
