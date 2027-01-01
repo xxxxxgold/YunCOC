@@ -1769,6 +1769,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         if len(sides) < len(acfg.sides):
             log.info("This battle goes in from the %s side%s", " and ".join(sides), "" if len(sides) == 1 else "s")
     zapped, fits = None, None
+    pre_zap_frame = getattr(getattr(game, "recorder", None), "current_frame_id", None)
     keep_lightning = dark  # what's left of it stays in the bar for the next battle
     picks = acfg.lightning_target != zapspot.AUTO and acfg.spells in ("auto", "all") and not (dark or league)
 
@@ -1792,6 +1793,8 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         fits = bar_fits(game, cfg)  # (before the first, as below)
         struck = airzap.zap(game, cfg, air_defenses, [p for s in sides for p in troop_edges.get(s, [])], True)
         zapped = struck.zapped
+        if zapped.cast > 0:
+            commander.note_pre_spell(game, "lightning_spell", zapped.cast)
         # (any Lightning left goes on one that still stands, or where it went before)
         read.air_defenses = [a for a in read.air_defenses if a not in struck.gone]
         game.refresh()
@@ -1802,6 +1805,8 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         # last on show, a bar that goes on past the screen's edge would look as if it ended there.
         fits = bar_fits(game, cfg)
         zapped = darkrun.zap(game, cfg, drills)
+        if zapped.cast > 0:
+            commander.note_pre_spell(game, "lightning_spell", zapped.cast)
         game.refresh()
         if acfg.dark_leave and zapped.whole and zapped.cast:
             taken = finish_battle(game, cfg, target, room, dark=True, leave=True)
@@ -1924,6 +1929,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
                 "commander": head.plan.strategy if head is not None else "",
             },
             screen=game.screen,
+            frame_id=pre_zap_frame if reason == "initial" else None,
         )
 
     _trace_plan("initial")

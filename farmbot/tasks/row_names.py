@@ -180,6 +180,28 @@ def match(found: list[Row], lines: list[tuple[int, str | None]]) -> dict[Row, st
     return out
 
 
+def _read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
+    """Fallback single-row OCR for a row skipped inside a tall dense list crop."""
+    from farmbot.redact import read_text
+
+    screen = game._current()
+    h, w = screen.shape[:2]
+    x0 = max(w - NAMES_FROM_RIGHT, 0)
+    x1 = max(x0 + 1, w - ICON_COLUMN // 2)
+    y0 = max(0, row.y + WALL_ROW_BAND[0] - 8)
+    y1 = min(h, row.y + WALL_ROW_BAND[1] + 6)
+    crop = screen[y0:y1, x0:x1]
+    if not crop.size:
+        return None
+    padded = cv2.copyMakeBorder(crop, 16, 16, 16, 16, cv2.BORDER_REPLICATE)
+    lines = read_text(padded, OCR_ZOOM) or []
+    for _, text in lines:
+        found = building(text, which)
+        if found is not None:
+            return found
+    return None
+
+
 def names(game: Game, found: list[Row], lst: BuildList = HOME,
           which: str = "buildings") -> dict[Row, str | None] | None:
     """The building (or research) each of the rows ``found`` (on the screen
@@ -194,4 +216,9 @@ def names(game: Game, found: list[Row], lst: BuildList = HOME,
         for row, name in match(found, again).items():
             if out[row] is None and name is not None:
                 out[row] = name
+    for row, name in list(out.items()):
+        if name is None:
+            rescued = _read_row(game, row, which)
+            if rescued is not None:
+                out[row] = rescued
     return out
