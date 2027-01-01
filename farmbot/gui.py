@@ -1389,6 +1389,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._web_said: dict[int, str] = {}  # farm -> why what the page asked didn't work
         self.stop_event: threading.Event | None = None
         self.pause_event = threading.Event()  # Pause: the bot waits at its next safe point
+        self._recorder: Any = None  # active TraceRecorder for this farm while running
         self.play_next: list[str] = []  # the account the browser page's Start asked for (none, or one)
         self.reread_switch_list = threading.Event()  # Read again (Farms page): its bot reads the Switch ID list
         # Read my army from the game (Army tab), the farm playing: the profiles that asked ("": the main
@@ -4174,9 +4175,15 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             device = connect()
             instances.connected.add(self.farm)
             vision = Vision(TemplateLibrary(self.config.bot.templates), self.config.bot.threshold)
+            from farmbot import trace
+
+            recorder = trace.open_recorder(self.config, farm=self.farm, device=device)
+            self._recorder = recorder
+            self.events.put(("trace_state", recorder.mode if recorder is not None else None))
             game = Game(device, vision, stop_event=stop_event, ui_scale=self.config.device.ui_scale,
                         window_scale=self.config.device.window_scale,
-                        picture_scales=self.config.device.picture_scales)
+                        picture_scales=self.config.device.picture_scales,
+                        recorder=recorder)
             bot = Bot(game, self.config,
                       on_status=lambda s: self.events.put(("status", s)),
                       on_base=lambda loot, ok: self.events.put(("base", (loot, ok, game.screen))),
@@ -4207,6 +4214,10 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                 bot.run()
             finally:
                 played = played or getattr(game, "village_seen", False)
+                self._recorder = None
+                self.events.put(("trace_state", None))
+                if recorder is not None:
+                    recorder.close()
             if bot.left_until is not None:
                 self.events.put(("left", (bot.left_until, bot.left_for)))
 
@@ -4545,6 +4556,17 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                             "farm plays it.")
                 elif kind == "left":
                     self._left_until = data
+                elif kind == "trace_state":
+                    self._update_trace_controls()
+                elif kind == "trace_saved":
+                    notice(InfoBarIcon.SUCCESS, "Snapshot saved",
+                           f"Saved to {data}. Give this folder to an AI to inspect frames, taps and logs.",
+                           duration=6000, parent=self)
+                elif kind == "trace_exported":
+                    notice(InfoBarIcon.SUCCESS, "Diagnostic bundle exported",
+                           f"Saved redacted zip to {data}.", duration=6000, parent=self)
+                elif kind == "trace_error":
+                    notice(InfoBarIcon.WARNING, "Diagnostic recording", str(data), duration=5000, parent=self)
                 elif kind == "finished":
                     self._stop_when_paused = False
                     if not self._running():  # (else started again already, maybe for another account)
@@ -4599,6 +4621,98 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                     "Every this many attacks, your Ollama suggests a next step. 0: never.", "attacks")
         self.shown_when("ai.enabled", "ai.ollama_url", "ai.model", wrong, command, "ai.suggest_every")
         self._commander_cards(ai)
+
+    def _trace_group(self, page: Page) -> None:
+        """Settings → Help: flight recorder that captures frames, actions and logs for AI analysis."""
+        group = page.add(Group("AI diagnostic recording"))
+        self.segments(group, "trace.mode", FIF.CAMERA, "Recording mode",
+                      "Saves screenshots, clicks, template matches and full debug logs so an AI can diagnose bugs. "
+                      "Blackbox keeps the last seconds in memory and writes to disk when something fails; Full trace "
+                      "records every round.",
+                      {"off": "Off", "blackbox": "Blackbox", "full": "Full trace"}, width=115)
+        self.number(group, "trace.ring_seconds", FIF.STOP_WATCH, "Blackbox window",
+                    "How many seconds of recent frames, clicks and logs Blackbox keeps in memory before dumping on an "
+                    "error or snapshot.", "s")
+        self.number(group, "trace.max_mb", FIF.SAVE, "Storage limit",
+                    "Oldest recording sessions are deleted automatically once the folder grows past this size.", "MB")
+        self.number(group, "trace.keep_days", FIF.DATE_TIME, "Keep recordings",
+                    "Recording sessions older than this many days are removed automatically when the bot starts.",
+                    "days")
+        self.segments(group, "trace.image_format", FIF.PHOTO, "Frame format",
+                      "WebP keeps files small and fast; PNG is lossless and uses more disk space.",
+                      {"webp": "WebP", "png": "PNG"}, width=95)
+        self.switch(group, "trace.capture_vision", FIF.SEARCH, "Record template matches",
+                    "Include template matching boxes, confidence scores and OCR readings in the timeline.")
+        self.switch(group, "trace.annotate_on_close", FIF.EDIT, "Render click overlays automatically",
+                    "Draw tap points, swipe paths and match boxes onto frames when a recording finishes.")
+        self.shown_when("trace.mode", "trace.max_mb", "trace.keep_days", "trace.image_format",
+                        "trace.capture_vision", "trace.annotate_on_close", when=("blackbox", "full"))
+        self.shown_when("trace.mode", "trace.ring_seconds", when="blackbox")
+
+        open_btn = PushButton(FIF.FOLDER, "Open folder")
+        open_btn.clicked.connect(self._open_recordings)
+        snap_btn = PushButton(FIF.CAMERA, "Save snapshot")
+        snap_btn.setToolTip("Dump the current blackbox buffer or bookmark the active recording")
+        snap_btn.clicked.connect(self._save_trace_snapshot)
+        self.trace_help_snapshot_button = snap_btn
+        export_btn = PushButton(FIF.SHARE, "Export for AI")
+        export_btn.setToolTip("Export the newest recording as a privacy-redacted zip bundle")
+        export_btn.clicked.connect(self._export_latest_trace)
+        self._card(group, None, FIF.DOCUMENT, "Recorded sessions",
+                   "Open the local recordings folder, trigger a snapshot while running, or export the latest session "
+                   "with personal details masked.", open_btn, snap_btn, export_btn)
+        self._update_trace_controls()
+
+    def _recordings_root(self) -> Path:
+        return instances.resolve(self.config, self.config.trace.folder or "recordings")
+
+    def _open_recordings(self) -> None:
+        folder = self._recordings_root()
+        folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(folder.resolve()))
+
+    def _save_trace_snapshot(self) -> None:
+        rec = self._recorder
+        if rec is None:
+            self.events.put(("trace_error", "Start farming with Blackbox or Full recording on first."))
+            return
+
+        def work() -> None:
+            try:
+                saved = rec.trigger_snapshot("manual_snapshot", detail="Triggered from GUI", manual=True, wait=True)
+                if saved is not None:
+                    self.events.put(("trace_saved", str(saved)))
+                else:
+                    self.events.put(("trace_error", "Nothing buffered to save yet."))
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("trace_error", str(exc)))
+
+        threading.Thread(target=work, name="trace-snapshot", daemon=True).start()
+
+    def _export_latest_trace(self) -> None:
+        root = self._recordings_root()
+        templates = self.config.bot.templates
+        rec = self._recorder
+
+        def work() -> None:
+            try:
+                from farmbot import trace, trace_report
+
+                target_dir = None
+                if rec is not None and rec.mode == "full":
+                    target_dir = rec.trigger_snapshot("export_flush", manual=False, wait=True)
+                if target_dir is None:
+                    sessions = trace.list_sessions(root, limit=1)
+                    if not sessions:
+                        self.events.put(("trace_error", f"No recordings found in {root}."))
+                        return
+                    target_dir = sessions[0]["path"]
+                out = trace_report.export_bundle(target_dir, redact=True, templates=templates, render=True)
+                self.events.put(("trace_exported", str(out)))
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("trace_error", str(exc)))
+
+        threading.Thread(target=work, name="trace-export", daemon=True).start()
 
     def _commander_cards(self, group) -> None:
         """The attack commander (``farmbot/commander.py``)."""

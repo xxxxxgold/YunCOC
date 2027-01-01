@@ -1293,7 +1293,40 @@
       "couldn_t_check_the_player": "Couldn't check the player tag",
       "cocfarm_is_playing_with_name": "COCFARM is playing with {name}'s settings, going by the name alone. If you have accounts with similar names, check that it's the right one. If this keeps happening, send a bug report from Settings → Help.",
       "this_account_has_several_profiles": "This account has several profiles",
-      "the_farms_page_can_merge": "The Farms page can merge them into {name}, once every farm is stopped."
+      "the_farms_page_can_merge": "The Farms page can merge them into {name}, once every farm is stopped.",
+      "recording_mode": "Recording mode",
+      "blackbox_window": "Blackbox window",
+      "how_many_seconds_of_recent": "How many seconds of recent frames, clicks and logs Blackbox keeps in memory before dumping on an error or snapshot.",
+      "storage_limit": "Storage limit",
+      "oldest_recording_sessions_are_deleted": "Oldest recording sessions are deleted automatically once the folder grows past this size.",
+      "keep_recordings": "Keep recordings",
+      "recording_sessions_older_than_this": "Recording sessions older than this many days are removed automatically when the bot starts.",
+      "frame_format": "Frame format",
+      "webp_keeps_files_small_and": "WebP keeps files small and fast; PNG is lossless and uses more disk space.",
+      "record_template_matches": "Record template matches",
+      "include_template_matching_boxes_confidence": "Include template matching boxes, confidence scores and OCR readings in the timeline.",
+      "render_click_overlays_automatically": "Render click overlays automatically",
+      "draw_tap_points_swipe_paths": "Draw tap points, swipe paths and match boxes onto frames when a recording finishes.",
+      "open_folder": "Open folder",
+      "save_snapshot": "Save snapshot",
+      "dump_the_current_blackbox_buffer": "Dump the current blackbox buffer or bookmark the active recording",
+      "export_for_ai": "Export for AI",
+      "export_the_newest_recording_as": "Export the newest recording as a privacy-redacted zip bundle",
+      "recorded_sessions": "Recorded sessions",
+      "open_the_local_recordings_folder": "Open the local recordings folder, trigger a snapshot while running, or export the latest session with personal details masked.",
+      "ai_diagnostic_recording": "AI diagnostic recording",
+      "blackbox": "Blackbox",
+      "start_farming_with_blackbox_or": "Start farming with Blackbox or Full recording on first.",
+      "triggered_from_gui": "Triggered from GUI",
+      "nothing_buffered_to_save_yet": "Nothing buffered to save yet.",
+      "no_recordings_found_in_root": "No recordings found in {root}.",
+      "snapshot_saved": "Snapshot saved",
+      "saved_to_data_give_this": "Saved to {data}. Give this folder to an AI to inspect frames, taps and logs.",
+      "diagnostic_bundle_exported": "Diagnostic bundle exported",
+      "saved_redacted_zip_to_data": "Saved redacted zip to {data}.",
+      "diagnostic_recording": "Diagnostic recording",
+      "saves_screenshots_clicks_template_matches_2": "Saves screenshots, clicks, template matches and full debug logs so an AI can diagnose bugs. Blackbox keeps the last seconds in memory and writes to disk when something fails; Full trace records every round.",
+      "full_trace": "Full trace"
     },
     "farms_page": {
       "farms": "Farms",
@@ -1670,7 +1703,9 @@
       "0_only_bases_nobody_took": "0: only bases nobody took a star from yet. 1 or 2: bases with that many stars or fewer may be attacked again. 3: any base. In the last 3 hours the bot plays before the war ends, any base with fewer than 3 stars is attacked if there's no other."
     },
     "status_mixin": {
-      "keep_farming_it_farms_on": "Keep farming: it farms on. Close the game: until the first upgrade is done. Close COCFARM: the game, the emulator and COCFARM close, and Windows opens them again when the first upgrade is done (task \"{TASK}\"); it farms just until it can pay for the next one. Needs the village data. With war attacks on, both also come back when battle day begins, and for the war's last hours if you have attacks left."
+      "keep_farming_it_farms_on": "Keep farming: it farms on. Close the game: until the first upgrade is done. Close COCFARM: the game, the emulator and COCFARM close, and Windows opens them again when the first upgrade is done (task \"{TASK}\"); it farms just until it can pay for the next one. Needs the village data. With war attacks on, both also come back when battle day begins, and for the war's last hours if you have attacks left.",
+      "rec_full": "● REC Full",
+      "rec_blackbox": "● REC Blackbox"
     },
     "checks_mixin": {
       "cocfarm_couldn_t_save_your": "COCFARM couldn't save your settings. Close any program that has its files open, and make sure the disk isn't full, then check again.",
@@ -1721,6 +1756,10 @@
       "doesn_t_work": "Doesn't work",
       "claimed_on_join": "Claimed on {join}",
       "claimed_on_len_of_len2": "Claimed on {len} of {len2} accounts"
+    },
+    "dashboard_mixin": {
+      "ai_diagnostic_recording_is_active": "AI diagnostic recording is active for this run (Settings → Help)",
+      "save_the_recent_frames_actions": "Save the recent frames, actions and logs right now for AI analysis"
     }
   },
   "tour": {

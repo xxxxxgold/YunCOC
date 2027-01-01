@@ -73,6 +73,8 @@ class PicturesMixin:
         self._show_error_count()
         self._ai_group(page)
         yield
+        self._trace_group(page)
+        yield
 
         page.add(_heading("Error screenshots"))
         page.add(_muted(BodyLabel(

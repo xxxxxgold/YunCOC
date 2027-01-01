@@ -234,6 +234,25 @@ class StatusMixin:
         fixing = self.status_now.state == "problem" and self.problem is not None and not running
         self.big_primary.setVisible(fixing)
         self.big_secondary.setVisible(fixing and bool(secondary))
+        self._update_trace_controls(running)
+
+    def _update_trace_controls(self, running: bool | None = None) -> None:
+        if running is None:
+            running = self._running()
+        rec = getattr(self, "_recorder", None)
+        active = bool(running and rec is not None)
+        mode = rec.mode if rec is not None else self.config.trace.mode
+        if hasattr(self, "trace_badge"):
+            if active:
+                self.trace_badge.setText(tr("● REC Full") if mode == "full" else tr("● REC Blackbox"))
+                tint(self.trace_badge, ON_ACCENT,
+                     lambda: f"background: {BAD}; border-radius: 8px; padding: 2px 10px; font-size: 12px; "
+                             "font-weight: 600;")
+            self.trace_badge.setVisible(active)
+        if hasattr(self, "trace_snapshot_button"):
+            self.trace_snapshot_button.setVisible(active)
+        if hasattr(self, "trace_help_snapshot_button"):
+            self.trace_help_snapshot_button.setEnabled(active)
 
     def _big_primary_clicked(self) -> None:
         text = self.big_primary.property("english") or self.big_primary.text()
