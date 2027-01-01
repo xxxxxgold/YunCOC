@@ -1024,6 +1024,17 @@ def battle(game: Game, cfg: CapitalConfig) -> float:
     reserve = army.reserve() if second else None
     log.info("Clan Capital: %s army; dropping the troops at %s%s", army.style, ", ".join(map(str, spots)),
              f"; {reserve[1]} {reserve[0].replace('_', ' ')} kept for {second}" if reserve else "")
+    if getattr(game, "recorder", None) is not None:
+        game.recorder.record_battle_plan(
+            "capital",
+            mode=army.style,
+            center=middle,
+            sides=["capital"],
+            edges={"candidates": found},
+            troop_edges={"drop": spots, **({"second": [second]} if second else {})},
+            strategy={"army_style": army.style, "one_clump": one_clump},
+            screen=screen,
+        )
     for name in tanks:
         _drop_spread(game, army.x(name), spots, army.count(name), name, points, have=_have(army, name))
     if tanks:

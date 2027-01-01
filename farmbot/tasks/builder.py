@@ -778,6 +778,16 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
     centre = base_centre(screen)
     troops = ready_troops(screen, cfg)
     log.info("Stage: hero and %d troop card(s) from the %s corner", len(troops), side)
+    if getattr(game, "recorder", None) is not None:
+        game.recorder.record_battle_plan(
+            "builder",
+            mode="stage1" if first else "stage2",
+            center=centre,
+            sides=[side],
+            troop_edges={side: [point]},
+            strategy={"corner": cfg.corner, "cards": len(troops)},
+            screen=screen,
+        )
     hero = Slot(0, cfg.hero_x)
     if cfg.use_hero and cfg.switch_hero:
         health = hero_health(screen, cfg)

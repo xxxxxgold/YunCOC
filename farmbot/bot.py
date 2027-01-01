@@ -447,6 +447,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log line)."""
         log.debug("Status: %s", text)
         self._doing = text  # (for a failure's log line: what the bot was at)
+        rec = getattr(self.game, "recorder", None)
+        if rec is not None:
+            rec.record_phase(text, attacks=self.attacks, mode=self.config.bot.mode)
         if self._on_status:
             self._on_status(text)
 
@@ -1353,8 +1356,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 return False
             self.game.wait(HOME_POLL, exact=True)
 
-    def _save_error_screen(self) -> None:
+    def _save_error_screen(self, reason: str = "error_screen", detail: str = "", where: str = "") -> None:
         """Keep what the bot was looking at when a round failed, for debugging."""
+        rec = getattr(self.game, "recorder", None)
+        if rec is not None:
+            rec.record_error(reason, detail or self._doing, where=where, screen=self.game.screen)
         folder, screen = self.config.bot.error_screens, self.game.screen
         if not folder or screen is None:
             return
@@ -1386,6 +1392,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         except Stopped:
             log.info("Stopped")
         except Exception as exc:
+            rec = getattr(self.game, "recorder", None)
+            if rec is not None:
+                rec.record_error("bot_stopped", str(exc), where=diag.where(exc), screen=self.game.screen)
             from farmbot.friendly import explain
 
             problem = explain(str(exc))
@@ -1523,7 +1532,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             except (screens.NotLoggedIn, SameAccount, GameNotInstalled,
                     builder.DeploymentCountError) as exc:  # restarting won't help
                 log.error("%s: stopping", exc)
-                self._save_error_screen()
+                self._save_error_screen(type(exc).__name__, str(exc), diag.where(exc))
                 raise
             except Exception as exc:  # keep farming through recoverable failures
                 if self._other_device_shown():  # (failed on its window: a restart would take it back)
@@ -1580,7 +1589,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log.error("Cycle failed (%d in a row): %s [%s]", self.errors, diag.failure(exc),
                   self._diagnostics())
         diag.traceback_to_file(log, exc, "the round")
-        self._save_error_screen()
+        self._save_error_screen("round_failed", str(exc), diag.where(exc))
         self._deploy_alert()  # a battle that failed after its army was refused
         if self.errors >= MAX_CONSECUTIVE_ERRORS:
             raise RoundsFailed(f"{self.errors} rounds in a row failed, though the game was restarted "

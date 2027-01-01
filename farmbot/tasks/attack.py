@@ -1879,6 +1879,55 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         quake_at = (path_spots(troop_edges, center, sides, game.size[0]) if quakes_first
                     else quake_spots(spot, edges, center, game.rng))
 
+    def _trace_plan(reason: str) -> None:
+        rec = getattr(game, "recorder", None)
+        if rec is None:
+            return
+        t_dict: dict = {}
+        ads = air_defenses or read.air_defenses
+        if ads:
+            t_dict["air_defenses"] = ads
+        if drills:
+            t_dict["drills"] = drills
+        if storage is not None:
+            t_dict["storage"] = storage
+        if read.castle is not None:
+            t_dict["castle"] = read.castle
+        if head is not None and getattr(head, "targets", None):
+            t_dict["commander_targets"] = [
+                {"name": t.name, "at": [int(round(t.at[0])), int(round(t.at[1]))], "danger": round(float(t.danger), 2)}
+                for t in head.targets
+            ]
+        q_preview = (list(itertools.islice(path_spots(troop_edges, center, sides, game.size[0]), 3))
+                     if quakes_first else None)
+        rec.record_battle_plan(
+            "home",
+            mode="dark" if dark else ("league" if league else mode),
+            reason=reason,
+            center=center,
+            outline=game.deploy_outline,
+            origins=game.deploy_origins,
+            sides=sides,
+            spare=spare,
+            edges=edges,
+            troop_edges=troop_edges,
+            spell_spot=spot,
+            quake_spots=q_preview,
+            funnel_ends=ends,
+            targets=t_dict or None,
+            strategy={
+                "placement": acfg.placement,
+                "waves": acfg.waves,
+                "hero_walk": acfg.hero_walk,
+                "funnel": acfg.funnel,
+                "star_focus": acfg.star_focus if for_stars else "",
+                "commander": head.plan.strategy if head is not None else "",
+            },
+            screen=game.screen,
+        )
+
+    _trace_plan("initial")
+
     def other_front() -> bool:
         """The heroes who go first were all refused, however far out: before
         the Earthquakes, the Rage and the army follow them there, the push is
@@ -1909,6 +1958,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             head.plan = replace(head.plan, side=sides[0])
         if for_stars:
             game.star_plan["push"] = list(focus or [])
+        _trace_plan("other_front")
         return True
 
     def rescue():
@@ -1943,6 +1993,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             spare = [s for s in acfg.sides if s not in sides]
         lay_points()
         lightning_at = pick_lightning()
+        _trace_plan("rescue")
         return edge_points, fixed_points
 
     if head is not None and (quakes_first or walking or (focus and read.lure is not None)):
