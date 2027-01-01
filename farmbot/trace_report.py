@@ -268,10 +268,16 @@ def render_session(session_dir: Path, *, max_frames: int = 200) -> list[Path]:
             elif ev.get("hits"):
                 priority[fid] = max(priority[fid], 1)
 
-    picked = [fid for fid in order if priority[fid] >= 2]
-    if len(picked) < max_frames:
-        picked.extend(fid for fid in order if priority[fid] == 1 and fid not in set(picked))
-    picked = picked[:max_frames]
+    # Strictly prioritize tier 3 (error/marker/battle_plan) before tier 2 (actions) and tier 1 (vision).
+    picked: list[str] = []
+    for tier in (3, 2, 1):
+        for fid in order:
+            if priority[fid] == tier:
+                picked.append(fid)
+                if len(picked) >= max_frames:
+                    break
+        if len(picked) >= max_frames:
+            break
     if not picked:
         return []
 

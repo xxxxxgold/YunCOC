@@ -86,6 +86,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Close between upgrades: every builder and laboratory is busy: closing until %s, for %s", "满工休眠：所有工人与实验室全忙，将关闭至 {1}（{2}）"),
     ("Close between upgrades: %s", "满工休眠：{1}"),
     ("Collectors: leaving the %s ones (storage full)", "收集器：{1:res}库已满，跳过采集"),
+    ("Collectors: next in %d round(s)", "收集器：{1} 轮后再采集"),
     ("Collectors: next in %d round(s)%s", "收集器：{1} 轮后再采集{2}"),
     ("Collected %s", "已采集：{1:res}"),
     ("Couldn't close the game: %s", "未能关闭游戏：{1}"),

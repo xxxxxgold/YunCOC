@@ -256,6 +256,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Nothing known on screen after %ds; carrying on", "等待 {1} 秒仍未识别到已知界面，继续尝试恢复"),
     ("Player name read as %s, but another profile has that name: keeping %s", "识别到玩家名 {1}，但已有同名档案，保持使用 {2}"),
     ("Player name read as %r", "识别到玩家名：{1}"),
+    ("Muted the emulator (music volume: %d)", "已静音模拟器（媒体音量：{1}）"),
     ("Playing hours today: starting %d min into the hour, stopping %d min before it ends", "今日活跃时段偏移：推迟 {1} 分钟开工，提前 {2} 分钟收工"),
     ("Playing on %s", "运行环境：{1}"),
     ("Profile %s is the one in use; its account has other profiles too: %s", "当前使用档案 {1}；该账号另存在重复档案：{2}"),

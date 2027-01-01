@@ -43,6 +43,7 @@ MAX_PENDING_FRAMES = 24  # drop intermediate frame images past this backlog; nev
 RING_MAX_EVENTS = 5000
 RING_MIN_FRAMES = 10
 AUTO_DUMP_COOLDOWN = 3.0  # seconds: avoid spamming identical blackbox dumps in a tight failure loop
+META_REFRESH_S = 15.0  # seconds: keep live meta.json stats fresh during long full-mode runs
 _SAFE_SLUG = re.compile(r"[^a-z0-9_-]+")
 
 _log_lock = threading.Lock()
@@ -308,6 +309,7 @@ class TraceRecorder:
         self._closed = False
         self._bytes_written = 0
         self._last_flush_t = 0.0
+        self._last_meta_t = 0.0
         self._session_cap_bytes = max(5, int(self.cfg.max_mb)) * 1024 * 1024
         self._cap_warned = False
 
@@ -606,20 +608,23 @@ class TraceRecorder:
         targets: dict[str, Any] | None = None,
         strategy: dict[str, Any] | None = None,
         screen: np.ndarray | None = None,
+        frame_id: str | None = None,
     ) -> None:
         """Record detected base layout, deploy edges/points, spell spots, and priority targets."""
         if self._closed:
             return
         try:
-            if screen is not None and self._current_frame_id is None:
-                self.record_frame(screen, force=True)
-            else:
-                self._promote_deduped_frame()
+            if frame_id is None:
+                if screen is not None and self._current_frame_id is None:
+                    self.record_frame(screen, force=True)
+                else:
+                    self._promote_deduped_frame()
+                frame_id = self._current_frame_id
             payload: dict[str, Any] = {
                 "battle_kind": battle_kind,
                 "mode": mode,
                 "reason": reason,
-                "frame_id": self._current_frame_id,
+                "frame_id": frame_id,
             }
             c = _pt_pair(center)
             if c is not None:
@@ -802,6 +807,9 @@ class TraceRecorder:
                         or now_t - self._last_flush_t >= 1.0):
                     self._jsonl_file.flush()
                     self._last_flush_t = now_t
+                if self.session_dir is not None and now_t - self._last_meta_t >= META_REFRESH_S:
+                    self._write_meta(self.session_dir, trigger="running")
+                    self._last_meta_t = now_t
         else:
             self._ring_events.append(event)
             cutoff = float(event.get("t", 0.0)) - float(self.cfg.ring_seconds)

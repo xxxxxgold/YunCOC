@@ -488,3 +488,64 @@ def test_battle_plan_ignores_infinite_generators(tmp_path):
         rec.close()
     assert consumed == 0
 
+
+def test_render_session_prioritizes_battle_plans_and_errors_over_early_actions(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    screens = [_make_screen((20 + i * 10, 80, 40)) for i in range(6)]
+    device = _FakeDevice(screens)
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, _make_vision(tmp_path), reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        for _ in range(4):
+            game.refresh()
+            game.tap(100, 100)
+        game.refresh()
+        rec.record_battle_plan("home", sides=["ne"], troop_edges={"ne": [(300, 200), (400, 260)]})
+        plan_fid = rec.current_frame_id
+        game.refresh()
+        rec.record_error("deploy_failed", "refused")
+        err_fid = rec.current_frame_id
+    finally:
+        saved = rec.close()
+
+    assert saved is not None and plan_fid and err_fid
+    written = trace_report.render_session(saved, max_frames=2)
+    stems = {p.stem for p in written}
+    assert stems == {plan_fid, err_fid}
+
+
+def test_commander_pre_spells_keeps_tuner_same_army(tmp_path, monkeypatch):
+    from farmbot import commander, tuner
+
+    cfg = Config()
+    cfg.bot.history = str(tmp_path / "attacks.csv")
+    game = Game(_FakeDevice([_make_screen((40, 110, 40))]), _make_vision(tmp_path), ui_scale=1.0)
+    game.refresh()
+    commander.new_battle(game)
+    commander.note_bar(game, [], {})
+    commander.note_pre_spell(game, "lightning_spell", 11)
+    monkeypatch.setattr(commander, "read_army", lambda *a, **k: commander.Army(
+        units={"dragon": 8, "healer": 4}, spells={"haste_spell": 1}))
+    written: list[dict] = []
+    monkeypatch.setattr(commander, "write", lambda c, rec: written.append(rec))
+    commander.finish(game, cfg, "farming", None, None, 0.9)
+    assert written
+    after_zap = tuner.army_of(game, written[0])
+    before_zap = {"units": {"dragon": 8, "healer": 4}, "spells": {"lightning_spell": 11, "haste_spell": 1},
+                  "heroes": [], "unknown": 0, "scrolls": False, "far_quakes": False}
+    assert tuner.same_army(before_zap, after_zap)
+
+
+def test_zh_log_live_caught_phrases():
+    from farmbot.zh_log import translate_log
+
+    assert translate_log("Collectors: next in 8 round(s)")[0] == "收集器：8 轮后再采集"
+    assert "弓箭手 ×4" in translate_log("Troop bar: troop x4, troop archer x4, spell haste spell x1")[0]
+    assert "仍未摧毁" in translate_log("Lightning: 2 on the Air Defense at (742, 415): still standing")[0]
+    assert "配兵与此前不一致" in translate_log(
+        "Learn from my battles: this battle doesn't count: the army isn't the one from before")[0]
+    assert translate_log("Muted the emulator (music volume: 0)")[0] == "已静音模拟器（媒体音量：0）"
+

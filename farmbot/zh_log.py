@@ -99,6 +99,8 @@ def _troop_bar(m: re.Match) -> str:
             out.append("英雄/单格")
         elif (tm := re.fullmatch(r"troop x(\d+)", p)):
             out.append(f"兵种 ×{tm.group(1)}")
+        elif (tm := re.fullmatch(r"troop (.+?) x(\d+)", p)):
+            out.append(f"{zh_terms.zh_entity(tm.group(1).title())} ×{tm.group(2)}")
         elif (sm := re.fullmatch(r"spell (.+?) x(\d+)", p)):
             out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())} ×{sm.group(2)}")
         else:
