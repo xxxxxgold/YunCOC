@@ -113,7 +113,7 @@ def _tuner_zh(val: str) -> str:
 
 def _kind_zh(val: str) -> str:
     if (m := re.fullmatch(r"Town Hall (\d+)", val)):
-        return f"{m.group(1)} 本"
+        return f"{m.group(1)}本"
     return _KIND_ZH.get(val.lower(), zh_terms.zh_entity(val))
 
 

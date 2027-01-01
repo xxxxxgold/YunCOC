@@ -31,6 +31,7 @@ IDLE_POLL = 0.05  # ...and while it isn't: the click that brings it to the front
 ASK_AGAIN = 10.0  # s before an emulator window that wasn't this farm's is asked about again (it may be starting)
 PLAYERS = ("mumu", "dnplayer", "ldplayer", "hd-player")  # how the emulators' window programs' names begin
 KEYS = range(0x01, 0xFF)  # every key and mouse button
+MOUSE = frozenset({0x01, 0x02, 0x04, 0x05, 0x06})  # left, right, middle, X1, X2 mouse buttons
 
 
 def is_player(path: Path | None) -> bool:
@@ -78,7 +79,13 @@ class Windows:
         self._user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self._user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         self._user32.GetAsyncKeyState.restype = ctypes.c_short
+        self._user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        self._user32.GetCursorPos.restype = wintypes.BOOL
+        self._user32.WindowFromPoint.argtypes = [wintypes.POINT]
+        self._user32.WindowFromPoint.restype = wintypes.HWND
         self._pid = wintypes.DWORD()
+        self._cpid = wintypes.DWORD()
+        self._pt = wintypes.POINT()
         self._byref = ctypes.byref
 
     def front(self) -> int:
@@ -86,6 +93,17 @@ class Windows:
         self._pid.value = 0
         self._user32.GetWindowThreadProcessId(self._user32.GetForegroundWindow(), self._byref(self._pid))
         return self._pid.value
+
+    def cursor_pid(self) -> int:
+        """The process of the window currently under the mouse cursor (0: unknown)."""
+        if not self._user32.GetCursorPos(self._byref(self._pt)):
+            return 0
+        hwnd = self._user32.WindowFromPoint(self._pt)
+        if not hwnd:
+            return 0
+        self._cpid.value = 0
+        self._user32.GetWindowThreadProcessId(hwnd, self._byref(self._cpid))
+        return self._cpid.value
 
     def path(self, pid: int) -> Path | None:
         """The program of process ``pid``."""
@@ -169,7 +187,15 @@ class Watcher:
         down, pressed = self._windows.keys()
         # As the window comes to the front, a key held (an Alt+Tab, say) or pressed before wasn't pressed in
         # it. A mouse button held is: the click that brought it to the front was on it.
-        new = (down - self._held) | pressed if self._held is not None else {k for k in down if k <= 0x06}
+        new = (down - self._held) | pressed if self._held is not None else {k for k in down if k in MOUSE}
+        if new and new <= MOUSE:
+            cursor_pid = getattr(self._windows, "cursor_pid", None)
+            if cursor_pid is not None:
+                cpid = cursor_pid()
+                if cpid and cpid != pid:
+                    # Clicking another window (e.g. taskbar/IDE/browser) while the emulator is still
+                    # foreground fires VK_LBUTTON before Windows switches GetForegroundWindow().
+                    new = set()
         if new:
             self._maybe[pid] = self._clock()
         self._held = down

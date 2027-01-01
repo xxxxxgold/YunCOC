@@ -560,7 +560,7 @@ def test_zh_log_live_caught_phrases():
         "已按当前资源库自动设置搜鱼门槛：金币 200,000，圣水 200,000，黑油 2,000"
     )
     assert translate_log("Search minimums set for Town Hall 10: 400,000 gold, 400,000 elixir, 0 dark")[0] == (
-        "已按10 本自动设置搜鱼门槛：金币 400,000，圣水 400,000，黑油 0"
+        "已按10本自动设置搜鱼门槛：金币 400,000，圣水 400,000，黑油 0"
     )
     assert translate_log("Builder storages hold 2,500,000 gold, 2,500,000 elixir")[0] == (
         "夜世界资源库容量：金币 2,500,000，圣水 2,500,000"
@@ -648,4 +648,25 @@ def test_build_list_names_to_the_end_rescues_missed_row_via_read_row(tmp_path, m
 
     result = build_list._names_to_the_end(game, build_list.HOME, "buildings")
     assert result == {"Dark Spell Factory", "X-Bow"}
+
+
+def test_read_row_clean_bw_rescues_missed_row(tmp_path, monkeypatch):
+    from farmbot import redact
+    from farmbot.tasks import build_list, row_names
+
+    img = np.full((920, 1177, 3), (60, 45, 35), dtype=np.uint8)
+    # Draw crisp white ink inside the expected name band above y=542
+    img[510:525, 760:860] = (245, 245, 245)
+    game = Game(_FakeDevice([img]), _make_vision(tmp_path), ui_scale=1.0)
+    game.refresh()
+    calls = []
+
+    def fake_read(area, zoom=1.0):
+        calls.append(zoom)
+        return [] if len(calls) == 1 else [(None, "X-Bow x 2")]
+
+    monkeypatch.setattr(redact, "read_text", fake_read)
+    row = build_list.Row(kind="gold", price=1200000, x=1151, y=542, h=23)
+    assert row_names.read_row(game, row, "buildings") == "X-Bow"
+    assert calls == [row_names.OCR_ZOOM, 3]
 

@@ -180,6 +180,27 @@ def match(found: list[Row], lines: list[tuple[int, str | None]]) -> dict[Row, st
     return out
 
 
+def _clean_row_bw(screen: np.ndarray, row: Row) -> np.ndarray | None:
+    """Extract bright white/green building-name ink onto a clean white canvas for OCR."""
+    h, w = screen.shape[:2]
+    x0 = max(w - NAMES_FROM_RIGHT, 0)
+    x1 = min(max(x0 + 1, w - ICON_COLUMN // 2), x0 + 270)
+    y0 = max(0, row.y + WALL_ROW_BAND[0] - 4)
+    y1 = min(h, row.y + WALL_ROW_BAND[1] - 4)
+    crop = screen[y0:y1, x0:x1]
+    if not crop.size:
+        return None
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    ink = (((hsv[..., 1] < 75) & (hsv[..., 2] > 160))
+           | ((hsv[..., 0] >= GREEN_HUE[0]) & (hsv[..., 0] <= GREEN_HUE[1])
+              & (hsv[..., 1] >= GREEN_MIN[0]) & (hsv[..., 2] >= GREEN_MIN[1])))
+    if not ink.any():
+        return None
+    bw = np.full(crop.shape, 255, dtype=np.uint8)
+    bw[ink] = 0
+    return cv2.copyMakeBorder(bw, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+
 def read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
     """Fallback single-row OCR for a row skipped inside a tall dense list crop."""
     from farmbot.redact import read_text
@@ -199,6 +220,12 @@ def read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
         found = building(text, which)
         if found is not None:
             return found
+    bw = _clean_row_bw(screen, row)
+    if bw is not None:
+        for _, text in (read_text(bw, 3) or []):
+            found = building(text, which)
+            if found is not None:
+                return found
     return None
 
 

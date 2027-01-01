@@ -14,7 +14,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Added **Settings → Help → AI diagnostic recording** controls, Dashboard live recording indicator + one-click **Save snapshot**, and synced `locales/en.json`, `locales/zh-CN.json`, and `farmbot/assets/skeletons.json`.
 - **Repository & Open-Source Infrastructure**: Initialized `YunCOC` dual-branch workflow (`main` stable line + `dev` experimental line) with read-only `upstream` tracking for `BilinP/COCFARM`.
 - **Multilingual Documentation**: Added high-readability documentation in English (`README.md`), Simplified Chinese (`README.zh-CN.md`), Japanese (`README.ja.md`), and Korean (`README.ko.md`), along with `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, and PR templates.
-- **Security & Privacy Hardening**: Added `.gitignore` protections for local AI tool directories (`.trellis/`, `.agent/`, `.codex/`, `AGENTS.md`, etc.) and common secret/key/env files (`.env*`, `*.pem`, `*.key`, `*secret*.json/toml`).
+- **Security & Privacy Hardening**: Added `.gitignore` protections for local AI tool directories (`.trellis/`, `.agent/`, `.codex/`, `AGENTS.md`, etc.), runtime cache JSONs (`rewards.json`, `upgradable.json`, `obstacles.json`), and common secret/key/env files (`.env*`, `*.pem`, `*.key`, `*secret*.json/toml`).
+
+### Changed
+- **Vision & Runtime Performance (`farmbot/vision.py`, `farmbot/villageparts/popups.py`, `farmbot/tasks/builder.py`)**:
+  - Replaced OpenCV's scalar masked loop with exact FFT-backed `TM_CCOEFF_NORMED` (`_masked_scores`) and `_full_level` pre-warming for binary-masked map templates, speeding up `builder/obstacles/map` by 3.6× (`1663ms → 464ms`) and `craft/station` by 3–10× (`437–1406ms → 141ms`) with identical match scores.
+  - Scoped `other_device_reload()`'s loose `buttons/reload` likeness check to the centered dialog region, cutting live latency spikes from `562–1203ms` down to `≤32ms`.
+  - Added per-stage `sped_up` guard in `builder.attack()` to avoid re-scanning `builder/speed_1x` after switching to `4x`.
+
+### Fixed
+- **Builder Base Walls & Hero Logging (`farmbot/tasks/builder.py`, `farmbot/botparts/builder_base.py`)**: Skipped `builder.upgrade_walls()` immediately when `free_builders(game) == 0` (~35s saved per cycle) and fixed `"hero and "` log output when `use_hero=False`.
+- **Build List OCR Rescue (`farmbot/tasks/row_names.py`, `farmbot/tasks/build_list.py`)**: Wired single-row fallback OCR with clean black-on-white ink extraction (`_clean_row_bw`), rescuing 10/10 previously missed `X-Bow x 2` rows during upgrade list surveys.
+- **False Manual-Pause Guard (`farmbot/manual.py`)**: Checked cursor window PID (`WindowFromPoint`) before attributing mouse clicks to the emulator, preventing 3-minute false pauses when clicking other apps while the emulator is still foreground.
+- **Battle Tuner & Recorder Fixes (`farmbot/commander.py`, `farmbot/tasks/attack.py`, `farmbot/trace.py`, `farmbot/trace_report.py`, `farmbot/bot.py`)**: Preserved pre-zap spells for `tuner.same_army()`, prioritized `battle_plan`/`error` frames in overlay rendering, added live 15s `meta.json` refresh, restored zero-arg `Bot._save_error_screen()` compatibility, and closed 25+ Chinese live-log (`zh_log`) translation gaps.
 
 ---
 
