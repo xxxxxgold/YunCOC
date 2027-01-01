@@ -8,6 +8,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **AI Diagnostic Flight Recorder (`farmbot/trace.py`, `farmbot/trace_report.py`, `AI_TRACE_GUIDE.md`)**:
+  - Added three-tier runtime recording (`off` / `blackbox` / `full`) via `[trace]` config, capturing deduplicated WebP/PNG keyframes, template match boxes/scores, click/swipe trajectories (`ref` + `dev` coordinates + caller frames), per-farm isolated `DEBUG` logs, and `summary.md` AI triage digests.
+  - Added battle formation and deploy-point tracing (`battle_plan`) across Home Village (`attack.py`), Builder Base (`builder.py`), and Clan Capital (`capital.py`) with offline tactical overlay rendering and privacy-redacted `.zip` export (`farmbot trace list|render|digest|export` and `farmbot run --trace`).
+  - Added **Settings → Help → AI diagnostic recording** controls, Dashboard live recording indicator + one-click **Save snapshot**, and synced `locales/en.json`, `locales/zh-CN.json`, and `farmbot/assets/skeletons.json`.
 - **Repository & Open-Source Infrastructure**: Initialized `YunCOC` dual-branch workflow (`main` stable line + `dev` experimental line) with read-only `upstream` tracking for `BilinP/COCFARM`.
 - **Multilingual Documentation**: Added high-readability documentation in English (`README.md`), Simplified Chinese (`README.zh-CN.md`), Japanese (`README.ja.md`), and Korean (`README.ko.md`), along with `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, and PR templates.
 - **Security & Privacy Hardening**: Added `.gitignore` protections for local AI tool directories (`.trellis/`, `.agent/`, `.codex/`, `AGENTS.md`, etc.) and common secret/key/env files (`.env*`, `*.pem`, `*.key`, `*secret*.json/toml`).
