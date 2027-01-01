@@ -138,7 +138,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Asking once more: %s", "正在再次询问：{1}"),
     ("Attack setups not read from %s: %s", "未能从 {1} 读取进攻方案：{2}"),
     ("Attacks today: up to %d", "今日进攻上限：{1} 场"),
-    ("Back in the %s (after: %s)", "已返回{1:stage}（先前操作：{2}）"),
+    ("Back in the %s (after: %s)", "已返回{1:stage}（先前操作：{2:stages}）"),
     ("BlueStacks didn't keep %s; writing them again", "蓝叠模拟器未保存 {1} 配置，正在重新写入"),
     ("BlueStacks kept its old %s: the game may be drawn at a size COCFARM's pictures don't match. Close BlueStacks' Multi-Instance Manager, or set them by hand in its settings", "蓝叠模拟器仍保留旧的 {1}：可能导致画面与模板尺寸不符，请关闭蓝叠多开管理器或手动修改其设置"),
     ("BlueStacks' port %s is another emulator's: giving %s port %d", "蓝叠模拟器端口 {1} 与其他模拟器冲突：已为 {2} 分配端口 {3}"),

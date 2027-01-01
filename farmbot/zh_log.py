@@ -19,6 +19,9 @@ _REPL_REF = re.compile(r"\{(\d+)(?::([a-z]+))?\}")
 _RES_ZH = {
     "gold": "金币", "elixir": "圣水", "dark": "黑油", "dark elixir": "黑油", "ice": "冰爽资源",
     "builder gold": "夜世界金币", "builder elixir": "夜世界圣水", "gem": "宝石", "gems": "宝石",
+    "gold storage": "金币", "elixir storage": "圣水", "dark storage": "黑油", "dark elixir storage": "黑油",
+    "gold storages": "金币", "elixir storages": "圣水", "dark storages": "黑油", "dark elixir storages": "黑油",
+    "builder gold storage": "夜世界金币", "builder elixir storage": "夜世界圣水",
     "both villages": "主世界与夜世界", "home village": "主世界", "builder base": "夜世界",
     "all": "全部资源", "nothing": "无", "none": "无",
 }
@@ -32,6 +35,9 @@ _STAGE_ZH = {
     "Attacking": "进攻中", "Waiting": "等待中", "Searching for a base": "搜鱼中",
     "Upgrading": "升级中", "Collecting": "收资源中", "Builder Base": "夜世界中",
     "home village": "主世界", "builder base": "夜世界", "unknown screen": "未知界面",
+    "battle": "战斗界面", "battle results": "结算界面", "event chest room": "活动宝箱",
+    "reward picker": "奖励弹窗", "popup": "弹窗", "clan capital": "部落都城",
+    "clan war": "部落战", "login screen": "登录界面", "maintenance break": "系统维护",
     "home": "主世界", "builder": "夜世界",
 }
 _REWARD_END_ZH = {
@@ -42,6 +48,73 @@ _ACTION_ZH = {"start": "开始", "pause": "暂停", "resume": "继续", "stop": 
 _MODE_ZH = {"air": "空中模式", "ground": "地面模式", "walking": "地面模式", "flying": "空中模式",
             "walk": "地面模式", "fly": "空中模式", "troop": "兵种", "spell": "法术", "siege": "攻城机器",
             "hero": "英雄", "troops": "兵种", "spells": "法术", "sieges": "攻城机器", "heroes": "英雄"}
+
+
+_KIND_ZH = {
+    "research": "研究", "buildings": "建筑", "equipment": "装备", "pets": "战宠",
+    "heroes": "英雄", "troops and spells": "兵种与法术", "random": "随机",
+    "default": "默认", "your storages": "当前资源库", "storages": "主世界资源库",
+    "builder storages": "夜世界资源库",
+}
+_TUNER_EXACT = {
+    "all troops at once": "一次性全军下兵",
+    "troops from two opposite sides": "双侧夹击下兵",
+    "troops from all your sides": "多侧分散下兵",
+    "troops placed by the base": "按阵型下兵",
+    "troops toward the loot": "朝资源方向下兵",
+    "troops all round": "环绕下兵",
+    "heroes in first": "英雄先下",
+    "troops in first": "兵种先下",
+    "heroes clearing the way in": "英雄清边",
+    "troops clearing the way in": "兵种清边",
+    "no funnel": "不清边",
+    "Rage ahead of the troops": "狂暴前置施放",
+    "Rage all at once": "狂暴集中施放",
+    "not leaving over the loot taken": "不按掠夺比例撤退",
+    "hero abilities by time only": "仅按时间开英雄技能",
+}
+
+
+def _amounts_zh(text: str) -> str:
+    parts = [p.strip() for p in re.split(r",\s+", text) if p.strip()]
+    out = []
+    for p in parts:
+        m = re.fullmatch(r"([\d,]+)\s+(.+)", p)
+        if m and m.group(2).lower() in _RES_ZH:
+            out.append(f"{_RES_ZH[m.group(2).lower()]} {m.group(1)}")
+        else:
+            out.append(p)
+    return "，".join(out)
+
+
+def _spell_stem_zh(val: str) -> str:
+    for cand in (f"{val} Spell", f"{val}ing Spell", val):
+        hit = zh_terms.ENTITY_ZH.get(cand)
+        if hit:
+            return hit[:-2] if hit.endswith("法术") else hit
+    return zh_terms.zh_entity(val)
+
+
+def _tuner_zh(val: str) -> str:
+    if val in _TUNER_EXACT:
+        return _TUNER_EXACT[val]
+    if (m := re.fullmatch(r"troops in (\d+) waves", val)):
+        return f"分 {m.group(1)} 波下兵"
+    if (m := re.fullmatch(r"leaving after ([\d.]+) s without loot", val)):
+        return f"连续 {m.group(1)} 秒无收益即撤退"
+    if (m := re.fullmatch(r"leaving once (\d+)% of the loot is taken", val)):
+        return f"掠夺达 {m.group(1)}% 即撤退"
+    if (m := re.fullmatch(r"hero abilities after ([\d.]+) s", val)):
+        return f"开战 {m.group(1)} 秒后开英雄技能"
+    if (m := re.fullmatch(r"hero abilities at (\d+)% health", val)):
+        return f"英雄血量降至 {m.group(1)}% 时开技能"
+    return i18n.tr(val)
+
+
+def _kind_zh(val: str) -> str:
+    if (m := re.fullmatch(r"Town Hall (\d+)", val)):
+        return f"{m.group(1)} 本"
+    return _KIND_ZH.get(val.lower(), zh_terms.zh_entity(val))
 
 
 def res_list(text: str) -> str:
@@ -70,6 +143,17 @@ def transform_val(val: str, kind: str | None) -> str:
         return i18n.tr(val)
     if kind == "stage":
         return _STAGE_ZH.get(val, _STAGE_ZH.get(val.lower(), val))
+    if kind == "stages":
+        return "、".join(_STAGE_ZH.get(p.strip(), _STAGE_ZH.get(p.strip().lower(), p.strip()))
+                        for p in val.split(",") if p.strip())
+    if kind == "amounts":
+        return _amounts_zh(val)
+    if kind == "spell":
+        return _spell_stem_zh(val)
+    if kind == "tuner":
+        return _tuner_zh(val)
+    if kind == "kind":
+        return _kind_zh(val)
     if kind == "act":
         return _ACTION_ZH.get(val.lower(), val)
     if kind == "mode":
