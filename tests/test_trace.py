@@ -548,4 +548,24 @@ def test_zh_log_live_caught_phrases():
     assert "配兵与此前不一致" in translate_log(
         "Learn from my battles: this battle doesn't count: the army isn't the one from before")[0]
     assert translate_log("Muted the emulator (music volume: 0)")[0] == "已静音模拟器（媒体音量：0）"
+    assert translate_log("Stage: 5 troop card(s) from the right corner")[0] == "夜世界下兵：5 张兵种卡从右侧角进场"
+    assert translate_log("Builder base: 1 obstacle removed")[0] == "夜世界：已清理 1 个障碍物"
+    assert "此前已领取过" in translate_log("Reward links: VOUCHER 50000x Gold: claimed before")[0]
+    assert "已掠夺 99% 战利品" in translate_log("Ending battle: 99% of the base's loot taken (Attacking ...)")[0]
+
+
+def test_build_list_names_to_the_end_rescues_missed_row_via_read_row(tmp_path, monkeypatch):
+    from farmbot.tasks import build_list, row_names
+
+    img = _make_screen((40, 80, 40))
+    game = Game(_FakeDevice([img]), _make_vision(tmp_path), ui_scale=1.0)
+    game.refresh()
+    fake_row = build_list.Row(kind="gold", price=1200000, x=1151, y=497, h=23)
+    monkeypatch.setattr(row_names, "read", lambda g, lst, which, green=False: [(440, "Dark Spell Factory")])
+    monkeypatch.setattr(build_list, "rows", lambda g, kinds, lst: [fake_row])
+    monkeypatch.setattr(row_names, "read_row", lambda g, row, which="buildings": "X-Bow" if row.y == 497 else None)
+    monkeypatch.setattr(build_list, "list_ends_here", lambda g: True)
+
+    result = build_list._names_to_the_end(game, build_list.HOME, "buildings")
+    assert result == {"Dark Spell Factory", "X-Bow"}
 

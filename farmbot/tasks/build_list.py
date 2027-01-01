@@ -639,6 +639,15 @@ def _names_to_the_end(game: Game, lst: BuildList, which: str) -> set[str] | None
             named = row_names.match(unread, green)
             seen |= {n for n in named.values() if n}
             unread = [r for r in unread if named[r] is None]
+        if unread:  # isolated single-row OCR rescues short lines skipped in a tall dense list
+            still = []
+            for r in unread:
+                rescued = row_names.read_row(game, r, which)
+                if rescued is not None:
+                    seen.add(rescued)
+                else:
+                    still.append(r)
+            unread = still
         if unread:
             from farmbot.tasks.village import _keep_screen
 

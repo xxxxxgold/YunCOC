@@ -355,6 +355,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Update download interrupted (%s): resuming", "更新下载中断（{1}），正在断点续传"),
     ("Update failed: %s", "检查或下载更新失败：{1}"),
     ("Update: getting only the changed files didn't work (%s); downloading the whole update", "增量更新失败（{1}），已自动回退下载完整安装包"),
+    ("Upgrades: %d of %d builders already working, %d free: none can start", "升级检查：{1}/{2} 名工人忙碌，{3} 名空闲（暂无可启动项）"),
     ("Upgrades: %d row(s) of the list without a name read (at height %s; the screen is kept in %s): not sure what's left to upgrade", "升级检查：列表中有 {1} 行未识别到名称（位置 {2}，截图已存至 {3}），暂无法确认全部剩余升级项"),
     ("Upgrades: couldn't keep what's left to upgrade: %s", "升级检查：未能保存待升级清单：{1}"),
     ("Upgrades: names read in the list: %s", "升级检查：建造列表已识别项目：{1:ent}"),

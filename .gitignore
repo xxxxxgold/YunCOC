@@ -34,6 +34,8 @@ farmbot.log
 
 # The game's data export of an account's village (its buildings and levels): kept locally
 village.json
+rewards.json
+upgradable.json
 clan_games.json
 *.clan_games.json
 *.village.json

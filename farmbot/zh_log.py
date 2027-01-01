@@ -122,6 +122,8 @@ def _end_reason(m: re.Match) -> str:
         return f"结束战斗：已达成 {sm.group(1)} 星"
     if (lm := re.match(r"took (\d+)% of the base's loot", body)):
         return f"结束战斗：已掠夺 {lm.group(1)}% 战利品"
+    if (lm := re.match(r"(\d+)% of the base's loot taken", body)):
+        return f"结束战斗：已掠夺 {lm.group(1)}% 战利品（达到掠夺比例上限）"
     if "no cards left" in body or "all units deployed" in body:
         return "结束战斗：所有兵力已投放完毕"
     return f"结束战斗：{body}"

@@ -180,7 +180,7 @@ def match(found: list[Row], lines: list[tuple[int, str | None]]) -> dict[Row, st
     return out
 
 
-def _read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
+def read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
     """Fallback single-row OCR for a row skipped inside a tall dense list crop."""
     from farmbot.redact import read_text
 
@@ -218,7 +218,7 @@ def names(game: Game, found: list[Row], lst: BuildList = HOME,
                 out[row] = name
     for row, name in list(out.items()):
         if name is None:
-            rescued = _read_row(game, row, which)
+            rescued = read_row(game, row, which)
             if rescued is not None:
                 out[row] = rescued
     return out

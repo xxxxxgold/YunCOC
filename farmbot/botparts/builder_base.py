@@ -195,7 +195,7 @@ class BuilderBaseMixin:
                 self._no_battle()
                 return False
         walls = 0
-        if bcfg.walls:
+        if bcfg.walls and round_report.get("builders_left") != 0:
             # Before mode "auto" moves on, as the upgrades: walls spend a full
             # storage too (left full, this village would never be farmed).
             self.status("Upgrading builder base walls")
