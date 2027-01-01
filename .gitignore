@@ -5,6 +5,7 @@ __pycache__/
 .testmondata*
 .venv/
 screens/
+recordings/
 farmbot.toml
 attacks.csv
 attacks-totals.json

@@ -26,7 +26,8 @@ from farmbot.configparts.choices import (BREAK_BY, BUILDER_CORNERS, BUILDER_HERO
                                          OTHER_DEVICE, PACKAGE_RE, PUSH_LEADS,
                                          QUAKE_AIMS, QUAKE_SPELLS, RANGES, REPO_RE, RESOURCES, REWARD_PICKS, SERIAL_RE,
                                          SETUP_NAME_MOST, SIDES, SPELL_CHOICES, SPELL_PLACEMENTS, SPELL_SPOTS,
-                                         STAR_FOCUS, TELEGRAM_TOKEN_RE, THEMES, TOTEM_TIMINGS, TROOP_PLACEMENTS,
+                                         STAR_FOCUS, TELEGRAM_TOKEN_RE, THEMES, TOTEM_TIMINGS, TRACE_FORMATS,
+                                         TRACE_MODES, TROOP_PLACEMENTS,
                                          UPGRADE_FIRST, UPGRADE_ORDER, WALK_FOXES, WALL_RESOURCES, WAR_STRATEGIES,
                                          WAR_TARGETS, WARDEN_MODES, web_address, WEBHOOK_RE)
 from farmbot.configparts.minimums import (_from_storage, _OLD_BY_TOWN_HALL, _storage_minimum, MAX_TOWN_HALL,
@@ -729,6 +730,23 @@ class AIConfig:
 
 
 @dataclass
+class TraceConfig:
+    """Flight recorder for AI-assisted debugging and optimization (see ``farmbot/trace.py``)."""
+
+    mode: str = "off"  # "off", "blackbox" (ring buffer dumped on failure), or "full" (record everything)
+    folder: str = "recordings"  # relative to the farm's folder; "" disables writing
+    max_mb: int = 500  # oldest sessions are deleted past this total size
+    keep_days: int = 7  # sessions older than this are cleaned up on start
+    ring_seconds: int = 60  # blackbox mode: keep the last N seconds in memory
+    ring_max_frames: int = 80  # blackbox mode: max encoded frames held in memory
+    image_format: str = "webp"  # "webp" (small, default) or "png" (lossless)
+    image_quality: int = 82  # WebP quality (30-100)
+    capture_vision: bool = True  # record template finds and OCR reads alongside actions
+    annotate_on_close: bool = False  # render click/swipe/match overlays automatically on close
+    record_raw_screen: bool = False  # also save unscaled raw device frames (for ui_scale issues)
+
+
+@dataclass
 class NotifyConfig:
     """Messages to your phone through a Discord webhook or a Telegram bot,
     and on this PC as Windows notifications (see ``farmbot/notify.py``)."""
@@ -1078,6 +1096,7 @@ class Config:
     human: HumanConfig = field(default_factory=HumanConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
     ai: AIConfig = field(default_factory=AIConfig)
+    trace: TraceConfig = field(default_factory=TraceConfig)
     web: WebConfig = field(default_factory=WebConfig)
     bot: BotConfig = field(default_factory=BotConfig)
     walls: WallsConfig = field(default_factory=WallsConfig)
@@ -1221,6 +1240,20 @@ class Config:
             raise ValueError(f"ai.commander must be one of {COMMANDERS}")
         if self.ai.commander_by not in COMMANDER_BY:
             raise ValueError(f"ai.commander_by must be one of {COMMANDER_BY}")
+        if self.trace.mode not in TRACE_MODES:
+            raise ValueError(f"trace.mode must be one of {TRACE_MODES}")
+        if self.trace.image_format not in TRACE_FORMATS:
+            raise ValueError(f"trace.image_format must be one of {TRACE_FORMATS}")
+        if not 10 <= self.trace.max_mb <= 20000:
+            raise ValueError("trace.max_mb must be from 10 to 20000")
+        if not 1 <= self.trace.keep_days <= 365:
+            raise ValueError("trace.keep_days must be from 1 to 365")
+        if not 5 <= self.trace.ring_seconds <= 600:
+            raise ValueError("trace.ring_seconds must be from 5 to 600")
+        if not 10 <= self.trace.ring_max_frames <= 500:
+            raise ValueError("trace.ring_max_frames must be from 10 to 500")
+        if not 30 <= self.trace.image_quality <= 100:
+            raise ValueError("trace.image_quality must be from 30 to 100")
 
 
 def _merge(obj: Any, data: dict[str, Any], path: str) -> None:

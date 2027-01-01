@@ -34,7 +34,7 @@ from farmbot.form import BY_PATH, _parse
 log = logging.getLogger(__name__)
 
 # Settings never offered nor changed (personal, or where files and the device are).
-BLOCKED = ("notify.", "device.", "ai.", "web.", "profiles.", "bot.templates", "bot.history", "bot.error_screens",
+BLOCKED = ("notify.", "device.", "ai.", "trace.", "web.", "profiles.", "bot.templates", "bot.history", "bot.error_screens",
            "bot.theme", "bot.check_updates")
 # The kinds a sentence can set (lists of names, armies and plans are picked on their pages).
 KINDS = ("amount", "int", "float", "percent", "bool", "text", "hours", "sides", "resources")
