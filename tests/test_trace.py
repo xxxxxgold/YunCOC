@@ -1,0 +1,490 @@
+"""End-to-end and unit tests for AI diagnostic flight recording (farmbot/trace.py & trace_report.py)."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from farmbot import imagefile, instances, trace, trace_report
+from farmbot.config import Config
+from farmbot.game import Game
+from farmbot.vision import TemplateLibrary, Vision
+
+
+class _FakeDevice:
+    serial = "127.0.0.1:5555"
+
+    def __init__(self, screens: list[np.ndarray]):
+        self._screens = list(screens)
+        self._idx = 0
+        self.taps: list[tuple[int, int]] = []
+        self.swipes: list[tuple[int, int, int, int, int]] = []
+
+    def screenshot(self) -> np.ndarray:
+        img = self._screens[min(self._idx, len(self._screens) - 1)]
+        self._idx += 1
+        return img.copy()
+
+    def tap(self, x: int, y: int) -> None:
+        self.taps.append((x, y))
+
+    def tap_once(self, x: int, y: int) -> None:
+        self.taps.append((x, y))
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
+        self.swipes.append((x1, y1, x2, y2, duration_ms))
+
+    def foreground_package(self) -> str:
+        return ""
+
+    def zoom_out(self, **kw) -> bool:
+        return True
+
+
+def _make_screen(bg: tuple[int, int, int], patch_at: tuple[int, int] | None = None) -> np.ndarray:
+    img = np.full((672, 860, 3), bg, np.uint8)
+    if patch_at is not None:
+        x, y = patch_at
+        cv2.rectangle(img, (x, y), (x + 40, y + 30), (30, 220, 240), -1)
+        cv2.circle(img, (x + 20, y + 15), 8, (20, 30, 180), -1)
+    return img
+
+
+def _make_vision(tmp_path: Path) -> Vision:
+    tdir = tmp_path / "templates" / "buttons"
+    tdir.mkdir(parents=True, exist_ok=True)
+    sample = _make_screen((40, 110, 40), patch_at=(120, 200))
+    crop = sample[200:230, 120:160]
+    imagefile.write(tdir / "attack.png", crop)
+    return Vision(TemplateLibrary(tmp_path / "templates"), 0.85)
+
+
+def test_off_mode_creates_no_files(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "off"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    assert trace.open_recorder(cfg, farm=1) is None
+    assert not (tmp_path / "recordings").exists()
+
+
+def test_full_mode_records_timeline_dedup_and_summary(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    cfg.trace.image_format = "webp"
+
+    s1 = _make_screen((40, 110, 40), patch_at=(120, 200))
+    s2 = _make_screen((100, 70, 50), patch_at=(300, 240))
+    device = _FakeDevice([s1, s1, s2])
+    vision = _make_vision(tmp_path)
+
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, vision, reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        rec.record_phase("Searching for a base")
+        game.refresh()
+        game.refresh()  # identical screen -> deduped
+        assert game.click("buttons/attack")
+        game.refresh()  # changed screen -> new frame
+        game.tap_many([(100, 100), (140, 120), (180, 140)])
+        game.swipe(200, 300, 400, 320, duration_ms=350)
+        logging.getLogger("farmbot.test_trace").debug("Secret debug line for AI")
+        rec.record_error("deploy_failed", "No troops went down", where="attack.py:10 deploy")
+    finally:
+        saved = rec.close()
+
+    assert saved is not None and saved.is_dir()
+    meta = json.loads((saved / "meta.json").read_text(encoding="utf-8"))
+    events = trace.read_events(saved)
+    summary = (saved / "summary.md").read_text(encoding="utf-8")
+
+    assert meta["mode"] == "full"
+    assert meta["stats"]["frames_deduped"] >= 1
+    assert meta["stats"]["errors"] == 1
+    assert any((saved / "frames").glob("*.webp"))
+
+    actions = [e for e in events if e.get("type") == "action"]
+    # click() enriches tap() via action_context -> no duplicate tap record
+    tap_actions = [a for a in actions if a.get("kind") == "tap"]
+    assert len(tap_actions) == 1
+    assert tap_actions[0]["meta"]["template"] == "buttons/attack"
+    assert any(a.get("kind") == "tap_many" and a["meta"]["count"] == 3 for a in actions)
+    assert any(a.get("kind") == "swipe" for a in actions)
+    assert any(e.get("type") == "vision" and e.get("name") == "buttons/attack" and e.get("hits") for e in events)
+    assert any(e.get("type") == "log" and e.get("level") == "DEBUG"
+               and "Secret debug line for AI" in e.get("msg", "") for e in events)
+    assert "deploy_failed" in summary
+    assert "prior action" in summary
+
+
+def test_blackbox_buffers_and_dumps_on_snapshot(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "blackbox"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    cfg.trace.ring_seconds = 60
+    cfg.trace.ring_max_frames = 20
+
+    s1 = _make_screen((50, 90, 60), patch_at=(120, 200))
+    device = _FakeDevice([s1, s1])
+    vision = _make_vision(tmp_path)
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, vision, reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        game.refresh()
+        game.tap(220, 310)
+        # No bundle written while healthy.
+        assert trace.list_sessions(tmp_path / "recordings") == []
+        dumped = rec.trigger_snapshot("manual_snapshot", detail="User saw weird click", manual=True, wait=True)
+    finally:
+        rec.close()
+
+    assert dumped is not None and dumped.is_dir()
+    assert "blackbox_manual_snapshot" in dumped.name
+    assert (dumped / "meta.json").is_file()
+    assert (dumped / "summary.md").is_file()
+    assert any((dumped / "frames").glob("*.webp"))
+    events = trace.read_events(dumped)
+    assert any(e.get("type") == "action" and e.get("kind") == "tap" for e in events)
+    assert any(e.get("type") == "marker" and e.get("reason") == "manual_snapshot" for e in events)
+
+
+def test_multi_farm_log_isolation(tmp_path):
+    cfg1, cfg2 = Config(), Config()
+    cfg1.trace.mode = cfg2.trace.mode = "full"
+    dir1, dir2 = tmp_path / "rec1", tmp_path / "rec2"
+
+    results: dict[int, Path | None] = {}
+    barrier = threading.Barrier(2)
+
+    def worker(farm: int, cfg: Config, folder: Path) -> None:
+        instances.mark(farm)
+        rec = trace.open_recorder(cfg, farm=farm, folder=folder)
+        assert rec is not None
+        try:
+            barrier.wait(timeout=5)
+            logging.getLogger("farmbot.multi").debug("only-from-farm-%d", farm)
+            barrier.wait(timeout=5)
+        finally:
+            results[farm] = rec.close()
+
+    t1 = threading.Thread(target=worker, args=(1, cfg1, dir1))
+    t2 = threading.Thread(target=worker, args=(2, cfg2, dir2))
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    ev1 = [e.get("msg", "") for e in trace.read_events(results[1]) if e.get("type") == "log"]
+    ev2 = [e.get("msg", "") for e in trace.read_events(results[2]) if e.get("type") == "log"]
+    assert any("only-from-farm-1" in m for m in ev1)
+    assert not any("only-from-farm-2" in m for m in ev1)
+    assert any("only-from-farm-2" in m for m in ev2)
+    assert not any("only-from-farm-1" in m for m in ev2)
+
+
+def test_prune_recordings_enforces_age_and_size(tmp_path):
+    root = tmp_path / "recordings"
+    now = time.time()
+    for name, age_days, kb in (("old_expired", 10, 100), ("mid_over_budget", 1, 800), ("newest_keep", 0, 800)):
+        d = root / name
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text("{}", encoding="utf-8")
+        (d / "blob.bin").write_bytes(b"x" * (kb * 1024))
+        ts = now - age_days * 86400
+        os.utime(d, (ts, ts))
+
+    removed = trace.prune_recordings(root, max_mb=1, keep_days=7, now=now)
+    assert removed == 2
+    assert not (root / "old_expired").exists()
+    assert not (root / "mid_over_budget").exists()
+    assert (root / "newest_keep").exists()
+
+
+def test_render_overlays_and_redacted_export(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    s1 = _make_screen((40, 110, 40), patch_at=(120, 200))
+    device = _FakeDevice([s1])
+    vision = _make_vision(tmp_path)
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, vision, reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        game.refresh()
+        game.click("buttons/attack")
+        game.swipe(100, 200, 450, 260)
+        logging.getLogger("farmbot.export").info(
+            "Player name read as 'SecretChief' webhook https://discord.com/api/webhooks/12345/secret_token"
+        )
+    finally:
+        saved = rec.close()
+
+    assert saved is not None
+    written = trace_report.render_session(saved)
+    assert len(written) == 1
+    rendered_img = imagefile.read(written[0], cv2.IMREAD_COLOR)
+    assert rendered_img is not None and rendered_img.shape == s1.shape
+
+    out_zip = trace_report.export_bundle(saved, redact=True, templates=tmp_path / "templates",
+                                         render=True, names=["SecretChief"])
+    assert out_zip.is_file()
+    with zipfile.ZipFile(out_zip) as zf:
+        names = zf.namelist()
+        assert any(n.endswith("/meta.json") for n in names)
+        assert any(n.endswith("/summary.md") for n in names)
+        assert any("/annotated/" in n for n in names)
+        events_txt = zf.read(f"{saved.name}/events.jsonl").decode("utf-8")
+        assert "SecretChief" not in events_txt
+        assert "secret_token" not in events_txt
+        meta_out = json.loads(zf.read(f"{saved.name}/meta.json").decode("utf-8"))
+        assert meta_out["redacted"] is True
+
+
+@pytest.mark.parametrize("field_name,bad_value", [
+    ("mode", "invalid"),
+    ("image_format", "bmp"),
+    ("max_mb", 1),
+    ("keep_days", 0),
+    ("ring_seconds", 2),
+    ("ring_max_frames", 3),
+    ("image_quality", 10),
+])
+def test_config_validate_rejects_bad_trace_settings(field_name, bad_value):
+    cfg = Config()
+    setattr(cfg.trace, field_name, bad_value)
+    with pytest.raises(ValueError):
+        cfg.validate()
+
+
+def test_cli_trace_subcommands_end_to_end(tmp_path, capsys):
+    from farmbot import cli
+    from farmbot.config import save_config
+
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    cfg_path = tmp_path / "farmbot.toml"
+    save_config(cfg, cfg_path)
+
+    s1 = _make_screen((40, 110, 40), patch_at=(120, 200))
+    device = _FakeDevice([s1])
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, _make_vision(tmp_path), reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        game.refresh()
+        game.click("buttons/attack")
+    finally:
+        saved = rec.close()
+    assert saved is not None
+
+    assert cli.main(["-c", str(cfg_path), "trace", "list"]) == 0
+    assert saved.name in capsys.readouterr().out
+
+    assert cli.main(["-c", str(cfg_path), "trace", "render", saved.name]) == 0
+    assert "rendered 1 annotated frame(s)" in capsys.readouterr().out
+    assert (saved / "annotated" / "f000001.webp").is_file()
+
+    assert cli.main(["-c", str(cfg_path), "trace", "digest", saved.name]) == 0
+    assert "# Trace Summary:" in capsys.readouterr().out
+
+    zip_out = tmp_path / "out_redacted.zip"
+    assert cli.main(["-c", str(cfg_path), "trace", "export", saved.name, "--redact", "--render", "-o", str(zip_out)]) == 0
+    assert zip_out.is_file()
+
+
+@pytest.mark.gui
+def test_gui_trace_controls_and_manual_snapshot(tmp_path):
+    from farmbot import gui
+
+    app = gui.create_app()
+    cfg_path = tmp_path / "farmbot.toml"
+    window = gui.FarmbotWindow(str(cfg_path))
+    try:
+        window.build_all_pages()
+        window.show_page("Settings", "report")
+        app.processEvents()
+
+        # Default off: detail controls hidden, Dashboard live snapshot hidden.
+        assert window.cards["trace.max_mb"].isHidden()
+        assert window.cards["trace.ring_seconds"].isHidden()
+        assert window.trace_badge.isHidden()
+        assert window.trace_snapshot_button.isHidden()
+
+        # Switch to blackbox -> blackbox window shows; switch to full -> blackbox window hides.
+        window.bindings["trace.mode"].set("blackbox")
+        window._changed(save=False)
+        assert not window.cards["trace.max_mb"].isHidden()
+        assert not window.cards["trace.ring_seconds"].isHidden()
+
+        window.bindings["trace.mode"].set("full")
+        window._changed(save=False)
+        assert not window.cards["trace.max_mb"].isHidden()
+        assert window.cards["trace.ring_seconds"].isHidden()
+
+        # Mid-run config toggle when no recorder was attached must NOT show fake REC badge.
+        window._recorder = None
+        window._update_trace_controls(running=True)
+        assert window.trace_badge.isHidden()
+        assert window.trace_snapshot_button.isHidden()
+
+        # Simulate active blackbox recorder while running -> Dashboard badge + snapshot trigger works.
+        window.config.trace.mode = "blackbox"
+        window.config.trace.folder = str(tmp_path / "recordings")
+        rec = trace.open_recorder(window.config, farm=1)
+        assert rec is not None
+        rec.record_frame(_make_screen((40, 110, 40)), force=True)
+        window._recorder = rec
+        window._update_trace_controls(running=True)
+        assert not window.trace_badge.isHidden()
+        assert not window.trace_snapshot_button.isHidden()
+
+        window._save_trace_snapshot()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and rec.last_dump is None:
+            app.processEvents()
+            time.sleep(0.02)
+        app.processEvents()
+        got = rec.last_dump
+        assert got is not None and got.is_dir()
+        assert (got / "meta.json").is_file()
+        assert (got / "events.jsonl").is_file()
+        assert (got / "summary.md").is_file()
+        assert any((got / "frames").glob("*.webp"))
+        rec.close()
+    finally:
+        window.close()
+
+
+def test_battle_plan_recording_summary_and_tactical_overlay(tmp_path):
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    s1 = _make_screen((45, 115, 45), patch_at=(120, 200))
+    device = _FakeDevice([s1])
+    rec = trace.open_recorder(cfg, farm=1, device=device)
+    assert rec is not None
+    game = Game(device, _make_vision(tmp_path), reference_height=672, ui_scale=1.0, recorder=rec)
+    try:
+        game.refresh()
+        # Live full-mode session writes initial meta.json immediately so mid-run listing/export works.
+        assert rec.session_dir is not None and (rec.session_dir / "meta.json").is_file()
+        rec.record_battle_plan(
+            "home",
+            mode="war",
+            center=(430, 320),
+            outline=[(100 + i * 2, 120 + (i % 50)) for i in range(200)],
+            origins={"nw": "red line", "ne": "deploy zone"},
+            sides=["nw", "ne"],
+            edges={"nw": [(220, 260), (310, 190)], "sw": [(220, 400)]},
+            troop_edges={"nw": [(220, 260), (310, 190)], "ne": [(480, 180), (580, 250)]},
+            spell_spot=(440, 280),
+            quake_spots=[(380, 230), (440, 280)],
+            funnel_ends=[(220, 260), (580, 250)],
+            targets={
+                "air_defenses": [(360, 260), (510, 270)],
+                "castle": (430, 330),
+                "commander_targets": [{"name": "eagle_artillery", "at": [420, 300], "danger": 9.5}],
+            },
+            strategy={"placement": "spread", "waves": 2},
+        )
+        game.tap(310, 190)
+    finally:
+        saved = rec.close()
+
+    assert saved is not None
+    events = trace.read_events(saved)
+    plans = [e for e in events if e.get("type") == "battle_plan"]
+    assert len(plans) == 1
+    assert len(plans[0]["outline"]) == 120  # downsampled cleanly
+    assert plans[0]["targets"]["castle"] == [430, 330]
+
+    summary = (saved / "summary.md").read_text(encoding="utf-8")
+    assert "## Battle Plans & Deploy Layouts" in summary
+    assert "home/war" in summary
+    assert "castle:1" in summary  # single-point target counted as 1, not len([x, y]) == 2
+    assert "air_defenses:2" in summary
+
+    rendered = trace_report.render_session(saved)
+    assert len(rendered) == 1
+    overlay = imagefile.read(rendered[0], cv2.IMREAD_COLOR)
+    assert overlay is not None and overlay.shape == s1.shape
+    # Overlay must differ visibly from the raw frame.
+    assert float(cv2.absdiff(overlay, s1).mean()) > 1.0
+
+
+def test_real_attack_engine_records_battle_plan_and_overlays(tmp_path, template_root, monkeypatch):
+    import random
+    from farmbot.tasks import attack
+    from tests.conftest import FakeClock, FakeDevice
+    from tests.test_plan import CountingBattle, base_screen, battle_on
+
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    battle = CountingBattle([("troop", 6), ("spell", 4), ("single", 1)])
+    device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+    clock = FakeClock()
+    rec = trace.open_recorder(cfg, farm=1, device=device, clock=clock)
+    assert rec is not None
+    vision = Vision(TemplateLibrary(template_root), default_threshold=0.9)
+    game = Game(device, vision, sleep=clock.sleep, clock=clock, ui_scale=1.0, recorder=rec)
+    game.rng = random.Random(0)
+    monkeypatch.setattr(attack, "RESULT_SCREENS", tmp_path / "results")
+    try:
+        attack.attack(game, cfg, for_stars=False)
+    finally:
+        saved = rec.close()
+
+    assert saved is not None
+    assert battle.deployed
+    events = trace.read_events(saved)
+    plans = [e for e in events if e.get("type") == "battle_plan"]
+    assert plans, "real attack.attack() did not emit a battle_plan event"
+    plan_ev = plans[0]
+    assert plan_ev["battle_kind"] == "home"
+    assert plan_ev.get("sides")
+    assert plan_ev.get("troop_edges")
+    assert plan_ev.get("spell_spot") is not None
+    assert any(e.get("type") == "action" for e in events)
+
+    summary = (saved / "summary.md").read_text(encoding="utf-8")
+    assert "## Battle Plans & Deploy Layouts" in summary
+    assert "home/" in summary
+
+    rendered = trace_report.render_session(saved)
+    assert rendered, "real battle session rendered no tactical overlays"
+
+
+def test_battle_plan_ignores_infinite_generators(tmp_path):
+    consumed = 0
+
+    def infinite():
+        nonlocal consumed
+        while True:
+            consumed += 1
+            yield (100, 100)
+
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "recordings")
+    rec = trace.open_recorder(cfg, farm=1)
+    assert rec is not None
+    try:
+        rec.record_battle_plan("home", quake_spots=infinite(), over_base=infinite(), sides=["nw"])
+    finally:
+        rec.close()
+    assert consumed == 0
+
