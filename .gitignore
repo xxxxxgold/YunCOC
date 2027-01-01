@@ -36,6 +36,7 @@ farmbot.log
 village.json
 rewards.json
 upgradable.json
+obstacles.json
 clan_games.json
 *.clan_games.json
 *.village.json

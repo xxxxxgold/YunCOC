@@ -69,11 +69,15 @@ def other_device_reload(game: Game) -> tuple[int, int] | None:
     village under it (18 Dec, live): the word is read and tapped instead."""
     from farmbot import wordbuttons
 
-    if game.screen is None or not game.has(T.RELOAD) or not game.find(T.RELOAD, OTHER_DEVICE_LIKE):
+    if game.screen is None or not game.has(T.RELOAD):
         return None
     h, w = game.screen.shape[:2]
     left, top, right, bottom = DIALOG_AREA
     x0, y0 = int(w * left), int(h * top)
+    # The disconnect dialog is centred; scoping the loose likeness check to it avoids scanning the whole village.
+    reload_area = Rect(x0, y0, int(w * right) - x0, int(h * min(bottom + 0.08, 1.0)) - y0)
+    if not game.find(T.RELOAD, OTHER_DEVICE_LIKE, region=reload_area):
+        return None
     try:
         lines = wordbuttons.read(game.screen[y0:int(h * bottom), x0:int(w * right)])
     except Exception as exc:  # noqa: BLE001 - (no OCR on this Windows: as before)

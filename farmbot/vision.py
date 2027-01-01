@@ -149,8 +149,10 @@ def match_template(
     if area.shape[0] < th or area.shape[1] < tw:
         return []
     if mask is not None:
-        scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
-        scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
+        scores = _masked_scores(area, template, mask)
+        if scores is None:
+            scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+            scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
         ys, xs = np.where(scores >= threshold)
         hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
     else:
@@ -305,6 +307,76 @@ def _full_scores(area: np.ndarray, template: np.ndarray) -> np.ndarray:
 
 
 FULL_WORTH = 200_000  # px of screen
+
+
+@dataclass(frozen=True)
+class _MaskedTemplate:
+    mask_ref: weakref.ReferenceType[np.ndarray]
+    zeroed: tuple[np.ndarray, np.ndarray, np.ndarray]
+    mask_f32: np.ndarray
+    inv_n: np.float32
+    t_norm: np.float32
+    flat_var: np.float32
+
+
+_NON_BINARY_MASK = object()
+_FLAT_MASK = object()
+
+
+def _masked_prep(template: np.ndarray, mask: np.ndarray) -> _MaskedTemplate | object:
+    def make() -> _MaskedTemplate | object:
+        if ((mask != 0) & (mask != 255)).any():
+            return _NON_BINARY_MASK
+        m = (mask > 0).astype(np.float32)
+        n = float(m.sum())
+        if n < 1.0:
+            return _FLAT_MASK
+        tpl_planes = [p.astype(np.float32) - np.float32(128.0) for p in cv2.split(template)]
+        norm_sq = 0.0
+        zeroed = []
+        for tp in tpl_planes:
+            mean_t = float((tp * m).sum()) / n
+            zt = (tp - np.float32(mean_t)) * m
+            norm_sq += float((zt * zt).sum())
+            zeroed.append(zt)
+        if norm_sq <= 1e-6:
+            return _FLAT_MASK
+        return _MaskedTemplate(weakref.ref(mask), (zeroed[0], zeroed[1], zeroed[2]),
+                               m, np.float32(1.0 / n), np.float32(math.sqrt(norm_sq)),
+                               np.float32(FLAT * n))
+
+    entry = _keep_made(template, ("masked", id(mask), mask.shape), make)
+    if isinstance(entry, _MaskedTemplate) and entry.mask_ref() is not mask:
+        entry = make()
+    return entry
+
+
+def _masked_scores(area: np.ndarray, template: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+    """Exact ``TM_CCOEFF_NORMED`` for a binary-masked BGR template via FFT ``TM_CCORR``
+    (~3x faster than OpenCV's scalar masked loop, identical on hits). Returns ``None``
+    for small regions, grayscale images or non-binary masks so OpenCV handles them."""
+    if (area.shape[0] * area.shape[1] < FULL_WORTH or area.ndim != 3 or template.ndim != 3
+            or area.shape[2] != 3 or template.shape[2] != 3 or mask.ndim != 2
+            or mask.shape != template.shape[:2] or mask.dtype != np.uint8):
+        return None
+    prep = _masked_prep(template, mask)
+    if prep is _NON_BINARY_MASK:
+        return None
+    if prep is _FLAT_MASK:
+        return np.full((area.shape[0] - template.shape[0] + 1, area.shape[1] - template.shape[1] + 1),
+                       -1.0, dtype=np.float32)
+    level = _full_level(area)
+    planes = level._made()
+    num = cv2.matchTemplate(planes[0], prep.zeroed[0], cv2.TM_CCORR)
+    num += cv2.matchTemplate(planes[1], prep.zeroed[1], cv2.TM_CCORR)
+    num += cv2.matchTemplate(planes[2], prep.zeroed[2], cv2.TM_CCORR)
+    var = cv2.matchTemplate(level._squares, prep.mask_f32, cv2.TM_CCORR)
+    for plane in planes:
+        s = cv2.matchTemplate(plane, prep.mask_f32, cv2.TM_CCORR)
+        var -= (s * s) * prep.inv_n
+    valid = var > prep.flat_var
+    denom = np.sqrt(np.maximum(var, prep.flat_var)) * prep.t_norm
+    return np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
 
 
 def _places(level: _Level, picture: np.ndarray, zeroed: _Zeroed, bar: float, kernel: np.ndarray,
@@ -676,7 +748,12 @@ class Vision:
         if len(pictures) < SIDE_BY_SIDE or area.shape[0] * area.shape[1] < SIDE_BY_SIDE_AREA:
             found = [self._find_picture(screen, tname, image, threshold, region) for tname, image in pictures]
         else:
-            _half(area)  # (once, for all of them)
+            mask_of = getattr(self.library, "mask", lambda _: None)
+            has_mask = [mask_of(tname) is not None for tname, _ in pictures]
+            if any(has_mask):
+                _full_level(area)  # (once, for all of them)
+            if not all(has_mask):
+                _half(area)  # (once, for all of them)
             found = list(picture_pool().map(
                 lambda p: self._find_picture(screen, p[0], p[1], threshold, region), pictures))
         return sorted((m for hits in found for m in hits), key=lambda m: -m.score)

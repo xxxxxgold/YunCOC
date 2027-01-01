@@ -552,6 +552,86 @@ def test_zh_log_live_caught_phrases():
     assert translate_log("Builder base: 1 obstacle removed")[0] == "夜世界：已清理 1 个障碍物"
     assert "此前已领取过" in translate_log("Reward links: VOUCHER 50000x Gold: claimed before")[0]
     assert "已掠夺 99% 战利品" in translate_log("Ending battle: 99% of the base's loot taken (Attacking ...)")[0]
+    assert translate_log("Game loaded: popup")[0] == "游戏已就绪：弹窗"
+    assert translate_log("Back in the home village (after: unknown screen, event chest room)")[0] == (
+        "已返回主世界（先前操作：未知界面、活动宝箱）"
+    )
+    assert translate_log("Search minimums set for your storages: 200,000 gold, 200,000 elixir, 2,000 dark")[0] == (
+        "已按当前资源库自动设置搜鱼门槛：金币 200,000，圣水 200,000，黑油 2,000"
+    )
+    assert translate_log("Search minimums set for Town Hall 10: 400,000 gold, 400,000 elixir, 0 dark")[0] == (
+        "已按10 本自动设置搜鱼门槛：金币 400,000，圣水 400,000，黑油 0"
+    )
+    assert translate_log("Builder storages hold 2,500,000 gold, 2,500,000 elixir")[0] == (
+        "夜世界资源库容量：金币 2,500,000，圣水 2,500,000"
+    )
+    assert translate_log("Search: your gold storage is full, so a base isn't judged on that")[0] == (
+        "搜鱼过滤：金币库已满，不再按该项筛阵"
+    )
+    assert translate_log("Upgrades: 23 troops and spells can still be upgraded")[0] == (
+        "升级检查：仍有 23 项兵种与法术可继续升级"
+    )
+    assert translate_log("Upgrades: in the research list, not among the picks: Wall Breaker Squad")[0] == (
+        "升级检查：在研究列表中发现未勾选的项：炸弹小队"
+    )
+    assert translate_log("Drop spells on (585, 411) (random)")[0] == "法术落点：(585, 411)（随机）"
+    assert translate_log("Lightning Spell on its time, on (590, 406)")[0] == "按计划释放雷电法术于 (590, 406)"
+    assert translate_log("Learn from my battles: this battle with troops in 2 waves (battle 1 of 90)")[0] == (
+        "从战斗中学习：本场试验「分 2 波下兵」（第 1/90 场）"
+    )
+    assert translate_log("Builder base Small Root: Remove for 20000 elixir")[0] == (
+        "夜世界清理 小树根：预计消耗 20000 圣水"
+    )
+    assert translate_log("Builder walls: no free builder")[0] == "夜世界刷墙：无空闲建筑工人"
+
+
+def test_builder_walls_skip_when_no_free_builder(tmp_path, monkeypatch):
+    from farmbot.tasks import builder as builder_tasks
+    from farmbot.tasks import village as village_tasks
+    from farmbot.tasks.search import Loot
+
+    game = Game(_FakeDevice([_make_screen((40, 80, 40))]), _make_vision(tmp_path), ui_scale=1.0)
+    monkeypatch.setattr(game, "has", lambda name: True)
+    monkeypatch.setattr(game, "deselect", lambda always=False: False)
+    monkeypatch.setattr(game, "zoom_out", lambda **k: True)
+    monkeypatch.setattr(village_tasks, "close_all_windows", lambda g: None)
+    cfg = Config().builder
+    cfg.walls = True
+    called = []
+    monkeypatch.setattr(builder_tasks, "_upgrade_walls", lambda *a, **k: called.append(1) or (0, None, a[1]))
+    monkeypatch.setattr(builder_tasks, "free_builders", lambda g: 0)
+    read_called = []
+    assert builder_tasks.upgrade_walls(
+        game, cfg, lambda: read_called.append(1) or Loot(2_000_000, 2_000_000, 0), {"gold": 0, "elixir": 0}
+    ) == 0
+    assert not read_called and not called
+
+    monkeypatch.setattr(builder_tasks, "free_builders", lambda g: None)
+    builder_tasks.upgrade_walls(
+        game, cfg, lambda: Loot(2_000_000, 2_000_000, 0), {"gold": 0, "elixir": 0}, last=True
+    )
+    assert called == [1, 1]
+
+
+def test_other_device_reload_scopes_find_to_dialog_region(tmp_path, monkeypatch):
+    from farmbot.villageparts import popups
+
+    game = Game(_FakeDevice([_make_screen((40, 80, 40))]), _make_vision(tmp_path), ui_scale=1.0)
+    game.refresh()
+    monkeypatch.setattr(game, "has", lambda name: True)
+    seen_regions = []
+
+    def fake_find(name, threshold=None, region=None):
+        seen_regions.append((name, threshold, region))
+        return None
+
+    monkeypatch.setattr(game, "find", fake_find)
+    assert popups.other_device_reload(game) is None
+    assert len(seen_regions) == 1
+    _, thresh, reg = seen_regions[0]
+    assert thresh == popups.OTHER_DEVICE_LIKE and reg is not None
+    h, w = game.screen.shape[:2]
+    assert 0 < reg.w < w and 0 < reg.h < h
 
 
 def test_build_list_names_to_the_end_rescues_missed_row_via_read_row(tmp_path, monkeypatch):

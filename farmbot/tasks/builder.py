@@ -34,7 +34,7 @@ from farmbot.config import BuilderConfig
 from farmbot.geometry import Rect
 from farmbot.tasks.search import Loot
 from farmbot.game import VIEW_AREA, VIEW_NEAR, VIEW_STILL, Game, T, view_change, view_shift
-from farmbot.tasks.build_list import asks_for_gems
+from farmbot.tasks.build_list import asks_for_gems, free_builders
 from farmbot.tasks import village
 from farmbot.vision import Match, Vision
 # (What farmbot/builderparts holds, and what's imported here only for it, stays farmbot.tasks.builder.<name>:
@@ -623,6 +623,12 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
     needed = (T.BUILD, T.WALL_SUGGESTION, T.BB_UPGRADE_TITLE, T.CLOSE)
     if not cfg.walls or not all(game.has(n) for n in needed) or not any(game.has(n) for n in BB_WALL_BUTTONS):
         return 0
+    if free_builders(game) == 0:
+        log.info("Builder walls: no free builder")
+        if not last:
+            game.deselect()
+            game.zoom_out()
+        return 0
     # Not dropped or zoomed out first: the Build list (opened for each
     # resource) drops what an upgrade left selected, and goes by no view.
     loot = read_resources()
@@ -971,6 +977,7 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         two_since = None  # when two bars were first seen full (None: they aren't)
         most_charges = 0
         hero_next, hero_uses = landed, 0
+        sped_up = False
         new_stage = False
         next_look = game.clock() + CUT_OFF_LOOK
         while game.clock() - started < cfg.battle_timeout:
@@ -1008,7 +1015,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                              f"{charges} bars charged" if charges >= CHARGES_TO_FIRE else
                              f"two bars charged for {CHARGE_THIRD:.0f} s, the third not seen",
                              extra=diag.links(("Hero ability", "builder.hero_ability")))
-            if cfg.speed_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
+            if cfg.speed_up and not sped_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
+                sped_up = True
                 log.info("Battle speed: 4x")
             if game.find(T.BB_RETURN_HOME):
                 log.info("Builder battle over after %d stage(s)", stages)
