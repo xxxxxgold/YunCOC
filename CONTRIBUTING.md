@@ -18,6 +18,15 @@ Thank you for your interest in contributing to **YunCOC**!
 
 ---
 
+## 🏷️ 版本号与发布规范 / Versioning & Release Rules
+
+- **标准三段式版本号（禁用自定义后缀）**：发布标签统一采用 `vX.Y.Z`（例如 `v1.18.0`），严禁使用 `-yun.1` 等额外后缀。
+- **从 `.0` 起步递增**：同步上游大/次版本时从 `.0` 开始（如 `v1.18.0`），后续 YunCOC 自身发版依次递增修订位（`v1.18.0` → `v1.18.1` → `v1.18.2`…），确保与软件内置三段式版本比较（`farmbot/update.py`、`farmbot/recovery.py`）完全一致。
+- **发版同步清单**：每次递增版本号前，需同步更新 `farmbot/__init__.py`（`__version__`）、`pyproject.toml`（`version`）、`farmbot/whatsnew.py`（对应版本 `NOTES`）及中文 `CHANGELOG.md`（`## [X.Y.Z]`）。
+- **YunCOC 产物命名与中文发布说明**：Windows 打包与自动更新统一使用 `YunCOC-windows.zip`、`YunCOC.exe`、`YunCOC-files.json`、`YunCOC-part-*.zip`；GitHub Release 正文统一使用简体中文，由 `packaging/release_notes.py` 从 `CHANGELOG.md` 提取生成，保持 `generate_release_notes: false`。
+
+---
+
 ## 🔄 Syncing Upstream Updates / 合并上游更新指南
 
 ### One-Click Script (PowerShell 7) / 一键同步脚本（推荐）

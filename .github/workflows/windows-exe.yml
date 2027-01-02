@@ -2,7 +2,7 @@ name: windows-exe
 
 # Builds YunCOC.exe on Windows from the source and tests it.
 #  - Every push / pull request: the build is attached to the run as an artifact.
-#  - Pushing a tag like v1.18.0-yun.1, or running this workflow by hand with a
+#  - Pushing a tag like v1.18.0, or running this workflow by hand with a
 #    version, also publishes a GitHub Release with YunCOC-windows.zip under
 #    that exact version, so users just download, unzip and double-click
 #    YunCOC.exe. Pushes to main alone don't publish one.
