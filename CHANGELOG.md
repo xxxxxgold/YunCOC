@@ -7,7 +7,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.18.0-yun.1] - 2027-01-02 (Based on Upstream `BilinP/COCFARM` `v1.18.0` / `639b0f1`)
+
 ### Added
+- **Upstream `v1.18.0` Sync (`639b0f1`, 17 commits)**:
+  - **Event Reward Cards Handling**: Added cutout templates (`templates/buttons/chest_sword/`, `templates/buttons/chest_tap/`) and OCR fallback (`"Tap!"`) to automatically open red event reward cards after battles without stalling.
+  - **Granular Upgrade Picks & Ordering**: Added per-item selection, priority ordering, and **"Then upgrade the rest"** for Home Village heroes, Builder Base buildings, and Builder Base research (`farmbot/tasks/upgrade.py`, `farmbot/guiparts/home_village.py`, `farmbot/guiparts/builder_base.py`).
+  - **Setup Assistant & Visual Army Builder**: Added rule-based **Setup assistant** (`farmbot/assistant.py`, `SetupAssistantDialog`) with conflict detection, log diagnostics, and undoable history, plus icon-based **Army builder** (`farmbot/army.py`, `ArmyBuilderDialog`).
+  - **Fill, Then Close & Scheduling**: Added `upgrade.fill_then_pause` (farm until Home Village storages are full before closing the game until the next builder finishes), hourly free Builder Base wall placement, and configurable `bot.obstacles_every_hours` (1–168 h).
+  - **Full `v1.18.0` `zh-CN` Localization & Live Logs**: Merged `locales/en.json` & `locales/zh-CN.json` to 2,032 aligned keys (preserving all AI Diagnostic Recorder & YunCOC custom polish), translated all 13 `v1.18.0` What's New entries (`locales/zh-CN.extra.json`), merged `farmbot/assets/skeletons.json`, and added `v1.18.0` live log rules in `farmbot/zh_log.py`.
 - **AI Diagnostic Flight Recorder (`farmbot/trace.py`, `farmbot/trace_report.py`, `AI_TRACE_GUIDE.md`)**:
   - Added three-tier runtime recording (`off` / `blackbox` / `full`) via `[trace]` config, capturing deduplicated WebP/PNG keyframes, template match boxes/scores, click/swipe trajectories (`ref` + `dev` coordinates + caller frames), per-farm isolated `DEBUG` logs, and `summary.md` AI triage digests.
   - Added battle formation and deploy-point tracing (`battle_plan`) across Home Village (`attack.py`), Builder Base (`builder.py`), and Clan Capital (`capital.py`) with offline tactical overlay rendering and privacy-redacted `.zip` export (`farmbot trace list|render|digest|export` and `farmbot run --trace`).
@@ -17,12 +27,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Security & Privacy Hardening**: Added `.gitignore` protections for local AI tool directories (`.trellis/`, `.agent/`, `.codex/`, `AGENTS.md`, etc.), runtime cache JSONs (`rewards.json`, `upgradable.json`, `obstacles.json`), and common secret/key/env files (`.env*`, `*.pem`, `*.key`, `*secret*.json/toml`).
 
 ### Changed
+- **Upgrade List Top-Down Search (`farmbot/tasks/build_list.py`)**: Always resets scrolled upgrade lists back to the top before each scan so the dearest upgrades are never skipped (from upstream `v1.18.0`).
 - **Vision & Runtime Performance (`farmbot/vision.py`, `farmbot/villageparts/popups.py`, `farmbot/tasks/builder.py`)**:
   - Replaced OpenCV's scalar masked loop with exact FFT-backed `TM_CCOEFF_NORMED` (`_masked_scores`) and `_full_level` pre-warming for binary-masked map templates, speeding up `builder/obstacles/map` by 3.6× (`1663ms → 464ms`) and `craft/station` by 3–10× (`437–1406ms → 141ms`) with identical match scores.
   - Scoped `other_device_reload()`'s loose `buttons/reload` likeness check to the centered dialog region, cutting live latency spikes from `562–1203ms` down to `≤32ms`.
   - Added per-stage `sped_up` guard in `builder.attack()` to avoid re-scanning `builder/speed_1x` after switching to `4x`.
 
 ### Fixed
+- **Upstream `v1.18.0` Stability Fixes (`farmbot/tasks/attack.py`, `farmbot/tasks/builder.py`)**: Folded the left event bar before clicking the Builder Base boat so open events cannot block sailing, and added fallen Minion Prince / Archer Queen card templates so Revive Spells reliably detect every hero.
 - **Builder Base Walls & Hero Logging (`farmbot/tasks/builder.py`, `farmbot/botparts/builder_base.py`)**: Skipped `builder.upgrade_walls()` immediately when `free_builders(game) == 0` (~35s saved per cycle) and fixed `"hero and "` log output when `use_hero=False`.
 - **Build List OCR Rescue (`farmbot/tasks/row_names.py`, `farmbot/tasks/build_list.py`)**: Wired single-row fallback OCR with clean black-on-white ink extraction (`_clean_row_bw`), rescuing 10/10 previously missed `X-Bow x 2` rows during upgrade list surveys.
 - **False Manual-Pause Guard (`farmbot/manual.py`)**: Checked cursor window PID (`WindowFromPoint`) before attributing mouse clicks to the emulator, preventing 3-minute false pauses when clicking other apps while the emulator is still foreground.

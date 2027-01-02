@@ -928,5 +928,12 @@
   "Revive Spells find every hero": "复苏法术全面识别倒地英雄",
   "The Minion Prince and the Archer Queen are now recognised once they fall, so a Revive Spell can bring them back.": "补齐亡灵王子与弓箭女皇倒地后的头像识别，复苏法术现可准确复活所有英雄。",
   "Builder Base trips with the event bar open": "修复活动栏展开时无法坐船去夜世界",
-  "An open event bar covered the boat, and the Builder Base didn't load. The bar is now folded away first.": "左侧活动栏展开时会挡住前往夜世界的小船，现已改为坐船前先自动收起活动栏。"
+  "An open event bar covered the boat, and the Builder Base didn't load. The bar is now folded away first.": "左侧活动栏展开时会挡住前往夜世界的小船，现已改为坐船前先自动收起活动栏。",
+  "After a tap, the wait for the game runs a little longer, never shorter, and now and then a moment longer still.": "点击后的等待时间略微拉长（绝不缩短），偶尔再多停顿片刻。",
+  "Waits between taps grow a little the longer it has played without a break: up to a quarter longer after an hour.": "连续挂机不休息时，点击间隔会逐渐变慢，一小时后最多慢 25%。",
+  "Collecting, the loot cart and gravestones (and the clan chat and Clan Capital) go in a different order each round; on the builder base, the Clock Tower and the elixir cart.": "收集资源、战利品车与墓碑（以及部落聊天与都城）每轮按不同顺序执行；夜世界时光钟楼与圣水车同样如此。",
+  "On a break, outside your playing hours and once the day's attacks are done, the game is closed (the account goes offline) and opened again when it plays on.": "进入休息、非挂机时段或完成当日进攻上限后，自动关闭游戏下线，恢复挂机时再重新启动。",
+  "Pauses and batch sizes vary, each battle starts somewhere new along a side, and heroes and their abilities each go at their own moment.": "下兵停顿与每批数量随机变化，每场从侧边不同位置切入，英雄进场与开技能时机也各自错开。",
+  "About one battle in three goes in from one or two neighbouring sides, not all the sides set.": "约有三分之一的战斗仅从一两条相邻侧边进攻，而非每次铺满全部设定方向。",
+  "Troop cards of 8 or more units go down as a person mixes it: mostly a held finger that slides along the side, dropping them in a line, sometimes one held on a spot, and bursts of taps in between (held on one spot where the emulator can't slide it).": "数量 8 个及以上的兵种按真人手法混合下兵：以长按沿边滑线为主，穿插定点长按与短促连点（不支持滑动的模拟器改为定点长按）。"
 }
