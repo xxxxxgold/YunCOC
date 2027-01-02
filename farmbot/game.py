@@ -115,6 +115,7 @@ RECENTRE_SETTLE = 0.3
 RECENTRE_COAST_CHECKS = 3  # settle checks after recentre swipes so coasting stops before caching _zoomed_view
 ZOOMED_VIEWS_MAX = 4  # recent zoomed-out views kept (home, builder base, 2 battle stages) with LRU promotion
 ZOOMED_VIEW_SCALE_MAX = 1.08  # older cached view must also match scale closely (never accept a zoomed-in view)
+QUICK_ZOOM_RATIO = 0.99  # quick=True: a >=1% scale shrink proves the pinch landed (e.g. BB Stage 2 opens ~2-4% zoomed)
 
 
 SCOUT_Y = 0.42  # the look-around drags go through the middle of the map: the base, where nothing deploys
@@ -779,7 +780,10 @@ class Game:
                 if change < VIEW_STILL and i:
                     still = True
                     break
-                if quick and i == 0 and change >= VIEW_STILL:
+                if quick and i == 0 and (
+                    change >= VIEW_STILL
+                    or ((zoom_ratio := view_scale(before, after)) is not None and zoom_ratio <= QUICK_ZOOM_RATIO)
+                ):
                     log.debug("Zoomed out (the game's default zoom: one pinch is enough)")
                     still = True  # all the way out: kept as the view the zoom-out ended on
                     break

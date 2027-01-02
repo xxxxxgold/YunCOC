@@ -227,6 +227,26 @@ def test_zoomed_out_view_survives_a_battle_in_between():
     assert game._still_zoomed_out(village)
 
 
+def test_a_quick_zoom_out_accepts_a_small_scale_shrink_in_one_pinch():
+    import cv2
+    from conftest import fixture
+    from farmbot.game import VIEW_STILL, view_change
+
+    out = np.ascontiguousarray(cv2.resize(fixture("home_centred_bob.webp"), (1177, 920)))
+    h, w = out.shape[:2]
+    slightly_in = cv2.warpAffine(out, cv2.getRotationMatrix2D((w / 2, h * 0.45), 0, 1.04), (w, h))
+    assert view_change(slightly_in, out) < VIEW_STILL  # small Stage-2-like zoom change
+
+    class SlightZoomDevice(MapDevice):
+        def screenshot(self):
+            return (slightly_in if self.pinches == 0 else out).copy()
+
+    device = SlightZoomDevice()
+    game = make(device)
+    game.deselect = lambda always=False: False
+    assert game.zoom_out(quick=True) and device.pinches == 1
+
+
 def test_recentre_waits_for_coast_before_caching_zoomed_view():
     import cv2
     from conftest import fixture

@@ -301,7 +301,8 @@ def clear_popups(game: Game, rounds: int = 5) -> int:
         if callable(prefetch):
             size = getattr(game, "size", None)
             looks: list[tuple[str, Rect | None]] = [
-                (T.REMOVE_ADS, None), (T.RATE_TITLE, None), (T.EVENT_CHEST, None), (T.CONFIRM, None),
+                (T.REMOVE_ADS, None), (T.RATE_TITLE, None), (T.EVENT_CHEST, None), (T.NEW_CONTENT, None),
+                (T.CONFIRM, None),
                 *((b, bb_return if b == T.BB_RETURN_HOME else None) for b in POPUP_BUTTONS),
             ]
             if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:

@@ -15,7 +15,7 @@ from farmbot.geometry import Rect
 
 MAP = np.array([(170, 468), (595, 140), (1020, 455), (600, 770)])
 BANNER_AREA = (0.20, 0.0, 0.60, 0.18)  # top-center countdown ("Battle starts in:" / "Battle ends in:")
-SPEED_AREA = (0.72, 0.20, 0.28, 0.70)  # right-side 1x/4x battle speed button
+SPEED_AREA = (0.82, 0.40, 0.18, 0.42)  # right-side 1x/4x battle speed button
 RETURN_HOME_AREA = (0.30, 0.62, 0.40, 0.35)  # bottom-center "Return Home" button on the battle result screen
 
 

@@ -510,6 +510,11 @@ class VillageMixin:
         if self._craft_after and now < self._craft_after:
             return
         self._craft_after = now + craft.LOOK_EVERY
+        if getattr(self, "_zoom_due", False):
+            # Peek before spending ~5s zooming out a full-storage village when the Craft Event isn't on.
+            self.game.refresh()
+            if craft.station(self.game) is None:
+                return
         self._centred()
         craft.craft_orders(self.game)
 
