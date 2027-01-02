@@ -190,12 +190,21 @@ def cmd_run(args: argparse.Namespace) -> int:
         return 1
     if not cfg.search.maintain_only and catalog.slow_exit(TemplateLibrary(cfg.bot.templates)):
         print("note: without buttons/return_home and buttons/okay the bot closes the game to leave each battle")
-    device = _device(args, cfg, retry=True)
-    stop = threading.Event()
-    signal.signal(signal.SIGINT, lambda *_: stop.set())
-    reopen = (lambda: bluestacks.restart_emulator(cfg.device)) if cfg.device.mode in EMULATORS else None
-    recorder = trace.open_recorder(cfg, farm=args.farm, device=device)
+    from farmbot import claims
+
+    instance = claims.instance_name(cfg.device)
+    elsewhere = claims.claim(instance, args.farm)
+    if elsewhere is not None:
+        print(f"error: {instances.describe(cfg.device)} is already played by farm {elsewhere} "
+              "in another COCFARM process: stop it first", file=sys.stderr)
+        return 1
+    recorder = None
     try:
+        device = _device(args, cfg, retry=True)
+        stop = threading.Event()
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        reopen = (lambda: bluestacks.restart_emulator(cfg.device)) if cfg.device.mode in EMULATORS else None
+        recorder = trace.open_recorder(cfg, farm=args.farm, device=device)
         Bot(Game(device, _vision(cfg), stop_event=stop, ui_scale=cfg.device.ui_scale,
                  window_scale=cfg.device.window_scale,
                  picture_scales=cfg.device.picture_scales,
@@ -205,6 +214,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             saved = recorder.close()
             if saved is not None:
                 print(f"trace saved: {saved}")
+        claims.release(instance)
     return 0
 
 

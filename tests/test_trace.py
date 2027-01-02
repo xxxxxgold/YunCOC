@@ -773,3 +773,107 @@ def test_prune_skips_active_session_and_write_summary_survives_truncated_meta(tm
     summary = trace.write_summary(active)
     assert summary.is_file() and "# Trace Summary:" in summary.read_text(encoding="utf-8")
 
+
+def test_export_bundle_redacts_json_safely_and_reuses_frame_areas(tmp_path, monkeypatch):
+    import zipfile
+    from farmbot import redact as redact_mod
+
+    session = tmp_path / "20270102-120000_farm1_full"
+    (session / "frames").mkdir(parents=True)
+    (session / "annotated").mkdir(parents=True)
+    (session / "meta.json").write_text(json.dumps({"session_id": session.name, "note": "SecretPlayer"}), encoding="utf-8")
+    events = [
+        {"seq": 1, "t": 0.1, "type": "log", "msg": "Account: profile SecretPlayer"},
+        {"seq": 2, "t": 0.2, "type": "log", "msg": "Account name read as SecretPlayer"},
+        {"seq": 3, "t": 0.3, "type": "log", "msg": "Renamed? another profile has that name: keeping SecretPlayer"},
+    ]
+    (session / "events.jsonl").write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (session / "summary.md").write_text("# Summary\nPlayer: SecretPlayer\n", encoding="utf-8")
+    img = _make_screen((40, 80, 120))
+    imagefile.write(session / "frames" / "f000001.webp", img)
+    imagefile.write(session / "annotated" / "f000001.webp", img)
+
+    block_calls = []
+
+    def fake_block(image, library=None):
+        block_calls.append(image.shape)
+        return redact_mod.Blocked([("text", (0, 0, 20, 20))], [])
+
+    monkeypatch.setattr(redact_mod, "block", fake_block)
+    out = trace_report.export_bundle(session, redact=True, render=False)
+    assert len(block_calls) == 1  # raw frame redacted once; annotated frame reused its areas
+    with zipfile.ZipFile(out) as zf:
+        raw_events = zf.read(f"{session.name}/events.jsonl").decode("utf-8").splitlines()
+        assert len(raw_events) == 3
+        for line in raw_events:
+            parsed = json.loads(line)  # must remain strictly valid JSONL
+            assert "SecretPlayer" not in parsed["msg"]
+        meta_parsed = json.loads(zf.read(f"{session.name}/meta.json").decode("utf-8"))
+        assert meta_parsed["redacted"] is True and "SecretPlayer" not in meta_parsed["note"]
+        assert "SecretPlayer" not in zf.read(f"{session.name}/summary.md").decode("utf-8")
+
+
+def test_render_session_zero_max_frames_and_bad_battle_plan_targets(tmp_path):
+    session = tmp_path / "s"
+    (session / "frames").mkdir(parents=True)
+    img = _make_screen((20, 30, 40))
+    imagefile.write(session / "frames" / "f000001.webp", img)
+    (session / "events.jsonl").write_text(
+        json.dumps({"seq": 1, "t": 0.1, "type": "action", "kind": "tap", "ref": [10, 10], "frame_id": "f000001"}) + "\n",
+        encoding="utf-8",
+    )
+    assert trace_report.render_session(session, max_frames=0) == []
+    out = trace_report.annotate_frame(img, [{"type": "battle_plan", "targets": {"castle": {"x": 1}, "storage": 42}}],
+                                      frame_id="f000001")
+    assert out.shape == img.shape
+
+
+def test_cli_cmd_run_rejects_instance_claimed_elsewhere(tmp_path, monkeypatch, capsys):
+    import argparse
+    from farmbot import claims, cli
+
+    cfg_path = tmp_path / "farmbot.toml"
+    cfg_path.write_text("[search]\nmaintain_only = true\n", encoding="utf-8")
+    monkeypatch.setattr(claims, "claim", lambda name, farm, **kw: 2)
+    monkeypatch.setattr(cli, "_device", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not connect")))
+    args = argparse.Namespace(config=str(cfg_path), farm=1, max_attacks=1, trace=None, serial=None)
+    assert cli.cmd_run(args) == 1
+    assert "farm 2" in capsys.readouterr().err
+
+
+def test_packaging_build_nested_licenses_and_languages_ready(tmp_path, monkeypatch):
+    import importlib.metadata
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging"))
+    import build
+
+    app = tmp_path / "app"
+    app.mkdir()
+    src_root = tmp_path / "site"
+    f1 = src_root / "numpy-2.0.dist-info" / "licenses" / "LICENSE.txt"
+    f2 = src_root / "numpy-2.0.dist-info" / "licenses" / "openblas" / "LICENSE.txt"
+    for f, txt in ((f1, "root"), (f2, "sub")):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(txt, encoding="utf-8")
+
+    class _FakePath:
+        def __init__(self, rel: Path, full: Path):
+            self.parts = rel.parts
+            self.name = rel.name
+            self._full = full
+
+        def locate(self):
+            return self._full
+
+    class _FakeDist:
+        files = [
+            _FakePath(Path("numpy-2.0.dist-info/licenses/LICENSE.txt"), f1),
+            _FakePath(Path("numpy-2.0.dist-info/licenses/openblas/LICENSE.txt"), f2),
+        ]
+
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda pkg: _FakeDist())
+    build.add_licenses(app)
+    assert (app / "licenses" / "numpy" / "LICENSE.txt").read_text(encoding="utf-8") == "root"
+    assert (app / "licenses" / "numpy" / "openblas" / "LICENSE.txt").read_text(encoding="utf-8") == "sub"
+

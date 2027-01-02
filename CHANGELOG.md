@@ -21,6 +21,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **CLI 实例互斥锁、录制脱敏导出完整性、指挥官战斗与打包脚本加固**：
+  - `cli.py` 在 `cmd_run()` 中接入 `claims.claim()` / `claims.release()` 实例占用锁（与 GUI 对齐），防止命令行与桌面端或双开 CLI 同时抢占同一模拟器实例。
+  - `trace_report.py` 修复 `export_bundle(redact=True)` 直接对原始 JSONL 行运行日志脱敏正则导致玩家名漏提与 JSON 语法被破坏的问题（改为单遍按行解析 JSON，提取消息字段供 `names_in_log()` 识别，递归脱敏各字符串值后再序列化有效 JSONL）；导出时先处理原图并复用脱敏区域到 `annotated/`（修复叠加标注遮挡模板导致脱敏漏检，并消除双倍 OpenCV/OCR 耗时）；修复 `render_session(max_frames=0)` 仍输出 1 帧及非序列目标字段崩溃的问题。
+  - `commander.py` 缓存 `_options()` 中的单次 `_target()` 查询（消除 5–7× 重复全图模板匹配及边界时钟推进触发 `None.name` `AttributeError` 中断指挥官的竞态）；修复第一波从邻边下兵未同步 `plan.side` 导致后续狂暴/法术全下错侧的缺陷、第一波部分下兵失败误报 `landed=False` 触发虚假下兵失败告警的问题、`plan.side` 被拒时计划步骤停滞长达 80 秒的问题，以及 `plan_menus()` 重复输出同一策略的缺陷。
+  - `packaging/build.py` 清理 `dist/` 时不再静默忽略文件占用错误，修复 `add_licenses()` 漏拷或覆盖 PEP-639 嵌套子目录许可证的问题，并将 `languages_ready()` 过滤由 O(N²) 降为单遍划分。
 - **界面多语言控件漏译与异常 JSON 防护**：
   - `gui_lang.py` 修复 `translate()` 中 `QAbstractButton` 分支截胡 Fluent `ComboBox`（子类继承 `QPushButton`）导致预先创建的下拉框条目在显示时始终无法翻译的死代码缺陷，并加固 `uninstall(None)` 空值安全与英文初始化跳过冗余重入。
   - `i18n.py` 修复 `read()` 与 `available()` 遇到非对象 JSON（如数组）或 `meta` 字段为 `null` 时抛出 `AttributeError`/`TypeError` 崩溃的问题，并保留 `Group (N)` 与 `Key: Value` 翻译前后的首尾空白。

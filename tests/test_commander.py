@@ -987,3 +987,85 @@ def test_heroes_and_spells_go_down_with_no_troops_left(make_game, monkeypatch, t
     battle = Fought(make_game, monkeypatch, settings(how, by="scorer"), bar=[(k, n) for k, n in BAR if k != "troop"],
                     names=[None, None, "rage_spell", "healing_spell"])
     assert battle.all_out()
+
+
+def test_commander_options_caches_target_and_look_falls_back_to_neighbor_side(make_game, monkeypatch):
+    battle = CountingBattle([("troop", 6), ("spell", 2), ("spell", 2), ("single", 1)])
+    game, _ = make_game(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+    head = commander.Commander(game, Config(), commander.WAR, commander.Scorer([]), live=False)
+    head.plan = commander.Plan(strategy="", side="ne", waves="all", hero_walk="off", funnel="off", spells="with_push")
+    cards = attack._bar_cards(game, Config())
+    troops = [c for c in cards if c.kind == "troop"]
+    spells = [c for c in cards if c.kind == "spell"]
+    singles = [c for c in cards if c.kind == "single"]
+    edges = {s: [(600, 300), (640, 320)] for s in ("ne", "nw", "se", "sw")}
+    game.deploy_origins = {s: "red line" for s in ("ne", "nw", "se", "sw")}
+    points = attack.cycle_points(edges, ["ne"])
+    head.f = commander.Field(
+        troops, singles, spells, {spells[0]: 2, spells[1]: 2},
+        {spells[0]: "freeze_spell", spells[1]: "freeze_spell"},
+        view=lambda: (edges, edges, (700, 450), points, points),
+    )
+    head.waves = [[(troops[0], 0)]]
+    head.sent, head.heroes_left, head.placed, head.tries = 0, list(singles), 0, 0
+    head.troops_at, head.heroes_at = 1.0, None
+    head.refused, head.placed_at, head.last_cast = {"ne"}, {}, {}
+    head.names, head.done, head.last_damage, head.start = {}, [], (None, 0.0), 0.0
+
+    target_calls = 0
+
+    def counting_target():
+        nonlocal target_calls
+        target_calls += 1
+        return commander.Target("eagle_artillery", (700, 450), 9.0, 1.0) if target_calls == 1 else None
+
+    monkeypatch.setattr(head, "_target", counting_target)
+    state, options = head._look()
+    assert target_calls == 1  # single _target() call across both Freeze cards (no None.name race)
+    assert any(o["zone"] == commander.TARGET for o in options if o["kind"] == "spell")
+    assert state["next"] is not None and state["next"]["key"] in {o["key"] for o in options}
+    assert state["next"]["key"].startswith("wave ")
+
+
+def test_commander_neighbor_wave_updates_plan_side_and_partial_wave_marks_landed(make_game, monkeypatch):
+    battle = CountingBattle([("troop", 4), ("troop", 4)])
+    game, _ = make_game(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+    head = commander.Commander(game, Config(), commander.WAR, commander.Scorer([]), live=False)
+    head.plan = commander.Plan(strategy="", side="ne", waves="all", hero_walk="off", funnel="off", spells="rage_ahead")
+    troops = [c for c in attack._bar_cards(game, Config()) if c.kind == "troop"]
+    edges = {s: [(600, 300), (640, 320)] for s in ("ne", "nw", "se", "sw")}
+    points = attack.cycle_points(edges, ["ne"])
+    head.f = commander.Field(troops, [], [], {troops[0]: 4, troops[1]: 4}, {},
+                             view=lambda: (edges, edges, (700, 450), points, points))
+    head.waves = [[(troops[0], 0), (troops[1], 0)]]
+    head.sent, head.tries, head.troops_at, head.raged, head.refused = 0, 0, None, set(), set()
+    head.any_troops_landed = False
+
+    # Partial wave-1 failure: first card succeeds, second fails -> any_troops_landed must flip True
+    results = iter([4, False])
+    monkeypatch.setattr(attack, "deploy_card", lambda *a, **kw: next(results))
+    assert head._send({"side": "ne"}) is False
+    assert head.any_troops_landed is True and head.troops_at is None
+
+    # Remaining card lands on neighbor side "nw" -> plan.side must update to "nw"
+    monkeypatch.setattr(attack, "deploy_card", lambda *a, **kw: 4)
+    assert head._send({"side": "nw"}) is True
+    assert head.plan.side == "nw"
+
+
+def test_plan_menus_deduplicates_farming_strategies():
+    from farmbot.config import AttackConfig
+
+    state = {
+        "mode": commander.FARMING,
+        "town_hall": 12,
+        "army": {"units": {"dragon": 8}, "heroes": [], "spells": {}, "unknown": 0, "kind": "air"},
+        "base": {"sides": {}, "targets": []},
+    }
+    known = [
+        {"name": "e1", "mode": ["farming"], "th": [10, 16], "units": ["dragon"], "strategy": "Dragons"},
+        {"name": "e2", "mode": ["farming"], "th": [10, 16], "units": ["dragon"], "strategy": "Dragons"},
+    ]
+    menus = commander.plan_menus(state, AttackConfig(), known)
+    keys = [c.key for c in menus["strategy"]]
+    assert len(keys) == len(set(keys))

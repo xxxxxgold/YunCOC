@@ -135,7 +135,7 @@ def _draw_battle_plan(
     tag_map = {"air_defenses": "AD", "drills": "DE", "storage": "DES", "castle": "CC"}
     for key, short in tag_map.items():
         val = targets.get(key)
-        if not val:
+        if not isinstance(val, (list, tuple)) or not val:
             continue
         pts = [val] if isinstance(val[0], (int, float)) else val
         for raw in pts:
@@ -242,6 +242,8 @@ def annotate_frame(image: np.ndarray, events: list[dict[str, Any]], *, frame_id:
 
 def render_session(session_dir: Path, *, max_frames: int = 200) -> list[Path]:
     """Render annotated overlay images for interesting frames in ``session_dir``."""
+    if max_frames <= 0:
+        return []
     session_dir = Path(session_dir)
     frames_dir = session_dir / "frames"
     if not frames_dir.is_dir():
@@ -325,35 +327,72 @@ def export_bundle(
     scrub_titles = list(titles)
     scrub_words = logshare.private_words() if redact else []
     events_path = session_dir / "events.jsonl"
+    parsed_events: list[tuple[str, Any]] | None = None
     if redact and events_path.is_file():
-        raw_lines = events_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        said_names, said_titles = logshare.names_in_log(raw_lines)
+        parsed_events = []
+        log_texts: list[str] = []
+        for raw_line in events_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not raw_line.strip():
+                continue
+            try:
+                obj = json.loads(raw_line)
+            except ValueError:
+                parsed_events.append((raw_line, None))
+                log_texts.append(raw_line)
+            else:
+                parsed_events.append((raw_line, obj))
+                if isinstance(obj, dict):
+                    for field in ("msg", "message", "detail"):
+                        val = obj.get(field)
+                        if isinstance(val, str) and val:
+                            log_texts.append(val)
+        said_names, said_titles = logshare.names_in_log(log_texts)
         scrub_names.extend(said_names)
         scrub_titles.extend(said_titles)
 
     library = TemplateLibrary(str(templates)) if (redact and templates and Path(templates).is_dir()) else None
 
-    def _scrub_text(content: str) -> bytes:
+    def _scrub_str(content: str) -> str:
         if not redact:
-            return content.encode("utf-8")
-        return logshare.scrub(content, names=scrub_names, words=scrub_words,
-                              titles=scrub_titles).encode("utf-8")
+            return content
+        return logshare.scrub(content, names=scrub_names, words=scrub_words, titles=scrub_titles)
+
+    def _scrub_obj(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return _scrub_str(obj)
+        if isinstance(obj, list):
+            return [_scrub_obj(v) for v in obj]
+        if isinstance(obj, dict):
+            return {k: _scrub_obj(v) for k, v in obj.items()}
+        return obj
 
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for text_name in ("meta.json", "summary.md", "events.jsonl"):
             p = session_dir / text_name
             if not p.is_file():
                 continue
+            if text_name == "events.jsonl" and redact and parsed_events is not None:
+                out_lines = [
+                    json.dumps(_scrub_obj(obj), ensure_ascii=False) if obj is not None else _scrub_str(raw_line)
+                    for raw_line, obj in parsed_events
+                ]
+                payload = ("\n".join(out_lines) + "\n") if out_lines else ""
+                zf.writestr(f"{session_dir.name}/{text_name}", payload.encode("utf-8"))
+                continue
             raw_text = p.read_text(encoding="utf-8", errors="replace")
             if text_name == "meta.json" and redact:
                 try:
-                    data = json.loads(raw_text)
-                    data["redacted"] = True
-                    raw_text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+                    data = _scrub_obj(json.loads(raw_text))
+                    if isinstance(data, dict):
+                        data["redacted"] = True
+                    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+                    zf.writestr(f"{session_dir.name}/{text_name}", payload.encode("utf-8"))
+                    continue
                 except ValueError:
                     pass
-            zf.writestr(f"{session_dir.name}/{text_name}", _scrub_text(raw_text))
+            zf.writestr(f"{session_dir.name}/{text_name}", _scrub_str(raw_text).encode("utf-8"))
 
+        areas_by_stem: dict[str, list[Any]] = {}
         for sub in ("frames", "annotated"):
             folder = session_dir / sub
             if not folder.is_dir():
@@ -368,8 +407,13 @@ def export_bundle(
                 img = imagefile.read(img_path, cv2.IMREAD_COLOR)
                 if img is None:
                     continue
-                blocked = redact_mod.block(img, library)
-                safe_img = redact_mod.cover(img, blocked.areas)
+                if sub == "annotated" and img_path.stem in areas_by_stem:
+                    areas = areas_by_stem[img_path.stem]
+                else:
+                    areas = redact_mod.block(img, library).areas
+                    if sub == "frames":
+                        areas_by_stem[img_path.stem] = areas
+                safe_img = redact_mod.cover(img, areas)
                 ext = img_path.suffix.lower() or ".webp"
                 params = [cv2.IMWRITE_WEBP_QUALITY, 82] if ext == ".webp" else []
                 ok, encoded = cv2.imencode(ext, safe_img, params)

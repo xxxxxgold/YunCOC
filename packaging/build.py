@@ -122,11 +122,19 @@ def add_licenses(app: Path) -> None:
     shutil.copytree(ROOT / "licenses", app / "licenses")
     for package, folder in (("opencv-python-headless", "opencv-python"), ("numpy", "numpy")):
         target = app / "licenses" / folder
-        target.mkdir()
+        target.mkdir(parents=True, exist_ok=True)
         for file in distribution(package).files or []:
-            in_metadata = file.parent.name.endswith(".dist-info") or file.parent.name == "licenses"
-            if in_metadata and "licen" in file.name.lower():
-                shutil.copy(file.locate(), target / file.name)
+            parts = file.parts
+            in_metadata = bool(parts) and parts[0].endswith(".dist-info")
+            is_license = "licenses" in parts[1:-1] or "licen" in file.name.lower()
+            if in_metadata and is_license:
+                src = Path(file.locate())
+                if not src.is_file():
+                    continue
+                rel = Path(*parts[parts.index("licenses") + 1:]) if "licenses" in parts[1:-1] else Path(file.name)
+                dst = target / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(src, dst)
 
 
 def make_zip(folder: Path, archive: Path) -> Path:
@@ -145,8 +153,13 @@ def languages_ready(problems: list[str], release: bool) -> bool:
     and goes on. Anything else wrong stops every build."""
     import locales
 
-    waiting = [p for p in problems if locales.waits(p) and (not release or not p.startswith("zh-CN.json:"))]
-    wrong = [p for p in problems if p not in waiting]
+    waiting: list[str] = []
+    wrong: list[str] = []
+    for p in problems:
+        if locales.waits(p) and (not release or not p.startswith("zh-CN.json:")):
+            waiting.append(p)
+        else:
+            wrong.append(p)
     if waiting:
         texts = {p.split(": ", 1)[1] for p in waiting if locales.NEEDED in p}
         print(f"warning: {len(texts)} text(s) wait for their translation (shown in English until the next release):\n  "
@@ -170,7 +183,12 @@ def main() -> int:
     if not languages_ready(locales.check(), release="--release" in sys.argv[1:]):
         return 1
     release = "--release" in sys.argv[1:]
-    shutil.rmtree(DIST, ignore_errors=True)
+    if DIST.exists():
+        try:
+            shutil.rmtree(DIST)
+        except OSError as exc:
+            print(f"error: couldn't clear {DIST} (close YunCOC or anything using it first): {exc}", file=sys.stderr)
+            return 1
     if release:  # (PyInstaller itself sees what changed since the last build; a release takes no chances)
         shutil.rmtree(ROOT / "build", ignore_errors=True)
     subprocess.run([

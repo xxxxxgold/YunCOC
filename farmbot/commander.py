@@ -60,6 +60,7 @@ LOG_MOST = 20_000_000  # bytes of commander.jsonl before it's set aside as comma
 
 WAR, RANKED, FARMING = "war", "ranked", "farming"
 UNKNOWN = "unknown"
+_UNSET = object()
 
 PREPARE = 30.0  # s from the base showing to the battle's own clock starting
 PLAN_TIMEOUT = 12.0  # s a plan may take at most...
@@ -483,12 +484,14 @@ def plan_menus(state: dict, attack, known: list[dict]) -> dict[str, list[Choice]
     fits = suits(army, state["town_hall"], mode, known)
     now = strategies.matching(attack)
     menus = {"strategy": [Choice("as set", f"as set in COCFARM{f' ({now.name})' if now else ''}")]}
+    seen_strategies = {now.name} if now else set()
     for entry in fits:
         named = [s for s in strategies.STRATEGIES if s.name == entry.get("strategy")]
         if mode == FARMING:
             named = [s for s in (strategies.for_level(state["town_hall"], strategies.FARM),) if s]
         for s in named:
-            if s is not now:
+            if s.name not in seen_strategies:
+                seen_strategies.add(s.name)
                 menus["strategy"].append(Choice(s.name, f"{s.name}: {s.how}", {"entry": entry["name"]}))
     if mode == FARMING:
         menus["side"] = [Choice("", "round the base, as farming is set")]
@@ -970,6 +973,7 @@ class Commander:
         self.heroes_left = list(field_.singles)
         self.hero_tries = 0
         self.placed = 0
+        self.any_troops_landed = False
         self.last_damage: tuple[int | None, float] = (None, self.game.clock())
         self.start = self.game.clock()
         now = self.game.clock()
@@ -1020,7 +1024,7 @@ class Commander:
         f = self.f
         left = Left([c for c in f.troops if self._holds(c)], list(self.heroes_left),
                     [c for c in f.spells if f.counts.get(c) != 0], list(f.out), self.placed,
-                    self.troops_at is not None or bool(self.placed), ended, self.heroes_at)
+                    self.troops_at is not None or self.any_troops_landed or bool(self.placed), ended, self.heroes_at)
         if ended:
             left.troops, left.singles, left.spells, left.out = [], [], [], []
         elif self.given_up():
@@ -1133,12 +1137,18 @@ class Commander:
         return next((t for t in self.targets if math.dist(t.at, push) <= near
                      and now - self.frozen.get(t.at, -math.inf) >= FROZEN_FOR and standing(screen, t)), None)
 
-    def _zones(self, card: Card) -> list[str]:
+    def _zones(self, card: Card, target: Target | None | object = _UNSET) -> list[str]:
         if self._role(card) == roles.ZAP and self.f.zap_at():
             return [PICKED]
+        allowed = SPELLS.get(self._role(card), SPELLS[None])[0]
         have = {ENTRY, AHEAD, CORE} | ({CASTLE} if self.f.castle else set()) | (
-            {AIR_DEFENSE} if self.f.air_defense else set()) | ({TARGET} if self._target() else set())
-        return [z for z in SPELLS.get(self._role(card), SPELLS[None])[0] if z in have] or [CORE]
+            {AIR_DEFENSE} if self.f.air_defense else set())
+        if TARGET in allowed:
+            if target is _UNSET:
+                target = self._target()
+            if target is not None:
+                have.add(TARGET)
+        return [z for z in allowed if z in have] or [CORE]
 
     def _sides(self) -> list[str]:
         """The sides troops can still be sent from: the plan's, then its two neighbours."""
@@ -1167,15 +1177,19 @@ class Commander:
                             "text": f"Bring in the heroes and siege ({len(self.heroes_left)}) from the "
                                     f"{SIDE_TEXT[s]} side"})
         if self.troops_at is not None:
+            target: Target | None | object = _UNSET
             for i, card in enumerate(f.spells):
                 if f.counts.get(card) == 0:
                     continue
-                for rank, zone in enumerate(self._zones(card)):
+                allowed = SPELLS.get(self._role(card), SPELLS[None])[0]
+                if TARGET in allowed and target is _UNSET:
+                    target = self._target()
+                for rank, zone in enumerate(self._zones(card, target)):
                     key = f"spell {i}" if rank == 0 else f"spell {i} {zone}"
                     out.append({"kind": "spell", "key": key, "card": card, "zone": zone, "role": self._role(card),
                                 "text": f"Cast 1 {self._name(card)} " + (
-                                    f"on the {TARGET_TEXT[self._target().name]} by the push (estimated)"
-                                    if zone == TARGET else ZONE_TEXT[zone])})
+                                    f"on the {TARGET_TEXT[target.name]} by the push (estimated)"
+                                    if zone == TARGET and target is not None else ZONE_TEXT[zone])})
         if self.cfg.attack.hero_abilities and screen is not None:
             for card, health in self._abilities():
                 shown = "health unknown" if health is None else f"health {health:.0%}"
@@ -1216,7 +1230,12 @@ class Commander:
         if steps:
             step = min(steps, key=self._due_in)
             key = {"wave": "wave", "heroes": "heroes"}.get(step.kind) or f"spell {self.f.spells.index(step.card)}"
-            text = next((o["text"] for o in options if o["key"] == key), None) or {
+            matched = next((o for o in options if o["key"] == key), None)
+            if matched is None and step.kind in ("wave", "heroes"):
+                matched = next((o for o in options if o["kind"] == step.kind), None)
+                if matched is not None:
+                    key = matched["key"]
+            text = matched["text"] if matched is not None else {
                 "wave": "send the next wave", "heroes": "bring in the heroes"}.get(step.kind) or \
                 f"cast {self._name(step.card)}"
             after = {"key": key, "text": text, "due_in": round(self._due_in(step), 1)}
@@ -1345,6 +1364,7 @@ class Commander:
             if went is None or went is False:
                 went_all = False
                 continue
+            self.any_troops_landed = True
             self.waves[self.sent] = [w for w in self.waves[self.sent] if w[0] is not card]
             f.counts[card] = (attack.read_count(game, card, self.cfg) or keep) if keep else 0
             if rescue is not None:
@@ -1356,6 +1376,8 @@ class Commander:
             return False
         self.tries = 0
         self.sent += 1
+        if self.troops_at is None and order["side"] != self.plan.side:
+            self.plan = replace(self.plan, side=order["side"])
         self._landed(points, order["side"])
         if self.troops_at is None:
             self.troops_at = game.clock()
