@@ -53,15 +53,30 @@ def levels(village: townhall.Village) -> tuple[int, int]:
     return village.town_hall, village.buildings.get(townhall.LABORATORY, (0, 0))[0]
 
 
+_LOAD_CACHE: dict[str, tuple[tuple[int, int], dict[str, Seen]]] = {}
+
+
 def load(path: str | Path | None) -> dict[str, Seen]:
     """Every kept reading of the Build list at ``path`` ({} if none or unreadable)."""
     if path is None:
         return {}
+    p = Path(path)
+    key = str(p)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return {k: Seen(int(v["town_hall"]), int(v["lab"]), str(v["on"]), frozenset(map(str, v["names"])))
-                for k, v in data.items() if k in KINDS}
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        cached = _LOAD_CACHE.get(key)
+        if cached is not None and cached[0] == stamp:
+            return dict(cached[1])
+        data = json.loads(p.read_text(encoding="utf-8"))
+        parsed = {k: Seen(int(v["town_hall"]), int(v["lab"]), str(v["on"]), frozenset(map(str, v["names"])))
+                  for k, v in data.items() if k in KINDS}
+        if len(_LOAD_CACHE) >= 16:
+            _LOAD_CACHE.clear()
+        _LOAD_CACHE[key] = (stamp, parsed)
+        return dict(parsed)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        _LOAD_CACHE.pop(key, None)
         return {}
 
 
@@ -75,6 +90,7 @@ def save(path: str | Path, which: str, village: townhall.Village, names: set[str
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    _LOAD_CACHE.pop(str(path), None)
 
 
 def current(path: str | Path | None, village: townhall.Village | None, which: str) -> Seen | None:

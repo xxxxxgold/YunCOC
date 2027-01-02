@@ -181,8 +181,11 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
 
     def __init__(self, window: FarmbotWindow, step: int = LANGUAGE):
         super().__init__(window)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.window_ = window
         self.done_ = False
+        self._cursor_waiting = False
+        self._launch_defaulted = False
         self._choices: list[instances.Choice] = []
         self._shown_choices: list[str] | None = None
         self._mode_picked = False
@@ -372,13 +375,16 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         self.next_button.setText("Switching language…")
         self.next_button.setIcon(FIF.SYNC)
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        QTimer.singleShot(50, self._reopen)  # (painted before the wait)
+        self._cursor_waiting = True
+        QTimer.singleShot(50, self, self._reopen)  # (painted before the wait)
 
     def _reopen(self) -> None:
         try:
             self.window_.reopen()
         finally:
-            QApplication.restoreOverrideCursor()
+            if self._cursor_waiting:
+                self._cursor_waiting = False
+                QApplication.restoreOverrideCursor()
 
     def _welcome(self, column: QVBoxLayout) -> None:
         grid = QGridLayout()
@@ -641,6 +647,13 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         lock_window(window, False)
         window.show_page("Dashboard")
         self.close()
+        self.deleteLater()
+
+    def closeEvent(self, e) -> None:  # noqa: N802 (Qt's name)
+        if self._cursor_waiting:
+            self._cursor_waiting = False
+            QApplication.restoreOverrideCursor()
+        super().closeEvent(e)
 
     def showEvent(self, e) -> None:  # noqa: N802 (Qt's name)
         # Straight in, no fade: the tour fills the window, and a fade would show the Dashboard through it.
@@ -708,7 +721,10 @@ class OnboardingDialog(BelowTitleBar, MessageBoxBase):
         mode = self._use_installed()
         # (Shown as they are: setting what's already set changes nothing.)
         self.mode_picker.setCurrentItem(mode)
-        self._set("device.launch_emulator", True)  # Start opens the emulator (Settings → Emulator turns it off)
+        if not self._launch_defaulted:
+            self._launch_defaulted = True
+            if mode != "manual":
+                self._set("device.launch_emulator", True)  # Start opens the emulator (Settings → Emulator turns it off)
         for box, path in ((self.serial_box, "device.serial"), (self.adb_box, "device.adb_path")):
             if not box.text():
                 box.setText(str(window._value(path) or ""))

@@ -1029,13 +1029,19 @@ class HomeVillageMixin:
 
         picks = Picks({}, order, resized, known=[n for names in groups.values() for n in names], counted=counted)
         picks.card = card
+        applied_only: dict[str, object] = {"key": None}
 
         def show_only(names: set[str] | None) -> None:
             """Only these picks' chips shown (None: all), and only the groups
             with one of them: what the player hasn't unlocked (a hero not
             had, a troop not yet researched) isn't offered."""
-            only["names"] = None if names is None else set(names)
-            picks.hidden = set() if names is None else {n for n in picks.known if n not in names}
+            norm = None if names is None else frozenset(names)
+            only["names"] = None if norm is None else set(norm)
+            key = (norm, len(picks.buttons))
+            if key == applied_only["key"]:
+                return
+            applied_only["key"] = key
+            picks.hidden = set() if norm is None else {n for n in picks.known if n not in norm}
             # Each group's flow holds only its shown chips (a hidden one in it would leave a gap).
             for heading, names_ in groups.items():
                 flow = flows[heading]
@@ -1144,7 +1150,8 @@ class HomeVillageMixin:
                 listed = "、".join(f"{i}. {tr(n)}" for i, n in enumerate(names[:4], 1))
                 more = f" 及另外 {len(names) - 4} 项" if len(names) > 4 else ""
                 gone = f"（其中 {len(names) - len(open_)} 项无可升级）" if len(open_) < len(names) else ""
-                return f"已选 {len(names)} 项（按优先顺序）：{listed}{more}{gone}"
+                after_zh = "，其余随后升级" if after else ""
+                return f"已选 {len(names)} 项（按优先顺序）：{listed}{more}{gone}{after_zh}"
             listed = ", ".join(f"{i}. {n}" for i, n in enumerate(names[:4], 1))
             more = f" and {len(names) - 4} more" if len(names) > 4 else ""
             gone = f" ({len(names) - len(open_)} with nothing left)" if len(open_) < len(names) else ""
@@ -1272,7 +1279,8 @@ class HomeVillageMixin:
         arch = arch or self._selected_archetype()
         if arch is None:
             return
-        self._autosave()
+        if not self._autosave():
+            return
         before = copy.deepcopy(self.config)
         account = self.config.profiles.active
         new = copy.deepcopy(self.config)
@@ -1286,7 +1294,8 @@ class HomeVillageMixin:
             return
         label = archetypes.ui_text("history_label", name=arch.name_en)
         self._apply_changes(label, new, changed)
-        self._autosave()
+        if not self._autosave():
+            return
 
         def undo() -> None:
             if self.config.profiles.active != account:

@@ -3780,6 +3780,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         def swapped() -> None:
             if self.onboarding_dialog is not None:
                 self.onboarding_dialog.close()
+                self.onboarding_dialog.deleteLater()
                 self.onboarding_dialog = None
             self.close()
             self.deleteLater()
@@ -3792,7 +3793,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             self._update_note("Stopping farming first…")
             self.update_button.setEnabled(False)
             self.stop()
-            QTimer.singleShot(500, self._restart_to_update)
+            QTimer.singleShot(500, self, self._restart_to_update)
             return
         others = [n for n in self.children if self.farm_running(n)]
         if others:  # the update restarts COCFARM: every farm stops

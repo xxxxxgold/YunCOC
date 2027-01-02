@@ -243,7 +243,9 @@ class DashboardMixin:
         now = datetime.now().timestamp()
         groups = tracker.groups(village, now, idle=True)
         progress = bob.progress(village)
-        shown = (tuple(groups), progress, village.timestamp if village else None)
+        when = datetime.fromtimestamp(village.timestamp) if village and village.timestamp else None
+        old = when is not None and now - village.timestamp > self.VILLAGE_DATA_OLD
+        shown = (tuple(groups), progress, village.timestamp if village else None, old)
         if shown == self._upgrades_shown:
             return
         self._upgrades_shown = shown
@@ -266,8 +268,6 @@ class DashboardMixin:
             if groups:
                 self.upgrades_body.addWidget(self._divider())
             self.upgrades_body.addWidget(self._bob_row(progress))
-        when = datetime.fromtimestamp(village.timestamp) if village and village.timestamp else None
-        old = when is not None and now - village.timestamp > self.VILLAGE_DATA_OLD
         if when is None:
             self.upgrades_read.setText("")
         elif old:  # (read once a day while the bot runs: an older reading may show builders free that aren't)

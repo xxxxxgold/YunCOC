@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Callable
+
+log = logging.getLogger(__name__)
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QGridLayout, QSizePolicy
@@ -150,10 +153,21 @@ class SettingsPageMixin:
         finally:
             self._syncing = False
 
+    def _open_modeless_dialog(self, dialog) -> None:
+        from shiboken6 import isValid
+
+        prev = getattr(self, "_dialog", None)
+        if prev is not None and isValid(prev):
+            prev.close()
+            prev.deleteLater()
+        dialog.setAttribute(Qt.WA_DeleteOnClose, True)
+        dialog.finished.connect(dialog.deleteLater)
+        self._dialog = dialog
+        dialog.show()
+
     def show_village(self) -> None:
         """The village data kept for this account, in a window."""
-        self._dialog = VillageDialog(self.village_file(self.config.profiles.active or None), self)
-        self._dialog.show()
+        self._open_modeless_dialog(VillageDialog(self.village_file(self.config.profiles.active or None), self))
 
     def _minimums_typed(self, *_) -> None:
         self.config.search.minimums_by_hand = True
@@ -171,8 +185,7 @@ class SettingsPageMixin:
 
     def show_suggested_table(self) -> None:
         village = self.current_village()
-        self._dialog = SuggestedDialog(village.town_hall if village else None, self)
-        self._dialog.show()
+        self._open_modeless_dialog(SuggestedDialog(village.town_hall if village else None, self))
 
     def _suggested_minimums(self) -> None:
         """Back to the Town Hall's amounts (or the starting ones), which then
@@ -182,8 +195,13 @@ class SettingsPageMixin:
         self.config.search.minimums_by_hand = False
         village = self.current_village()
         amounts = town_hall_minimums(village.town_hall) if village else SEARCH_DEFAULTS
-        for kind, amount in amounts.items():
-            self.bindings[f"search.min_{kind}"].set(f"{amount:,}")
+        was_loading = getattr(self, "_loading", False)
+        self._loading = True
+        try:
+            for kind, amount in amounts.items():
+                self.bindings[f"search.min_{kind}"].set(f"{amount:,}")
+        finally:
+            self._loading = was_loading
         self._show_suggested()
         self._changed()
 
@@ -271,9 +289,15 @@ class SettingsPageMixin:
         elif action == "logs":
             import os
 
-            folder = Path("logs").resolve()
-            folder.mkdir(exist_ok=True)
-            os.startfile(str(folder))  # Windows: opens it in Explorer
+            from farmbot import logshare
+
+            log_path = logshare.log_file()
+            folder = (log_path.parent if log_path is not None else self.config_path.parent / "logs").resolve()
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(folder))  # Windows: opens it in Explorer
+            except OSError as exc:
+                log.warning("Couldn't open logs folder %s: %s", folder, exc, extra={"file_only": True})
         else:
             retry()
 

@@ -84,6 +84,10 @@ class ChecksMixin:
     def _inspect_screen(self) -> None:
         if not self._autosave():
             return
+        import copy
+
+        cfg_snap = copy.deepcopy(self.config)
+        lib_snap = self.library()
         self.see_button.setEnabled(False)
         self.seen_text.setText("Taking a screenshot…")
         self.seen_text.show()
@@ -95,9 +99,9 @@ class ChecksMixin:
             from farmbot.vision import Vision
 
             try:
-                vision = Vision(self.library(), self.config.bot.threshold)
-                screen = normalize_screen(open_device(self.config.device).screenshot(), vision, self.config.device.ui_scale)
-                self.events.put(("seen", describe(screen, self.config, vision)))
+                vision = Vision(lib_snap, cfg_snap.bot.threshold)
+                screen = normalize_screen(open_device(cfg_snap.device).screenshot(), vision, cfg_snap.device.ui_scale)
+                self.events.put(("seen", describe(screen, cfg_snap, vision)))
             except Exception as exc:
                 log.warning("Couldn't tell what the game shows: %s", diag.failure(exc))
                 diag.traceback_to_file(log, exc)
@@ -125,18 +129,26 @@ class ChecksMixin:
         lines = []
         install = bluestacks.find_install()
         current = self.instance_box.currentText()
-        self.instance_box.clear()
-        if install is None:
-            lines.append("✗ BlueStacks 5: not installed")
-        else:
-            self.instance_box.addItems([i.display_name for i in install.instances])
-            lines.append("✓ BlueStacks 5: installed")
-        self.instance_box.setText(current)
+        self.instance_box.blockSignals(True)
+        try:
+            self.instance_box.clear()
+            if install is None:
+                lines.append("✗ BlueStacks 5: not installed")
+            else:
+                self.instance_box.addItems([i.display_name for i in install.instances])
+                lines.append("✓ BlueStacks 5: installed")
+            self.instance_box.setText(current)
+        finally:
+            self.instance_box.blockSignals(False)
         installs = ldplayer.find_installs()
         current = self.ldplayer_box.currentText()
-        self.ldplayer_box.clear()
-        self.ldplayer_box.addItems([i.name for i in installs])
-        self.ldplayer_box.setText(current)
+        self.ldplayer_box.blockSignals(True)
+        try:
+            self.ldplayer_box.clear()
+            self.ldplayer_box.addItems([i.name for i in installs])
+            self.ldplayer_box.setText(current)
+        finally:
+            self.ldplayer_box.blockSignals(False)
         lines.append(("✓ " + ", ".join(i.name for i in installs) + ": installed") if installs
                      else "✗ LDPlayer: not installed")
         mumu_install = mumu.find_install()
@@ -152,6 +164,10 @@ class ChecksMixin:
         if not self._autosave():
             self._cant_check()
             return
+        import copy
+
+        cfg_snap = copy.deepcopy(self.config)
+        lib_snap = self.library()
         self.device_result.setText("Connecting… (opening the emulator can take a minute)")
         tint(self.device_result, MUTED)
         self.fix_card.hide()
@@ -168,7 +184,7 @@ class ChecksMixin:
             from farmbot.vision import Vision
 
             try:
-                device = open_device(self.config.device)
+                device = open_device(cfg_snap.device)
                 h, w = device.screenshot().shape[:2]
                 self.events.put(("device", (True, f"✓ Connected to {name}")))
             except Exception as exc:
@@ -177,15 +193,15 @@ class ChecksMixin:
                 self.events.put(("game", (None, None)))
                 return
             try:
-                package = self.config.device.package
+                package = cfg_snap.device.package
                 found = gamecheck.installed(device, package)
                 if not found:
                     self.events.put(("game", (found, found)))
                     return
                 self.events.put(("game", (True, None)))
-                game = Game(device, Vision(self.library(), self.config.bot.threshold),
-                            ui_scale=self.config.device.ui_scale, window_scale=self.config.device.window_scale,
-                            picture_scales=self.config.device.picture_scales)
+                game = Game(device, Vision(lib_snap, cfg_snap.bot.threshold),
+                            ui_scale=cfg_snap.device.ui_scale, window_scale=cfg_snap.device.window_scale,
+                            picture_scales=cfg_snap.device.picture_scales)
                 signed_in = gamecheck.logged_in(game, package)
                 self.events.put(("game", (True, signed_in, "" if signed_in else gamecheck.why_not(game))))
             except Exception as exc:  # noqa: BLE001 - said, and the button freed: never stuck on "Checking…"

@@ -21,6 +21,13 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端 GUI 生命周期、内存泄漏、线程安全与性能全面加固**：
+  - `guiparts/settings_page.py` 为非模态 `VillageDialog`/`SuggestedDialog` 补齐关闭销毁（`WA_DeleteOnClose` + `deleteLater`）并先关旧窗防泄漏；`_do_fix("logs")` 改用真实日志目录并捕获 `OSError`；`_suggested_minimums()` 批量赋值合并为单次 `_changed()`（4× → 1×）。
+  - `guiparts/dashboard.py` 将 `VILLAGE_DATA_OLD` 过期标志纳入 `_upgrades_shown` 缓存键，修复工人全空闲时 26 小时过期提示永不刷新的问题。
+  - `upgradable.py` 为 `load()` 增加基于 `(mtime_ns, size)` 的文件缓存（并在 `save()` 时失效），`guiparts/home_village.py` 为 `show_only()` 增加状态短路避免 60 秒定时器与每次改设置重建全部 5 组流式标签布局；`_apply_archetype()` 校验 `_autosave()` 失败不再误弹成功提示；中文 FoldCard 摘要补齐“其余随后升级”状态显示。
+  - `tour.py` 与 `gui.py` 为 `QTimer.singleShot` 绑定宿主接收对象、提前关闭时恢复等待光标、设置 `WA_DeleteOnClose` + `deleteLater()` 清理向导控件与窗口事件过滤器，并修复 `show_emulators()` 重复覆盖 `device.launch_emulator = False` 的问题。
+  - `guiparts/dialogs.py` 加固 `VillageDialog` 面对残缺导出（`townhall.parse()` 返回 `None`）不崩溃，修复 `SetupAssistantDialog._show_changes()` 多标记忙碌配置漏报并将 `review_rows()` 移出循环单次计算；`_UnitTile.set_count()` 未变时跳过 QSS 重解析，`_apply_filter()` 改用集合查找消除 O(N²)。
+  - `guiparts/checks.py` 在派发后台检测线程前深拷贝 `self.config` 快照消除跨线程读取竞态，并用 `blockSignals` 包裹下拉框重建消除多余自动保存。
 - **CLI 实例互斥锁、录制脱敏导出完整性、指挥官战斗与打包脚本加固**：
   - `cli.py` 在 `cmd_run()` 中接入 `claims.claim()` / `claims.release()` 实例占用锁（与 GUI 对齐），防止命令行与桌面端或双开 CLI 同时抢占同一模拟器实例。
   - `trace_report.py` 修复 `export_bundle(redact=True)` 直接对原始 JSONL 行运行日志脱敏正则导致玩家名漏提与 JSON 语法被破坏的问题（改为单遍按行解析 JSON，提取消息字段供 `names_in_log()` 识别，递归脱敏各字符串值后再序列化有效 JSONL）；导出时先处理原图并复用脱敏区域到 `annotated/`（修复叠加标注遮挡模板导致脱敏漏检，并消除双倍 OpenCV/OCR 耗时）；修复 `render_session(max_frames=0)` 仍输出 1 帧及非序列目标字段崩溃的问题。

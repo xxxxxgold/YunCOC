@@ -285,13 +285,13 @@ class VillageDialog(BelowTitleBar, MessageBoxBase):
         super().__init__(parent)
         self.viewLayout.addWidget(SubtitleLabel("Village data"))
         kept = townhall.load_export(path)
-        if kept is None:
+        village = townhall.parse(json.dumps(kept[0])) if kept is not None else None
+        if kept is None or village is None:
             self.viewLayout.addWidget(_wrapping(BodyLabel(
                 "Not read yet. With \"Read the village data once a day\" on, the bot reads it in the game "
                 "(Settings → More Settings → Data Export) the next time it's in the home village.")))
         else:
             export, read_on = kept
-            village = townhall.parse(json.dumps(export))
             when = f" · read {read_on}" if read_on else ""
             self.viewLayout.addWidget(tint(CaptionLabel(f"Town Hall {village.town_hall}{when} · from the game's "
                                                         "Data Export"), MUTED))
@@ -596,9 +596,13 @@ class _UnitTile(QWidget):
             faded = QGraphicsOpacityEffect(self)
             faded.setOpacity(0.4)
             self.setGraphicsEffect(faded)
+        self._count: int | None = None
         self.set_count(0)
 
     def set_count(self, count: int) -> None:
+        if count == self._count:
+            return
+        self._count = count
         if count > 0:
             self.count_label.setText(f"×{count}")
             tint(self.count_label, ACCENT)
@@ -851,8 +855,9 @@ class ArmyBuilderDialog(BelowTitleBar, MessageBoxBase):
                 if item.widget() is not None:
                     item.widget().setParent(wrap)
             shown = [t for t in tiles if not needle or needle in t.name.lower()]
+            shown_set = set(shown)
             for t in tiles:
-                t.setVisible(t in shown)
+                t.setVisible(t in shown_set)
             for i, tile in enumerate(shown):
                 grid.addWidget(tile, i // cols, i % cols)
             header.setVisible(bool(shown))
@@ -1048,14 +1053,16 @@ class SetupAssistantDialog(BelowTitleBar, MessageBoxBase):
         why = {path: reason for path, _, _, reason in self.changes}
         lines = []
         modes = self._assistant.BUSY_MODES
+        busy_paths = set(self._assistant.BUSY_SETTINGS.values())
+        all_changes = snapshots.changes(self._config, new)
         busy = [modes[self._assistant.busy_mode(c)] for c in (self._config, new)]
-        if busy[0] != busy[1]:  # (one choice in the window, three settings)
+        if busy[0] != busy[1] or any(c.path in busy_paths for c in all_changes):  # (one choice in the window, three settings)
             lines.append(f"•  {tr('When every builder is busy')}: {tr(busy[0])} → {tr(busy[1])}")
-        for change in snapshots.changes(self._config, new):
-            if change.path in self._assistant.BUSY_SETTINGS.values():
-                continue
-            _, name, old, now = review_rows([change], self._cards, self._config, new)[0]
-            lines.append(f"•  {name}: {tr(old)} → {tr(now)}\n     {tr(why[change.path])}")
+        other_changes = [c for c in all_changes if c.path not in busy_paths]
+        for change, (_, name, old, now) in zip(other_changes, review_rows(other_changes, self._cards, self._config, new)):
+            reason = why.get(change.path, "")
+            suffix = f"\n     {tr(reason)}" if reason else ""
+            lines.append(f"•  {name}: {tr(old)} → {tr(now)}{suffix}")
         self.preview_label.setText("\n".join(lines) or tr("Nothing: it's set like that already."))
         self.yesButton.setEnabled(bool(lines))
 
