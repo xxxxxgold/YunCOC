@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **战斗结算轮询预取、英雄模板灰度缓存与守护者判别提速**：
+  - `attackparts/heroes.py` 与 `tasks/attack.py` 为 `hero_pictures()` 增加按图库对象键控的灰度模板缓存，在 `name_heroes()` 中每个平移窗口仅执行一次卡面灰度转换，并在 `_revive_one()` 中跳过已识别英雄的 x 坐标槽位。
+  - `tasks/attack.py` 在 `finish_battle()` 与 `_wait_for_result()` 中启用 `game.prefetch()` 并行预取回村/断线/结束按钮，并将 `T.END_BATTLE` 查找与点击收敛至左下角 `screens.end_battle_region(game)`；`attackparts/ending.py` 的 `StarStay.look()` 直接复用 `finish_battle()` 同帧已读取的摧毁率与星数（避免双倍 OCR）；`set_warden_mode()` 优先判断守护者在场再决定是否识别兵种并复用 `_attack_body()` 已读兵数与流派。
 - **桌面端主题切换、首展折叠、长页滚动与懒建页交互全面提速**：
   - `slide.py` 的 `_behind()` 在位于 `PageFrame` 内时直接取主题页面底色 `look.PAGE.of(isDarkTheme())` 替代 `window.grab()` 整窗抓图（消除首个折叠卡片展开时的 ~168ms 卡顿，`More search options: first open` 由 `160ms` 降至 `79ms`）。
   - `fluent.py` 将 2,000+ 控件的 Qt `setProperty("dirty-qss", True)` 动态属性事件改为轻量 Python `_dirty` 集合追踪，为 `_icon.writeSvg` 增加 `@lru_cache(maxsize=512)` 矢量图标缓存，并跳过未自定义色值的 `FluentLabelBase._applyThemeColor` 空操作；`gui.py` 将 `_apply_theme()` 包裹在 `_building()` 内并分帧推迟隐藏页重绘（`gui_bench.py` 实测主题切换由 `387ms` 降至 `100ms`，提速 `3.87×`）。
@@ -89,6 +92,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **战斗收尾状态残留、多波次零兵误点、奖励卡延后失踪与致命异常吞没修复**：
+  - `tasks/attack.py` 在 `finish_battle()` 的无回村图强退分支（`game.wait(3)` 前）及主循环自然结束后（`read_result` / `return_home` 前）立即清理 `bar_shift`、`bar_top`、`during_wait`、`later_spells` 与 `recharging`，防止自然结束后的“回营”点击发生坐标偏移或在桌面持续触发奖励监控。
+  - `tasks/attack.py` 修复 `deploy_card()` 对剩余数为 `0` 或已灰卡仍派发点击、多波次非末波 `remaining == 0` 继续点击空卡，以及 `open_funnel(how="troops")` 在首卡兵力不足 `2 * FUNNEL_TROOPS` 时溢出点到下一张卡的缺陷。
+  - `tasks/attack.py` 修复 `took_reward()` 在卡片尚未滑入（`reward_pending` 生效）时提前调用 `place_reward_troops()` 清掉 `reward_picked` 导致 `check_late_reward()` 后续永远无法投放奖励卡的缺陷；为 `took_reward()` 增加 `in_reward` 防重入守卫，并在 `place_reward_troops()` 中完整保留并偏置嵌套奖励弹窗追加的 `bar_shift` 与 `reward_cards` 索引。
+  - `tasks/attack.py` 与 `attackparts/ending.py` 修复 `fire_abilities_on_time()` / `fire_abilities_when_hurt()` 等待结束后未检查 `battle_over()` 误点结算页、超时后 `took_reward()` 置空 `game.screen` 引发空指针、`attack_for_keeps()` / `reconnect()` / `_still_on()` 吞掉 `GameNotInFront` / `GaveUp` / `GameNotInstalled`、`finish_battle()` 用锁存 `last_loot` 替代当前帧 `loot` 判定满库导致单帧误读直接退战、`cast_quakes()` 漏算补点失败余量及超额投放、`hold_out()` 一次性耗尽卡牌时未更新 `bursts_landed` 与投放统计、`deploy_edges()` 被过滤红线污染 `deploy_outline`、`name_heroes()` 平移越界以及 `commanding` 统计 `singles_seen` 漏算前置英雄等 9 项缺陷。
 - **桌面端打开录制目录崩溃、懒建页无标签页面开关失灵与窗口关闭生命周期泄漏修复**：
   - `gui.py` 修复 `_open_recordings()` 缺少 `import os` 触发 `NameError`（点击“打开目录”按钮直接报错）并补充 `OSError` 防护；修复 `_poll()` 中旧线程残留 `"finished"` 事件在机器人重启后误禁用停止按钮的竞态缺陷；在 `closeEvent()` 清理 `focusChanged`、停止全部活跃定时器并为延迟 `QTimer.singleShot` 绑定 `self` 接收者与 `isValid` 校验；补齐 `_show_soon` 同页排队去重、`FarmRow.refresh()` 样式表去重与 `_create_in_bluestacks()` 防重入和后台线程执行。
   - `guiparts/making.py` 修复 `_page_frame()` 未对无二级标签的懒建页面（如“奖励链接”）回填并绑定 `self._pending` 控件的缺陷（此前切换页内开关永远显示关闭且修改丢失）。

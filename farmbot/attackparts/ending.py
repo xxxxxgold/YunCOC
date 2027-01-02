@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from farmbot import armybar, human, result
 from farmbot.config import Config
-from farmbot.game import Game, Stopped, T
+from farmbot.game import Game, GameNotInFront, Stopped, T
+from farmbot.platform.base import GameNotInstalled, GaveUp
 from farmbot.tasks.search import Loot, loot_value, read_loot
 
 if TYPE_CHECKING:
@@ -159,14 +160,18 @@ class StarStay:
         self._rose_at = 0.0
         self._since: float | None = None  # when it was first stayed in for the star
 
-    def look(self, screen: np.ndarray, now: float) -> None:
+    def look(self, screen: np.ndarray, now: float, *,
+             damage: int | None = None, lit: list[str] | None = None,
+             has_damage: bool = False, has_lit: bool = False) -> None:
         """Takes in what the battle screen shows at ``now``."""
         if self.starred:
             return
-        damage = result.overall_damage(screen, self.font) if self.font is not None else None
+        if not has_damage:
+            damage = result.overall_damage(screen, self.font) if self.font is not None else None
         if damage is not None and damage > self.damage and (self.damage < 0 or damage - self.damage <= STAR_JUMP):
             self.damage, self._rose_at = damage, now
-        self.starred = bool(result.battle_stars(screen)) or self.damage >= STAR_DAMAGE  # (or the Town Hall's)
+        stars = lit if has_lit else result.battle_stars(screen)
+        self.starred = bool(stars) or self.damage >= STAR_DAMAGE  # (or the Town Hall's)
 
     def stay(self, now: float) -> bool:
         """Whether to stay in the battle for the star, asked when it would be ended."""
@@ -248,7 +253,7 @@ def _still_on(game: Game) -> bool:
                 return True
             if game.find(T.RETURN_HOME):
                 return False
-        except Stopped:
+        except (Stopped, GameNotInFront, GaveUp, GameNotInstalled):
             raise
         except Exception as e:  # noqa: BLE001 (looked at again)
             log.debug("Couldn't look at the battle: %s", e)

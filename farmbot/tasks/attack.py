@@ -51,7 +51,8 @@ from farmbot.attackparts.spells import (_ring, _side_points, BAR_CLEAR, clear_of
                                         SIDE_ROW, SIDE_STAGGER, spell_aim, spell_points, spell_spot, SPOT_MOVE,
                                         SPOT_REACH, SPOT_TRIES, SPREAD_JITTER, waits_already)
 from farmbot.config import HEROES, QUAKE_SPELLS, Config
-from farmbot.game import VIEW_STILL, Game, Stopped, T, view_change
+from farmbot.game import VIEW_STILL, Game, GameNotInFront, Stopped, T, view_change
+from farmbot.platform.base import GameNotInstalled, GaveUp
 from farmbot.geometry import STANDARD_WIDTH, Point, Rect, middle, points_along, scaled
 from farmbot.tasks.search import Loot, loot_value, read_loot
 from farmbot.tasks.village import open_event_chests, pick_reward
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 _REAL_ZONE_DETECT = deployzone.detect
+_REAL_HERO_LIKENESS = hero_likeness
 
 
 def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[str, list[Point]], Point | None]:
@@ -109,8 +111,7 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
         blocked = deployzone.open_ground(on, cfg.zone) if name == "red line" and not war_map else None
         tex = (deployzone.texture(on)
                if blocked is not None and deployzone.unknown_ground(blocked) and not result.rims else None)
-        if not outline:
-            outline.extend(p for pts in result.sides.values() for p in pts)  # every side's, in use or not
+        used = False
         for side in sides:
             points = result.sides.get(side, [])
             if name == "red line" and not war_map:
@@ -119,6 +120,9 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
                 found[side] = points
                 sources[side] = name
                 center = center or result.center  # (not from a line none of whose sides were used)
+                used = True
+        if used and not outline:
+            outline.extend(p for pts in result.sides.values() for p in pts)  # every side's, in use or not
 
     for name, enabled, detect, minimum in detectors:
         if not enabled or all(s in found for s in sides):
@@ -218,10 +222,13 @@ def cast_quakes(game: Game, card: Card, spots: Iterator[Point], count: int | Non
     then 1 on the next wall; 11 by 4: 4, 4 and 3)."""
     per = cfg.attack.quakes_per_spot
     left = count
-    groups = QUAKE_SPOTS if count is None else max(1, -(-count // per))
-    for group in range(groups):
-        spot = safe_spell_spot(next(spots), game, cfg)
-        taps = per if left is None else (left if group == groups - 1 else min(per, left))
+    limit = QUAKE_SPOTS if count is None else max(QUAKE_SPOTS, -(-count // per))
+    for _ in range(limit):
+        raw = next(spots, None)
+        if raw is None:
+            return
+        spot = safe_spell_spot(raw, game, cfg)
+        taps = per if left is None else min(per, left)
         game.tap(*card.center)
         _wait(game, cfg, 0.1, SETTLE)
         game.tap_many([spot] * taps, jitter=2, pause=max(SPELL_GAP, QUAKE_GAP) if _rhythm(cfg) else QUAKE_GAP)
@@ -230,7 +237,9 @@ def cast_quakes(game: Game, card: Card, spots: Iterator[Point], count: int | Non
             log.info("Earthquakes: %d on %s", taps, spot)
         else:
             left -= taps
-            went = taps - _top_up_quakes(game, card, spot, left, taps, cfg)
+            missed = _top_up_quakes(game, card, spot, left, taps, cfg)
+            left += missed
+            went = taps - missed
             log.info("Earthquakes: %d of %d on %s", went, taps, spot)
         # (a known count was just checked on a screen taken after the taps)
         if (left is not None and left <= 0) or armybar.is_spent(
@@ -296,7 +305,8 @@ HERO_LEAD_WAIT = 3.0
 WARDEN_BUTTON = (0.72, 0.87)  # the green walk/fly button on his card (before he's out): across, down, in card shares
 
 
-def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Card]) -> None:
+def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Card],
+                    counts: dict[Card, int | None] | None = None, known_kind: str | None = None) -> None:
     """Before anyone goes down: the Grand Warden walks or flies as
     ``warden_mode`` says ("auto": as the army does: 30 Nov, he walked behind
     an air army). The green button on his card opens a picker of the two;
@@ -305,13 +315,14 @@ def set_warden_mode(game: Game, cfg: Config, cards: list[Card], singles: list[Ca
     how = cfg.attack.warden_mode
     if how == "off" or not singles:
         return
-    want = how
-    if how == "auto":
-        want = army_kind(game, cards, {c: read_count(game, c, cfg) for c in cards if c.kind == "troop"})
-    if want is None:
-        return
     warden = warden_card(game, singles)
-    if warden is None or not game.vision.library.has(WARDEN_PICKS[want]):
+    if warden is None:
+        return
+    want = known_kind if how == "auto" and known_kind is not None else how
+    if want == "auto":
+        troop_counts = counts if counts is not None else {c: read_count(game, c, cfg) for c in cards if c.kind == "troop"}
+        want = army_kind(game, cards, troop_counts)
+    if want is None or not game.vision.library.has(WARDEN_PICKS[want]):
         return
     w, h = warden.right - warden.left, warden.bottom - warden.top
     button = (warden.left + round(WARDEN_BUTTON[0] * w), warden.top + round(WARDEN_BUTTON[1] * h))
@@ -357,17 +368,22 @@ def open_funnel(game: Game, cfg: Config, ends: tuple[Point, Point], troops: list
         went = place_singles(game, heroes, itertools.cycle(ends), cfg, None if home else fallback, home=home)
     elif how == "troops" and troops:
         card = troops[0]
-        log.info("Funnel: %d troop(s) at each end of the way in, %s and %s", FUNNEL_TROOPS, ends[0], ends[1])
-        deploy_taps(game, card, iter([ends[0]] * FUNNEL_TROOPS + [ends[1]] * FUNNEL_TROOPS), 2 * FUNNEL_TROOPS, cfg)
-        began = game.clock()
         had = counts.get(card)
-        left = _left_after(game, card, had, 2 * FUNNEL_TROOPS, cfg)
+        if had == 0:
+            return []
+        taps = min(2 * FUNNEL_TROOPS, had) if had else 2 * FUNNEL_TROOPS
+        first = min(FUNNEL_TROOPS, taps)
+        second = taps - first
+        log.info("Funnel: %d troop(s) at each end of the way in, %s and %s", first, ends[0], ends[1])
+        deploy_taps(game, card, iter([ends[0]] * first + [ends[1]] * second), taps, cfg)
+        began = game.clock()
+        left = _left_after(game, card, had, taps, cfg)
         if had and left == had:
             # (24 Dec: both ends inside the red line, in 6 of 35 funnels: 9 s waited for no one)
             log.info("Funnel: the game took no troop at either end; going on")
             return []
         if had:
-            counts[card] = max(had - 2 * FUNNEL_TROOPS, 0) if left is None else left
+            counts[card] = max(had - taps, 0) if left is None else left
         went = [card]
     if went:
         _wait(game, cfg, wait if began is None else max(0.0, wait - (game.clock() - began)), SETTLE)
@@ -601,14 +617,25 @@ def name_heroes(screen: np.ndarray, cards: list[Card], pictures: dict[str, list[
     spell: a placed Dragon Duke's card is taken for a troop's (12 Dec). A
     card found a little off (``CARD_SHIFTS``) is given where it really is."""
     best: dict[str, tuple[float, Card]] = {}
+    width = screen.shape[1]
+    use_gray = hero_likeness is _REAL_HERO_LIKENESS
     for card in cards:
         if card.kind == "spell":
             continue
         scores: list[tuple[float, str]] = []
         found = card
         for shift in CARD_SHIFTS:
-            card = replace(found, left=found.left + shift, right=found.right + shift)
-            scores = sorted(((hero_likeness(screen, card, pics), hero) for hero, pics in pictures.items()), reverse=True)
+            left = max(0, min(found.left + shift, width - 1))
+            right = max(left + 1, min(found.right + shift, width))
+            card = replace(found, left=left, right=right)
+            if use_gray:
+                art = armybar.card_art(screen, card, armybar.ART_SLACK)
+                gray = cv2.cvtColor(art, cv2.COLOR_BGR2GRAY) if art.size else art
+                scores = sorted(((hero_likeness(screen, card, pics, _gray=gray), hero)
+                                 for hero, pics in pictures.items()), reverse=True)
+            else:
+                scores = sorted(((hero_likeness(screen, card, pics), hero)
+                                 for hero, pics in pictures.items()), reverse=True)
             if not scores or scores[0][0] >= HERO_LIKE:
                 break
         if not scores:
@@ -669,7 +696,12 @@ def _revive_one(game: Game, cfg: Config, spell: LaterSpell) -> bool:
         game.hero_look = game.clock() + HERO_LOOK_AGAIN
         pictures = hero_pictures(game)
         before = known.get(page, {})
-        known[page] = {**name_heroes(screen, armybar.find_cards(screen, cfg.bar), pictures), **before}
+        bar_cards = armybar.find_cards(screen, cfg.bar)
+        if before:
+            known_cards = before.values()
+            bar_cards = [c for c in bar_cards
+                         if not any(min(c.right, k.right) - max(c.left, k.left) > 0 for k in known_cards)]
+        known[page] = {**name_heroes(screen, bar_cards, pictures), **before}
         unknown = [HERO_TITLES[h] for h in cfg.attack.revive_heroes if h not in pictures]
         if unknown and not getattr(game, "revive_warned", False):
             game.revive_warned = True
@@ -786,9 +818,13 @@ def deploy_card(game: Game, card: Card, points: Iterator[Point], cfg: Config,
     acfg = cfg.attack
     if card.kind in ("single", "siege", "castle"):  # one deployment, including standalone Castle troops
         return place_single(game, card, points, cfg, fallback)
+    if count == 0:
+        return True
     stalled = 0
     progressed = False  # any of it went out
     before = game.refresh()
+    if armybar.is_spent(before, card, cfg.bar):
+        return True
     left = count or read_count(game, card, cfg)
     # "Hold to deploy": a big card goes down in a mix of held fingers and bursts of taps.
     round_sides = isinstance(points, DeployPoints) and points.all_round
@@ -929,6 +965,10 @@ def hold_out(game: Game, card: Card, points: DeployPoints, cfg: Config, left: in
             after = game.refresh()  # (the pick leaves no screen held: place_reward_troops clears it)
         if armybar.is_spent(after, card, cfg.bar):
             # More went than the hold was for (the device held longer than asked, or the card reads as empty).
+            game.bursts_landed = True
+            points.landed(side)
+            points.went(side, path, left)
+            points.dropped[side] = points.dropped.get(side, 0) + left - 1  # (take counted one)
             log.info("Card at x=%d: held %d ms for %d of its %d (the hold took %.1f s); the card emptied",
                      card.left, ms, units, left, took)
             return None
@@ -1198,7 +1238,8 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
     damage = None
     best_damage = -1  # (league: the highest Overall Damage read, and when it last went up)
     loot_read_at = None  # when the loot was last read (league: not on every look)
-    star = StarStay(damage_font(game)) if acfg.stay_for_star and not (for_stars or league or dark) else None
+    stay_font = font if by_damage else (damage_font(game) if acfg.stay_for_star and not (for_stars or league or dark) else None)
+    star = StarStay(stay_font) if acfg.stay_for_star and not (for_stars or league or dark) else None
     reconnected = False
     back_home = False
     while True:
@@ -1211,6 +1252,21 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
             place_reward_troops(game, cfg)
             if game.clock() - started < acfg.battle_timeout:
                 continue  # (past the time limit: on to the checks that end the battle, popup or not)
+            if getattr(game, "screen", None) is None:
+                game.refresh()
+        prefetch = getattr(game, "prefetch", None)
+        if callable(prefetch) and getattr(game, "screen", None) is not None:
+            looks = []
+            if can_return:
+                looks.append((T.RETURN_HOME, None))
+            if game.has(T.TRY_AGAIN):
+                looks.append((T.TRY_AGAIN, None))
+            if reconnected:
+                looks.append((T.BATTLE, None))
+                if game.has(T.BUILD):
+                    looks.append((T.BUILD, None))
+            if looks:
+                prefetch(looks)
         if can_return and game.find(T.RETURN_HOME):
             break
         if lost_connection(game) and game.clock() - started < acfg.battle_timeout and reconnect(game, look=False):
@@ -1224,6 +1280,7 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         if not leave and speed_up(game, cfg):
             game.refresh()
         now = game.clock()
+        lit = None
         if font is not None:
             damage = result.overall_damage(game.screen, font)
             at_damage = at_damage + 1 if wanted and damage is not None and damage >= wanted else 0
@@ -1264,10 +1321,11 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         if dark:
             full = bool(room) and counted is not None and storages_filled(goal, counted, room)  # (confirmed already)
         elif looks_at_loot:  # (league: two readings in a row, not two looks at one)
-            filled_now = bool(room) and loot is not None and storages_filled(target, last_loot, room)
+            filled_now = bool(room) and loot is not None and storages_filled(target, loot, room)
             full, filled_once = filled_once and filled_now, filled_now
         if star is not None:
-            star.look(game.screen, now)
+            star.look(game.screen, now, damage=damage, lit=lit,
+                      has_damage=font is not None, has_lit=bool(end_stars))
             if (stalled or enough) and star.stay(now):
                 stalled = enough = False
         bonus = at_damage >= LEAGUE_READS
@@ -1286,10 +1344,18 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
                 # the way out: the attack ends with what it has already won,
                 # and the next round starts the game again at home.
                 log.info("Closing the game to leave the battle (add the Return Home and Okay pictures to skip this)")
+                game.bar_shift, game.bar_top, game.during_wait = (), None, None
+                game.later_spells, game.recharging = [], []
                 game.device.stop_app(cfg.device.package)
                 game.wait(3)
                 return
-            game.click(T.END_BATTLE)
+            from farmbot import screens
+
+            end_reg = screens.end_battle_region(game)
+            if end_reg is not None:
+                game.click(T.END_BATTLE, region=end_reg)
+            else:
+                game.click(T.END_BATTLE)
             _beat(game, cfg, 0.5)  # a moment to read the question
             game.click_when_visible(T.SURRENDER_OK, timeout=5)
             break
@@ -1299,6 +1365,7 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
             # (a longer look doesn't make the battle longer; a hero down is waited for with a closer one)
             waiting = any(s.role == roles.REVIVE for s in getattr(game, "later_spells", None) or [])
             _wait(game, cfg, 1 if waiting else 2, note=False)
+    game.bar_shift, game.bar_top, game.during_wait = (), None, None
     game.later_spells = []  # (the battle is over: any not cast yet stay in the bar)
     game.recharging = []  # (and no ability comes back)
     if for_stars and game.star_plan:
@@ -1367,7 +1434,7 @@ def attack_for_keeps(game: Game, cfg: Config, **how) -> float | None:
                 return attack(game, cfg, for_stars=True, **how)
             game.later_spells, game.recharging, game.during_wait = [], [], None  # (one of these may be what fails)
             return finish_battle(game, cfg, for_stars=True)
-        except (Stopped, ResultNotFound):
+        except (Stopped, ResultNotFound, GameNotInFront, GaveUp, GameNotInstalled):
             raise
         except Exception as e:  # noqa: BLE001 (raised again once the battle is over)
             back = lost < TRY_AGAIN_TAPS and reconnect(game)
@@ -1448,7 +1515,7 @@ def reconnect(game: Game, look: bool = True) -> bool:
             if not lost_connection(game):
                 break
         return True
-    except Stopped:
+    except (Stopped, GameNotInFront, GaveUp, GameNotInstalled):
         raise
     except Exception as e:  # noqa: BLE001 (looked at again)
         log.debug("Couldn't look for a lost connection: %s", e)
@@ -1461,6 +1528,8 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
     A "Connection lost" over the battle's end gets its Try Again; if the
     battle is still on once the game is back (the End Battle never got
     through), it's ended again."""
+    from farmbot import screens
+
     game.bar_shift, game.bar_top = (), None  # (the battle's over: a reward's bar shift ends with it)
     game.during_wait = None  # (a popup over the results: taken below)
     deadline = game.clock() + timeout
@@ -1471,6 +1540,19 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
         game.refresh()
         if getattr(game, "screen", None) is not None:
             frames[:] = [*frames[-(RESULT_WAIT_FRAMES - 1):], game.screen]
+        end_reg = screens.end_battle_region(game)
+        prefetch = getattr(game, "prefetch", None)
+        if callable(prefetch) and getattr(game, "screen", None) is not None:
+            looks = [(T.BATTLE, None)]
+            if game.has(T.RETURN_HOME):
+                looks.append((T.RETURN_HOME, None))
+            if game.has(T.BUILD):
+                looks.append((T.BUILD, None))
+            if try_again < TRY_AGAIN_TAPS and game.has(T.TRY_AGAIN):
+                looks.append((T.TRY_AGAIN, None))
+            if reconnected and ended_again < END_AGAIN_TRIES and game.has(T.END_BATTLE):
+                looks.append((T.END_BATTLE, end_reg))
+            prefetch(looks)
         if game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME):  # (its pictures include "Claim Reward")
             return True
         if game.find(T.BATTLE) and (not game.has(T.BUILD) or game.find(T.BUILD)):  # (the home village's Battle and Build buttons)
@@ -1487,10 +1569,14 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
             deadline = max(deadline, game.clock() + RECONNECT_WAIT)
             game.wait(2.0, exact=True)
             continue
-        if reconnected and ended_again < END_AGAIN_TRIES and game.has(T.END_BATTLE) and game.find(T.END_BATTLE):
+        if (reconnected and ended_again < END_AGAIN_TRIES and game.has(T.END_BATTLE)
+                and (game.find(T.END_BATTLE, region=end_reg) if end_reg is not None else game.find(T.END_BATTLE))):
             log.info("The battle is still on after the reconnect: ending it again")
             ended_again += 1
-            game.click(T.END_BATTLE)
+            if end_reg is not None:
+                game.click(T.END_BATTLE, region=end_reg)
+            else:
+                game.click(T.END_BATTLE)
             game.click_when_visible(T.SURRENDER_OK, timeout=5)
             deadline = max(deadline, game.clock() + RECONNECT_WAIT)
             continue
@@ -2147,7 +2233,7 @@ def _attack_body(game: Game, cfg: Config, target: Loot | None = None, room: dict
             totems = []
 
         if page == 0 and not league:
-            set_warden_mode(game, cfg, cards, singles)
+            set_warden_mode(game, cfg, cards, singles, counts=counts, known_kind=read.kind)
 
         # (A siege machine or Clan Castle card alone says nothing of the front: 24 Dec, the castle's went in none of 9.)
         a_hero = any(c.kind == "single" for c in singles)
@@ -2322,8 +2408,9 @@ def _attack_body(game: Game, cfg: Config, target: Loot | None = None, room: dict
                 cast_spells()
                 spells = held
 
+            brought = len(singles)
             singles = [c for c in singles if c not in here]
-            out, brought = here + walked, len(singles)
+            out = here + walked
             left = head.command(commander.Field(
                 troops, singles, list(spells), counts, found, first=after_first_wave, rescue=rescue,
                 view=lambda: (edges, troop_edges, center, edge_points, fixed_points), out=list(out),
@@ -2369,11 +2456,13 @@ def _attack_body(game: Game, cfg: Config, target: Loot | None = None, room: dict
                         cast_totems()
                     continue
                 left = remaining.get(card)
+                if left == 0:
+                    continue
                 share = (human.share(game.rng, left, waves - wave, _rhythm(cfg)) if left else
                          human.batch(game.rng, acfg.taps_per_batch, _rhythm(cfg)))
                 deploy_taps(game, card, points_for, share, cfg)
-                if left:
-                    remaining[card] = left - share
+                if left is not None:
+                    remaining[card] = max(left - share, 0)
             if not last:
                 _wait(game, cfg, acfg.wave_delay)
         troops_at = game.clock()
@@ -2501,15 +2590,21 @@ def took_reward(game: Game, cfg: Config, prior: np.ndarray | None = None) -> boo
     card in the bar, the bar followed at once (``follow_bar``). True if one showed.
     ``prior``: the screenshot from before this look (the bar without the popup)."""
     popup = getattr(game, "raw", None)
-    if not pick_reward(game):
-        _keep_look(game)
-        return False
-    before = _bar_before(game, cfg) or _bar_on(game, cfg, popup) or _bar_on(game, cfg, prior)
-    game.bar_looks = ()
-    if getattr(game, "reward_picked", False):
-        follow_bar(game, cfg, before)
-        place_reward_troops(game, cfg)  # (at once: not after the army, by which time the battle has moved on)
-    return True
+    already = getattr(game, "in_reward", False)
+    game.in_reward = True
+    try:
+        if not pick_reward(game):
+            _keep_look(game)
+            return False
+        before = _bar_before(game, cfg) or _bar_on(game, cfg, popup) or _bar_on(game, cfg, prior)
+        game.bar_looks = ()
+        if getattr(game, "reward_picked", False):
+            follow_bar(game, cfg, before)
+            if not getattr(game, "reward_pending", None):
+                place_reward_troops(game, cfg)  # (at once: not after the army, by which time the battle has moved on)
+        return True
+    finally:
+        game.in_reward = already
 
 
 def follow_bar(game: Game, cfg: Config, before: list[tuple[Card, bool]] | None = None) -> None:
@@ -2555,6 +2650,7 @@ def check_late_reward(game: Game, cfg: Config) -> None:
         game.reward_picked = False
         return
     _card_came_in(game, before, after, new)
+    game.reward_picked = True
     place_reward_troops(game, cfg)
 
 
@@ -2570,9 +2666,27 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
     if not waiting or points is None or (game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME)):  # (the battle over: nothing to use)
         return 0
     shift, game.bar_shift = game.bar_shift, ()  # (the bar as it is: taps where the cards really are)
+    merged_cards = 0
     used = 0
+
+    def _merge_inner() -> None:
+        nonlocal shift, merged_cards
+        inner = game.bar_shift
+        if not inner:
+            return
+        base = len(shift)
+        shift = shift + inner
+        game.bar_shift = ()
+        pending = getattr(game, "reward_cards", None)
+        if isinstance(pending, list) and base:
+            for i in range(merged_cards, len(pending)):
+                l, k, s = pending[i]
+                pending[i] = (l, k, s + base)
+            merged_cards = len(pending)
+
     try:
         for left, kind, since in waiting:
+            _merge_inner()
             game.bar_shift = shift
             x = _shifted(game, left, since)
             game.bar_shift = ()
@@ -2613,6 +2727,7 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
                      "still has units after its use" if left_over else "is used up")
         return used
     finally:
+        _merge_inner()
         game.bar_shift = shift
         game.screen = None
 
@@ -2633,6 +2748,10 @@ def fire_abilities_on_time(game: Game, cards: list[Card], cfg: Config, since: fl
         wait = at - (game.clock() - start)
         if wait > 0:
             game.wait(wait, exact=True)  # (to the moment: the battle goes on meanwhile)
+            if callable(getattr(game, "refresh", None)) and callable(getattr(game, "has", None)):
+                game.refresh()
+                if battle_over(game, cfg):
+                    return
         game.tap(*card.center)
         watch_ability(game, card)
         game.wait(0.2)
@@ -2660,8 +2779,12 @@ def fire_abilities_when_hurt(game: Game, cards: list[Card], cfg: Config, since: 
                 for card in cards}
     while waiting:
         screen = game.refresh()
-        if took_reward(game, cfg) and game.clock() < max(deadline[card] for card in waiting):
-            continue  # (a popup that stays: the abilities still go at their latest)
+        if took_reward(game, cfg):
+            if game.clock() < max(deadline[card] for card in waiting):
+                continue  # (a popup that stays: the abilities still go at their latest)
+            screen = game.refresh()
+        if battle_over(game, cfg):
+            return
         cast_due(game, cfg)
         ability_again(game, cfg)  # (one fired early may be ready again before the rest go)
         now = game.clock()
