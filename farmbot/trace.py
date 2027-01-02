@@ -312,6 +312,7 @@ class TraceRecorder:
         self._last_meta_t = 0.0
         self._session_cap_bytes = max(5, int(self.cfg.max_mb)) * 1024 * 1024
         self._cap_warned = False
+        self._cap_hit = False
 
         self.session_dir: Path | None = None
         self.last_dump: Path | None = None
@@ -319,18 +320,34 @@ class TraceRecorder:
         self._ring_events: collections.deque[dict[str, Any]] = collections.deque(maxlen=RING_MAX_EVENTS)
         self._ring_frames: collections.deque[tuple[str, float, bytes, bytes | None]] = collections.deque()
 
-        if self.mode == "full":
-            self.session_dir = self._allocate_dir(f"farm{self.farm}_full")
-            (self.session_dir / "frames").mkdir(parents=True, exist_ok=True)
-            self._jsonl_file = (self.session_dir / "events.jsonl").open("a", encoding="utf-8")
-            self._write_meta(self.session_dir, trigger="running")
+        self._log_handler: TraceLogHandler | None = None
+        try:
+            if self.mode == "full":
+                self.session_dir = self._allocate_dir(f"farm{self.farm}_full")
+                (self.session_dir / "frames").mkdir(parents=True, exist_ok=True)
+                self._jsonl_file = (self.session_dir / "events.jsonl").open("a", encoding="utf-8")
+                self._write_meta(self.session_dir, trigger="running")
 
-        self._log_handler = TraceLogHandler(self, farm=self.farm, owner_tid=self._owner_tid)
-        _enable_debug_capture()
-        logging.getLogger().addHandler(self._log_handler)
+            self._log_handler = TraceLogHandler(self, farm=self.farm, owner_tid=self._owner_tid)
+            _enable_debug_capture()
+            logging.getLogger().addHandler(self._log_handler)
 
-        self._worker = threading.Thread(target=self._worker_loop, name=f"trace-farm{self.farm}", daemon=True)
-        self._worker.start()
+            self._worker = threading.Thread(target=self._worker_loop, name=f"trace-farm{self.farm}", daemon=True)
+            self._worker.start()
+        except Exception:
+            if self._log_handler is not None:
+                try:
+                    logging.getLogger().removeHandler(self._log_handler)
+                except Exception:  # noqa: BLE001
+                    pass
+                _disable_debug_capture()
+            if self._jsonl_file is not None:
+                try:
+                    self._jsonl_file.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._jsonl_file = None
+            raise
 
     @staticmethod
     def _describe_device(device: Any) -> dict[str, Any]:
@@ -382,9 +399,14 @@ class TraceRecorder:
 
     def _submit_frame_image(self, frame_id: str, rel_t: float, screen: np.ndarray,
                             raw: np.ndarray | None = None) -> bool:
+        with self._state_lock:
+            if self.mode == "full" and self._cap_hit:
+                self._stats["frames_dropped"] += 1
+                return False
         with self._pending_lock:
             if self._pending_frames >= MAX_PENDING_FRAMES:
-                self._stats["frames_dropped"] += 1
+                with self._state_lock:
+                    self._stats["frames_dropped"] += 1
                 return False
             self._pending_frames += 1
         screen_copy = screen.copy()
@@ -755,11 +777,13 @@ class TraceRecorder:
 
     def close(self) -> Path | None:
         """Flush all pending events/frames, write metadata + summary, and detach logging."""
-        if self._closed:
-            return self.last_dump or self.session_dir
-        self._closed = True
+        with self._state_lock:
+            if self._closed:
+                return self.last_dump or self.session_dir
+            self._closed = True
         try:
-            logging.getLogger().removeHandler(self._log_handler)
+            if self._log_handler is not None:
+                logging.getLogger().removeHandler(self._log_handler)
         except Exception:  # noqa: BLE001
             pass
         _disable_debug_capture()
@@ -786,7 +810,7 @@ class TraceRecorder:
                 elif kind == "dump":
                     _, reason, detail, done, box = item
                     try:
-                        box[0] = self._handle_dump(reason, detail)
+                        box[0] = self._handle_dump(reason, detail, done=done, box=box)
                     finally:
                         done.set()
                 elif kind == "stop":
@@ -826,7 +850,8 @@ class TraceRecorder:
             if self.session_dir is None:
                 return
             if self._bytes_written + len(data) > self._session_cap_bytes:
-                if not self._cap_warned:
+                with self._state_lock:
+                    self._cap_hit = True
                     self._cap_warned = True
                     self._stats["frames_dropped"] += 1
                 return
@@ -837,7 +862,8 @@ class TraceRecorder:
                 raw_out = self.session_dir / "frames" / f"{frame_id}_raw.{ext}"
                 raw_out.write_bytes(raw_data)
                 self._bytes_written += len(raw_data)
-            self._stats["frames_saved"] += 1
+            with self._state_lock:
+                self._stats["frames_saved"] += 1
         else:
             self._ring_frames.append((frame_id, rel_t, data, raw_data))
             max_frames = max(RING_MIN_FRAMES, int(self.cfg.ring_max_frames))
@@ -846,9 +872,11 @@ class TraceRecorder:
                 self._ring_frames.popleft()
             while len(self._ring_frames) > RING_MIN_FRAMES and self._ring_frames[0][1] < cutoff:
                 self._ring_frames.popleft()
-            self._stats["frames_saved"] += 1
+            with self._state_lock:
+                self._stats["frames_saved"] += 1
 
-    def _handle_dump(self, reason: str, detail: str) -> Path | None:
+    def _handle_dump(self, reason: str, detail: str, done: threading.Event | None = None,
+                     box: list[Path | None] | None = None) -> Path | None:
         ext = "png" if self.cfg.image_format == "png" else "webp"
         if self.mode == "full":
             if self.session_dir is None:
@@ -858,7 +886,8 @@ class TraceRecorder:
             self._write_meta(self.session_dir, trigger=reason, detail=detail)
             write_summary(self.session_dir)
             self.last_dump = self.session_dir
-            self._stats["dumps"] += 1
+            with self._state_lock:
+                self._stats["dumps"] += 1
             return self.session_dir
 
         # Blackbox mode: materialize the buffered WebP frames + events into a new bundle.
@@ -876,6 +905,14 @@ class TraceRecorder:
                 f.write(json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n")
         self._write_meta(target, trigger=reason, detail=detail, frames_in_bundle=len(saved_ids))
         write_summary(target)
+        self.last_dump = target
+        with self._state_lock:
+            self._stats["dumps"] += 1
+        # Unblock caller (e.g. GUI "Save snapshot") once core bundle files are on disk, before slow rendering.
+        if box is not None:
+            box[0] = target
+        if done is not None:
+            done.set()
         if self.cfg.annotate_on_close:
             try:
                 from farmbot import trace_report
@@ -884,8 +921,6 @@ class TraceRecorder:
             except Exception:  # noqa: BLE001
                 pass
         prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days)
-        self.last_dump = target
-        self._stats["dumps"] += 1
         return target
 
     def _handle_stop(self) -> None:

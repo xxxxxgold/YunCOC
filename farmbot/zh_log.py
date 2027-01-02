@@ -249,9 +249,12 @@ def _compile_template(en_tmpl: str, zh_tmpl: str) -> tuple[str, int, re.Pattern,
             parts.append(r"([+\-\d.,]+)")
         else:
             adjacent_next = i + 1 < len(specs) and specs[i + 1].start() == m.end()
+            adjacent_prev = i > 0 and specs[i - 1].end() == m.start()
+            prev_alpha = m.start() > 0 and en_tmpl[m.start() - 1].isalpha()
+            next_alpha = m.end() < len(en_tmpl) and en_tmpl[m.end()].isalpha()
             is_last = i == len(specs) - 1 and m.end() == len(en_tmpl)
-            if adjacent_next:
-                parts.append(r"(.*?)")
+            if adjacent_next or adjacent_prev or prev_alpha or next_alpha:
+                parts.append(r"(.*)" if is_last else r"(.*?)")
             elif is_last:
                 parts.append(r"(.+)")
             else:
@@ -264,7 +267,7 @@ def _compile_template(en_tmpl: str, zh_tmpl: str) -> tuple[str, int, re.Pattern,
     def fmt(match: re.Match) -> str:
         return _REPL_REF.sub(lambda rm: transform_val(match.group(int(rm.group(1))), rm.group(2)), zh_tmpl)
 
-    return bucket, lit_len, pat, fmt
+    return bucket, lit_len, len(specs), pat, fmt
 
 
 _BASE_EXACT: dict[str, str] = {
@@ -350,14 +353,14 @@ _BASE_REGEX: tuple[tuple[str, object], ...] = (
      r"配兵方案：\1；在配兵变更前不再重复尝试该共享阵容"),
     (r"^Close between upgrades: nothing left to start in the builder base \(free builder\(s\): (\d+)\):.*$",
      r"空闲自动关机：夜世界暂无可开启的升级项目（空闲工人 \1 名），正坐船回主世界"),
-    (r"^Upgrades: (only these|these) (.+?), first to last: (.+?)( \(then the rest\))?$",
+    (r"^Upgrades: (only these|these) (.+?), first to last: (.+?)(?:, then the rest| \(then the rest\))?$",
      lambda m: (
          f"升级检查：{'仅限' if m.group(1) == 'only these' else '优先'}指定"
          + {"buildings": "建筑", "heroes": "英雄", "research": "科技",
             "builder base buildings": "夜世界建筑", "builder base research": "夜世界科技"}.get(m.group(2).lower(), m.group(2))
          + "（按顺序）："
          + "、".join(zh_terms.zh_entity(x.strip()) for x in m.group(3).split(", "))
-         + ("（其余随后继续）" if m.group(4) else "")
+         + ("（其余随后继续）" if m.group(0).endswith(("then the rest", "(then the rest)")) else "")
      )),
     (r"^Upgrades: no upgrades of (.+?) for (.+?) in the list$",
      lambda m: (
@@ -389,12 +392,12 @@ def _compiled():
     mod_exact, mod_templates, mod_regex = load_all()
     exact = {**_BASE_EXACT, **mod_exact}
     regexes = [(re.compile(p, re.S), r) for p, r in (*_BASE_REGEX, *mod_regex)]
-    buckets: dict[str, list[tuple[int, re.Pattern, object]]] = {}
+    buckets: dict[str, list[tuple[int, int, re.Pattern, object]]] = {}
     for en_tmpl, zh_tmpl in mod_templates:
-        b, lit_len, pat, fn = _compile_template(en_tmpl, zh_tmpl)
-        buckets.setdefault(b, []).append((lit_len, pat, fn))
+        b, lit_len, n_specs, pat, fn = _compile_template(en_tmpl, zh_tmpl)
+        buckets.setdefault(b, []).append((lit_len, n_specs, pat, fn))
     for entries in buckets.values():
-        entries.sort(key=lambda item: -item[0])
+        entries.sort(key=lambda item: (-item[0], item[1]))
     return exact, regexes, buckets
 
 
@@ -412,7 +415,7 @@ def _translate_body(body: str) -> str:
         keys.append(body.split(" ", 1)[0])
     keys.append("")
     for key in keys:
-        for _, pat, fn in buckets.get(key, ()):
+        for _, _, pat, fn in buckets.get(key, ()):
             if (m := pat.match(body)):
                 out = fn(m)
                 if "COCFARM 识别可能受影响：" in out:

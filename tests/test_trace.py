@@ -722,3 +722,29 @@ def test_device_zoom_out_caches_static_pinch_files(monkeypatch):
     assert dev.zoom_out(times=1) is True
     assert pushed == [PINCH_FILE, RELEASE_FILE, PINCH_FILE, RELEASE_FILE]  # re-pushed after reconnect
 
+
+def test_trace_concurrent_close_and_cap_drop_counting(tmp_path):
+    import threading
+    import numpy as np
+    from farmbot import trace
+    from farmbot.config import Config
+
+    before_users = trace._debug_users
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path)
+    cfg.trace.annotate_on_close = False
+    rec = trace.TraceRecorder(cfg, tmp_path, farm=1)
+    rec._session_cap_bytes = 1  # force immediate cap hit on first frame
+    for i in range(4):
+        frame = np.full((64, 64, 3), i * 50, np.uint8)
+        rec.record_frame(frame, ms=10.0)
+    t1 = threading.Thread(target=rec.close)
+    t2 = threading.Thread(target=rec.close)
+    t1.start()
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+    assert trace._debug_users == before_users
+    assert rec._stats["frames_dropped"] >= 3
+

@@ -113,6 +113,13 @@ def test_all_gui_visible_logs_translated():
             "12:00:00  大船被进攻按钮遮挡，正在拖动视野")
         assert zh_log.translate_log("12:00:00  The boat is out of sight; dragging the view")[0] == (
             "12:00:00  大船位于视野之外，正在拖动视野")
+        assert zh_log.translate_log("12:00:00  Request is on cooldown")[0] == "12:00:00  要兵仍在冷却中"
+        assert zh_log.translate_log("12:00:00  Upgrades: 1 builder to use")[0] == "12:00:00  升级检查：可用建筑工人 1 名"
+        assert zh_log.translate_log("12:00:00  War: no base left with 1 star or fewer to attack")[0] == (
+            "12:00:00  部落战：已无 ≤ 1 星的可攻目标")
+        assert zh_log.translate_log(
+            "12:00:00  Upgrades: these heroes, first to last: Archer Queen, Barbarian King, then the rest")[0] == (
+            "12:00:00  升级检查：优先指定英雄（按顺序）：弓箭女皇、野蛮人之王（其余随后继续）")
     finally:
         i18n.use(i18n.ENGLISH)
 

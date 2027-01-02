@@ -65,12 +65,12 @@ def test_updates_come_from_the_settings_repository_read_on_its_own(tmp_path):
 
 def test_only_cocfarm_releases_with_a_checked_zip_are_listed_newest_first():
     github = GitHub(answer(
-        listed("v1.0.0"), listed("v1.2.0"), listed("v1.18.0-yun.1"), listed("v1.1.0", draft=True),
-        listed("v0.9.0", prerelease=True), listed("opencv-5.1.0.95"), listed("v1.0.1-12"),
+        listed("v1.0.0"), listed("v1.2.0"), listed("v1.1.0", draft=True), listed("v0.9.0", prerelease=True),
+        listed("opencv-5.1.0.95"), listed("v1.0.1-12"),
         {**listed("v0.8.0"), "assets": [{**listed("v0.8.0")["assets"][0], "digest": ""}]},
         {**listed("v0.7.0"), "assets": [{**listed("v0.7.0")["assets"][0],
                                           "browser_download_url": "https://evil.example/YunCOC-windows.zip"}]}))
-    assert [r.version for r in recovery.releases("o/r", github)] == ["1.18.0", "1.2.0", "1.0.0"]
+    assert [r.version for r in recovery.releases("o/r", github)] == ["1.2.0", "1.0.0"]
 
 
 def test_github_out_of_reach_says_so():

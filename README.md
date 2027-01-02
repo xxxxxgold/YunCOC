@@ -4,7 +4,7 @@
 
 # YunCOC
 
-**Windows Clash of Clans Automation Suite · `v1.18.0-yun.1`**
+**Windows Clash of Clans Automation Suite · `v1.18.0`**
 
 *Silent background ADB + OpenCV automation for Home Village farming, Builder Base battles, Clan Capital raids, upgrades, multi-account orchestration, and AI-assisted diagnostic tracing.*
 

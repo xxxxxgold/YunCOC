@@ -1,6 +1,6 @@
 """Extract the Chinese release notes for a tag from CHANGELOG.md.
 
-    python packaging/release_notes.py v1.18.0-yun.1 dist/release-notes.md
+    python packaging/release_notes.py v1.18.0 dist/release-notes.md
 
 Used by .github/workflows/windows-exe.yml so GitHub Releases ship clean
 Simplified Chinese download instructions and changelog entries instead of

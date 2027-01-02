@@ -4,7 +4,7 @@
 
 # YunCOC
 
-**Windows 平台部落冲突（Clash of Clans）自动化挂机与诊断套件 · `v1.18.0-yun.1`**
+**Windows 平台部落冲突（Clash of Clans）自动化挂机与诊断套件 · `v1.18.0`**
 
 *基于 ADB 与 OpenCV 静默后台运行，支持主世界打鱼、夜世界对战、部落都城突袭、村庄自动升级、多账号协同以及 AI 诊断录制排错。*
 

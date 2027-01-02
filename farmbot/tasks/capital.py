@@ -1369,6 +1369,7 @@ def _heal(game: Game, army: Army, heal_at: float, dropped: float, late: bool = T
     seen = game.find(T.CAPITAL_BATTLE_HEAL) if game.has(T.CAPITAL_BATTLE_HEAL) else None
     if seen is not None:  # its card, found in the bar
         card = seen.x
+        left = left or MAX_STRIKES
     groups, late_after, late_at = heal_rule(army)
     if army.style == "miners" or (groups == 1 and army.main == ""):
         _heal_miners(game, card if left else None, heal_at, dropped)
