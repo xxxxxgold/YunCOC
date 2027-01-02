@@ -42,3 +42,22 @@ def test_with_no_card_nothing_waits():
     done = []
     splash.after(lambda: done.append(1))
     assert done == [1]
+
+
+def test_stopped_unowned_animation_is_cleaned_and_overlay_owns_reveal():
+    from farmbot import motion
+
+    splash.application()
+    anim = motion.run(lambda _t: None, ms=5000)
+    assert anim is not None and anim in motion._running
+    anim.stop()
+    assert anim not in motion._running
+
+    parent = QWidget()
+    parent.resize(200, 150)
+    overlay = splash.Overlay(parent, dark=True)
+    overlay.reveal()
+    overlay.reveal()  # idempotent
+    parent.close()
+    parent.deleteLater()
+    QApplication.processEvents()

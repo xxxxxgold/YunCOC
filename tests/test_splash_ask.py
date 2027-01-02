@@ -82,3 +82,12 @@ def test_choices_that_say_what_they_do_are_full_width_rows_and_the_card_fits_the
                              ["Download again", "Replaces broken files."]],
                     "full_width": True, "main": True, "fits": True}
     splash.close()
+
+
+def test_closing_the_card_during_ask_returns_none_without_hanging():
+    card = splash.show()
+    assert card is not None
+    _once_asked(card.close)
+    assert splash.ask("Close me?", ["Keep going", "Cancel"]) is None
+    assert not card.asking
+    splash.close()

@@ -15,7 +15,8 @@ from farmbot.game import Game
 from farmbot.tasks.search import is_worth_attacking, own_resources, read_loot
 from farmbot.vision import Vision
 
-CARD_COLOURS = {"troop": (255, 200, 0), "spell": (255, 0, 255), "single": (0, 200, 255), "siege": (0, 120, 255)}
+CARD_COLOURS = {"troop": (255, 200, 0), "spell": (255, 0, 255), "single": (0, 200, 255),
+                "siege": (0, 120, 255), "castle": (0, 255, 160)}
 
 
 class _Still:
@@ -49,6 +50,7 @@ def describe(screen: np.ndarray, cfg: Config, vision: Vision) -> tuple[list[str]
         lines.append(f"{name}: " + (", ".join(f"{s} {len(p)}" for s, p in found.sides.items()) if found else "not found"))
     overlay = redline.draw(screen, line or zone)
     for c in cards:
-        cv2.rectangle(overlay, (c.left, c.top), (c.right, c.bottom), CARD_COLOURS[c.kind], 3)
-        cv2.putText(overlay, c.kind, (c.left + 4, c.top - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, CARD_COLOURS[c.kind], 2)
+        colour = CARD_COLOURS.get(c.kind, (200, 200, 200))
+        cv2.rectangle(overlay, (c.left, c.top), (c.right, c.bottom), colour, 3)
+        cv2.putText(overlay, c.kind, (c.left + 4, c.top - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
     return lines, overlay

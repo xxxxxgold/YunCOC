@@ -8,9 +8,11 @@ Uses only OpenCV symbols verified in ``farmbot/cvcheck.py`` (no ``arrowedLine``,
 from __future__ import annotations
 
 import json
+import os
 import zipfile
 from collections import defaultdict
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -285,18 +287,24 @@ def render_session(session_dir: Path, *, max_frames: int = 200) -> list[Path]:
 
     out_dir = session_dir / "annotated"
     out_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
-    for fid in picked:
+
+    def _render_one(fid: str) -> Path | None:
         src = _find_frame_file(frames_dir, fid)
         if src is None:
-            continue
+            return None
         img = imagefile.read(src, cv2.IMREAD_COLOR)
         if img is None:
-            continue
+            return None
         overlay = annotate_frame(img, by_frame[fid], frame_id=fid)
         dst = out_dir / f"{fid}.webp"
-        if imagefile.write(dst, overlay, [cv2.IMWRITE_WEBP_QUALITY, 85]):
-            written.append(dst)
+        return dst if imagefile.write(dst, overlay, [cv2.IMWRITE_WEBP_QUALITY, 85]) else None
+
+    workers = min(4, os.cpu_count() or 2, len(picked))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            written = [p for p in pool.map(_render_one, picked) if p is not None]
+    else:
+        written = [p for fid in picked if (p := _render_one(fid)) is not None]
     return written
 
 
@@ -351,6 +359,7 @@ def export_bundle(
         scrub_titles.extend(said_titles)
 
     library = TemplateLibrary(str(templates)) if (redact and templates and Path(templates).is_dir()) else None
+    prepared = redact_mod.prepare(library) if library is not None else None
 
     scrubber = (logshare.make_scrubber(names=scrub_names, words=scrub_words, titles=scrub_titles)
                 if redact else None)
@@ -394,30 +403,64 @@ def export_bundle(
             zf.writestr(f"{session_dir.name}/{text_name}", _scrub_str(raw_text).encode("utf-8"))
 
         areas_by_stem: dict[str, list[Any]] = {}
+        workers = min(4, os.cpu_count() or 2)
+
+        def _encode(img_path: Path, safe_img: np.ndarray) -> bytes | None:
+            ext = img_path.suffix.lower() or ".webp"
+            params = [cv2.IMWRITE_WEBP_QUALITY, 82] if ext == ".webp" else []
+            ok, encoded = cv2.imencode(ext, safe_img, params)
+            return encoded.tobytes() if ok else None
+
+        def _process_frame(img_path: Path) -> tuple[str, str, list[Any], bytes] | None:
+            img = imagefile.read(img_path, cv2.IMREAD_COLOR)
+            if img is None:
+                return None
+            blocked = redact_mod.block(img, prepared)
+            areas = blocked.areas
+            safe_img = blocked.image if isinstance(blocked.image, np.ndarray) else redact_mod.cover(img, areas)
+            payload = _encode(img_path, safe_img)
+            if payload is None:
+                return None
+            return f"{session_dir.name}/frames/{img_path.name}", img_path.stem, areas, payload
+
+        def _process_annotated(img_path: Path) -> tuple[str, bytes] | None:
+            img = imagefile.read(img_path, cv2.IMREAD_COLOR)
+            if img is None:
+                return None
+            areas = areas_by_stem.get(img_path.stem)
+            if areas is not None:
+                safe_img = redact_mod.cover(img, areas)
+            else:
+                blocked = redact_mod.block(img, prepared)
+                safe_img = (blocked.image if isinstance(blocked.image, np.ndarray)
+                            else redact_mod.cover(img, blocked.areas))
+            payload = _encode(img_path, safe_img)
+            return (f"{session_dir.name}/annotated/{img_path.name}", payload) if payload is not None else None
+
         for sub in ("frames", "annotated"):
             folder = session_dir / sub
             if not folder.is_dir():
                 continue
-            for img_path in sorted(folder.iterdir()):
-                if not img_path.is_file():
+            files = [p for p in sorted(folder.iterdir()) if p.is_file()]
+            if not files:
+                continue
+            if not redact:
+                for img_path in files:
+                    zf.write(img_path, f"{session_dir.name}/{sub}/{img_path.name}", compress_type=zipfile.ZIP_STORED)
+                continue
+            fn = _process_frame if sub == "frames" else _process_annotated
+            if workers > 1 and len(files) > 1:
+                with ThreadPoolExecutor(max_workers=min(workers, len(files))) as pool:
+                    results = list(pool.map(fn, files))
+            else:
+                results = [fn(p) for p in files]
+            for item in results:
+                if item is None:
                     continue
-                arcname = f"{session_dir.name}/{sub}/{img_path.name}"
-                if not redact:
-                    zf.write(img_path, arcname)
-                    continue
-                img = imagefile.read(img_path, cv2.IMREAD_COLOR)
-                if img is None:
-                    continue
-                if sub == "annotated" and img_path.stem in areas_by_stem:
-                    areas = areas_by_stem[img_path.stem]
+                if sub == "frames":
+                    arcname, stem, areas, payload = item
+                    areas_by_stem[stem] = areas
                 else:
-                    areas = redact_mod.block(img, library).areas
-                    if sub == "frames":
-                        areas_by_stem[img_path.stem] = areas
-                safe_img = redact_mod.cover(img, areas)
-                ext = img_path.suffix.lower() or ".webp"
-                params = [cv2.IMWRITE_WEBP_QUALITY, 82] if ext == ".webp" else []
-                ok, encoded = cv2.imencode(ext, safe_img, params)
-                if ok:
-                    zf.writestr(arcname, encoded.tobytes())
+                    arcname, payload = item
+                zf.writestr(arcname, payload, compress_type=zipfile.ZIP_STORED)
     return target

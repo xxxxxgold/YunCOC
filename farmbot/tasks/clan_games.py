@@ -519,8 +519,15 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, per_battl
         log.info("Clan Games: no challenge can be started now (one was trashed lately?)")
         return Visit(wait=TRASH_WAIT)
     pictures = _unit_pictures(game)
-    for tile in tiles:
-        tile.unit = unit_on(tile.art, pictures)
+    if len(tiles) > 1 and pictures:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(4, len(tiles))) as pool:
+            for tile, unit in zip(tiles, pool.map(lambda t: unit_on(t.art, pictures), tiles)):
+                tile.unit = unit
+    else:
+        for tile in tiles:
+            tile.unit = unit_on(tile.art, pictures)
     chosen = _choose(game, tiles, builder, memory, pictures, per_battle)
     cant = [t for t in tiles if t.name and cant_do(t, builder, memory)]
     others = [t for t in tiles if t is not chosen and t.name and not cant_do(t, builder, memory)]

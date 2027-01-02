@@ -69,6 +69,12 @@ def run(step: Callable[[float], None], ms: int = MOVE, done: Callable[[], None] 
     animation.finished.connect(finished)
     if owner is None:
         _running.add(animation)
+
+        def on_state(state, _old=None) -> None:
+            if state == QAbstractAnimation.State.Stopped:
+                _running.discard(animation)
+
+        animation.stateChanged.connect(on_state)
     animation.start(QAbstractAnimation.DeletionPolicy.KeepWhenStopped if owner is None
                     else QAbstractAnimation.DeletionPolicy.DeleteWhenStopped)
     return animation

@@ -23,3 +23,8 @@ def test_the_bots_pictures_load_from_an_accented_folder(tmp_path):
     imagefile.write(folder / "buttons" / "next.png", np.full((8, 8, 3), 200, np.uint8))
     library = TemplateLibrary(folder)
     assert library._load(folder / "buttons" / "next.png").shape == (8, 8, 3)
+
+
+def test_write_returns_false_on_empty_image_or_unknown_extension(tmp_path):
+    assert imagefile.write(tmp_path / "empty.png", np.zeros((0, 0, 3), np.uint8)) is False
+    assert imagefile.write(tmp_path / "bad.notanimage", np.full((8, 8, 3), 120, np.uint8)) is False

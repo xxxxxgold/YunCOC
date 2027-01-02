@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -150,9 +152,16 @@ class Memory:
                 "idle": self.idle, "attempt": self.attempt, "heroes": list(self.heroes),
                 "known": [{"picture": sig.astype(int).ravel().tolist(), "points": points, "name": name,
                            "text": text, "kind": kind} for sig, points, name, text, kind in self.known]}
+        target = Path(path)
+        tmp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            Path(path).write_text(json.dumps(data), encoding="utf-8")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, target)
         except OSError as e:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
             log.debug("Clan Games: couldn't keep what's known: %s", e)
 
     @classmethod
@@ -173,14 +182,14 @@ class Memory:
             if data.get("ends") != (ends.isoformat() if ends else None):
                 return memory  # (last month's score, and what was going then: over)
             going = data.get("going")
-            memory.going = (going[0], going[1]) if going else None
+            memory.going = (going[0], going[1]) if isinstance(going, (list, tuple)) and len(going) == 2 else None
             memory.going_points, memory.score = data.get("going_points"), data.get("score")
             memory.progress, memory.idle = data.get("progress"), int(data.get("idle") or 0)
             memory.heroes = tuple(h for h in data.get("heroes") or () if isinstance(h, str))
             attempt = data.get("attempt")
             if isinstance(attempt, dict) and {"key", "name", "battles", "seconds", "last", "score"} <= attempt.keys():
                 memory.attempt = attempt
-        except (KeyError, TypeError, ValueError):
+        except (IndexError, KeyError, TypeError, ValueError):
             return cls()
         return memory
 

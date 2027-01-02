@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **诊断包脱敏导出、部落竞赛兵种识别与资源收集大幅提速**：
+  - `redact.py` 新增不可变 `Prepared` 模板快照、基于弱引用缓存的多尺度模板去重与缩放复用（避免每帧重算 OpenCV 缩放并击穿 `vision._made`），将 `chat_edge()` 收敛至左侧 60%、`WAR_MAP` 检索收敛至左下角并开启首命中短路，并为 OCR 调用增设 `Semaphore(3)` 并发限流。
+  - `trace_report.py` 在 `export_bundle()` 与 `render_session()` 中启用最多 4 线程 `ThreadPoolExecutor` 并行脱敏、标注与编码，复用 `redact.block()` 已覆盖图像消除二次 `cover()`，并以 `ZIP_STORED` 写入已压缩 WebP/PNG 避免无效 DEFLATE 重压缩（217 帧 + 99 标注帧实测脱敏导出由 `117.8s` 降至 `27.2s`，提速 `4.3×`）；`vision.py` 为 `TemplateLibrary` 补齐线程锁（`RLock`）并将 `_FULLS_KEPT`/`_HALVES_KEPT` 扩容至 `4`/`24` 防多线程缓存抖动。
+  - `clangamesparts/units.py` 为 76 个捐兵模板的 5 档缩放增加线程安全弱引用缓存，`tasks/clan_games.py` 使用多线程并行识别竞赛板各卡片兵种（单次竞赛板扫描由 ~9 秒大幅缩减）；`villageparts/collecting.py` 的 `collect_resources()` 在无气泡可点时复用单次截屏与气泡扫描，空收集访问省去至多 3 次多余 ADB 截屏。
 - **视觉内核、红线检测与兵栏识别提速**：
   - `vision.py` 抽取 `_masked_scores_on_level()` 供 `_masked_coarse_hits()` 复用半分辨率 `_Level` 对象，避免回退 RGB 粗筛时调用 `_full_level(small.image)` 驱逐全屏唯一 17MB 缓存槽；`redline.py` 的 `tint_mask()` 改为裁剪战场并基于 9×9 中值下界提前剪枝，在非冰雪阵型上免除全屏 `medianBlur`；`roles.py` 的 `identify()` 改为每张卡单次裁图并按兵种/法术后缀分桶匹配（避免法术与 30+ 兵种模板互相干扰和冗余比对）。
 - **界面多语言、日志脱敏、帮手/夜世界视觉与桌面端高频交互全面提速**：
@@ -26,6 +30,13 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **诊断视图、表单校验、Fluent 主题、19 本计划、动画生命周期与边角防崩修复**：
+  - `inspect.py` 补齐 `"castle"` 部落城堡卡片配色与缺省回退，修复侦查画面含援兵卡时 `KeyError: 'castle'` 崩溃。
+  - `form.py` 拦截 `parse_amount()` 与 `_parse()` 中的 `inf`/`-inf`/`NaN`（修复 `"inf"` 未捕获 `OverflowError` 及 `"nan"` 绕过上下界校验污染配置的问题），并消除纯夜世界无附加项时摘要出现 `": ."` 的拼接瑕疵。
+  - `fluent.py` 移除 `_update_styles(lazy=True)` 中多余的 `manager.register(source, widget)` 调用（修复每次延迟切主题导致 `StyleSheetCompose` 递归嵌套与 `CustomStyleSheet` 重复追加的内存/性能退化），并在 `restyle()` 补齐已注销控件守卫。
+  - `thplans.py` 将 `LEVELS` 与 `MAX_TOWN_HALL`（19 本）对齐，修复 19 本升级计划被静默丢弃的问题。
+  - `motion.py` 在无宿主动画状态变为 `Stopped` 时同步清理 `_running` 防止 `.stop()` 泄漏；`splash.py` 为 `Overlay.reveal()` 与 `finish()` 动画绑定宿主与销毁回调防悬空 `RuntimeError`，并在 `ask()` 安装关闭事件守卫修复按 Alt+F4 导致模态事件循环永久卡死。
+  - `imagefile.py` 在 `write()` 拦截空图与编码 `cv2.error`；`diag.py` 按启动头时间戳过滤 `crashes(since=...)` 避免正常启动刷新 `mtime` 导致旧崩溃长期混入报告；`villageparts/walls.py` 与 `clangamesparts/rewards.py` 修复贴边负切片回绕；`clangamesparts/memory.py` 补齐损坏 `"going"` 列表 `IndexError` 防护与原子写盘。
 - **视觉缓存并发、红线/战术边界、策略匹配、星战日志与底层触控/OCR 加固**：
   - `vision.py` 为 `_Level._made()`/`_varies()` 增加实例锁防并发重复计算，新增 `_keep_made_pair()` 同时绑定模板与掩码弱引用修复掩码地址复用命中过期哨兵的隐患，修复 `TemplateLibrary.paths()` 丢失模板名内点号与灰度带掩码匹配通道不匹配崩溃。
   - `redline.py` 先将细橙线掩码裁剪至战场再判定亮红回退（避免 HUD 橙色像素压制亮红检测），修复 `_on_field()` 负坐标切片回绕及 `_outermost()` 丢弃精确 `+180°` 边界点。

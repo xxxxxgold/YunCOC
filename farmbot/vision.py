@@ -51,26 +51,30 @@ class TemplateLibrary:
         self._got: dict[str, tuple[float, list[tuple[str, np.ndarray]]]] = {}  # name -> when, its pictures
         self._there: dict[str, tuple[float, bool]] = {}
         self._masks: dict[str, tuple[float, np.ndarray | None]] = {}
+        self._lock = threading.RLock()
 
     def _read(self, path: Path) -> tuple[np.ndarray, np.ndarray | None]:
         # Keyed on the file's time stamp so a picture re-captured in the
         # GUI is picked up by a bot that is already running.
         stamp = path.stat().st_mtime
-        cached = self._cache.get(path)
-        if cached is None or cached[0] != stamp:
-            image = imagefile.read(str(path), cv2.IMREAD_UNCHANGED)
-            if image is None:
-                raise FileNotFoundError(f"cannot read template {path}")
-            mask = None
-            if image.ndim == 2:
-                image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-            elif image.shape[2] == 4:
-                # A see-through picture (an object cut out of the ground) is
-                # matched on its solid pixels only: what's behind it differs.
-                alpha = image[..., 3]
-                if (alpha < 255).any():
-                    mask = np.where(alpha > 0, 255, 0).astype(np.uint8)
-                image = np.ascontiguousarray(image[..., :3])
+        with self._lock:
+            cached = self._cache.get(path)
+            if cached is not None and cached[0] == stamp:
+                return cached[1], cached[2]
+        image = imagefile.read(str(path), cv2.IMREAD_UNCHANGED)
+        if image is None:
+            raise FileNotFoundError(f"cannot read template {path}")
+        mask = None
+        if image.ndim == 2:
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+        elif image.shape[2] == 4:
+            # A see-through picture (an object cut out of the ground) is
+            # matched on its solid pixels only: what's behind it differs.
+            alpha = image[..., 3]
+            if (alpha < 255).any():
+                mask = np.where(alpha > 0, 255, 0).astype(np.uint8)
+            image = np.ascontiguousarray(image[..., :3])
+        with self._lock:
             self._cache[path] = cached = (stamp, image, mask)
         return cached[1], cached[2]
 
@@ -80,10 +84,15 @@ class TemplateLibrary:
     def mask(self, name: str) -> np.ndarray | None:
         """The solid pixels of picture ``name`` (a relative path without
         suffix, as ``get`` names them), or ``None`` for a plain picture."""
-        now, kept = time.monotonic(), self._masks.get(name)
-        if kept is None or now - kept[0] >= self.recheck:
-            self._masks[name] = kept = (now, self._read(self.root / f"{name}.png")[1])  # (a name may hold a dot)
-        return kept[1]
+        now = time.monotonic()
+        with self._lock:
+            kept = self._masks.get(name)
+            if kept is not None and now - kept[0] < self.recheck:
+                return kept[1]
+        loaded = self._read(self.root / f"{name}.png")[1]  # (a name may hold a dot)
+        with self._lock:
+            self._masks[name] = (now, loaded)
+        return loaded
 
     def paths(self, name: str) -> list[Path]:
         """The picture files for ``name``: ``name.png`` and any in a ``name/``
@@ -99,21 +108,29 @@ class TemplateLibrary:
 
     def has(self, name: str) -> bool:
         """Whether there's any picture for ``name``."""
-        now, kept = time.monotonic(), self._there.get(name)
-        if kept is None or now - kept[0] >= self.recheck:
-            self._there[name] = kept = (now, bool(self.paths(name)))
-        return kept[1]
+        now = time.monotonic()
+        with self._lock:
+            kept = self._there.get(name)
+            if kept is not None and now - kept[0] < self.recheck:
+                return kept[1]
+        present = bool(self.paths(name))
+        with self._lock:
+            self._there[name] = (now, present)
+        return present
 
     def get(self, name: str) -> list[tuple[str, np.ndarray]]:
         """``(name, image)`` pairs; names are relative paths without suffix."""
-        now, kept = time.monotonic(), self._got.get(name)
-        if kept is not None and now - kept[0] < self.recheck:
-            return list(kept[1])
+        now = time.monotonic()
+        with self._lock:
+            kept = self._got.get(name)
+            if kept is not None and now - kept[0] < self.recheck:
+                return list(kept[1])
         found = self.paths(name)
         if not found:
             raise FileNotFoundError(f"no template named {name!r} under {self.root}")
         got = [(p.relative_to(self.root).with_suffix("").as_posix(), self._load(p)) for p in found]
-        self._got[name] = (now, got)
+        with self._lock:
+            self._got[name] = (now, got)
         return list(got)
 
 
@@ -221,10 +238,10 @@ _KERNEL5 = np.ones((5, 5), np.uint8)
 # on to the next), it can't be looked at again, so its entries go with it
 # rather than keeping up to a dozen old screenshots alive (~50 MB). Its
 # memory can't be reused while an entry is kept: the entry goes first.
-_HALVES_KEPT = 12
+_HALVES_KEPT = 24
 _halves: dict[tuple, tuple[object, bytes, tuple[_Level, _Level, _Level]]] = {}
 _fulls: dict[tuple, tuple[object, bytes, _Level]] = {}  # the same at full size, for the few pictures that need it
-_FULLS_KEPT = 1  # (17 MB each)
+_FULLS_KEPT = 4  # (holds concurrent worker screens without thrashing)
 _halves_lock = threading.RLock()  # RLock: a screenshot freed while it's held drops its entries
 
 

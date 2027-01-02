@@ -353,13 +353,27 @@ def ask(text: str, buttons: list, detail: str = "") -> int | None:
     splash.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, False)
     splash.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, False)
     splash.setMask(QRegion(card.toAlignedRect()))
-    panel.show()
-    splash.show()
-    splash.raise_()
-    splash.activateWindow()
-    first.setFocus()
-    splash.update()
-    loop.exec()
+    class _CloseGuard(QObject):
+        def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt's name)
+            if obj is splash and event.type() == QEvent.Type.Close:
+                event.ignore()
+                loop.quit()
+                return True
+            return False
+
+    close_guard = _CloseGuard(splash)
+    splash.installEventFilter(close_guard)
+    try:
+        panel.show()
+        splash.show()
+        splash.raise_()
+        splash.activateWindow()
+        first.setFocus()
+        splash.update()
+        loop.exec()
+    finally:
+        splash.removeEventFilter(close_guard)
+        close_guard.deleteLater()
     panel.hide()
     panel.deleteLater()
     splash.clearMask()
@@ -453,6 +467,8 @@ class Overlay(QWidget):
 
     def reveal(self) -> None:
         """Grow the logo away and fade the cover, showing the window."""
+        if self.revealing:
+            return
         self.timer.stop()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)  # the window is usable at once
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)  # see-through as it fades
@@ -467,7 +483,7 @@ class Overlay(QWidget):
             self.hide()
             self.deleteLater()
 
-        motion.run(step, motion.MOVE, done)
+        motion.run(step, motion.MOVE, done, owner=self)
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt's name)
         t = self.revealing
@@ -510,16 +526,29 @@ def finish(window) -> None:
     splash.end = QRectF(window.geometry().translated(-splash.geometry().topLeft()))
 
     def grown() -> None:
-        window.setWindowOpacity(1.0)  # under the card (it stays on top), which covers it now
+        try:
+            window.setWindowOpacity(1.0)  # under the card (it stays on top), which covers it now
+        except RuntimeError:
+            pass
 
         def gone() -> None:
-            splash.close()
-            splash.deleteLater()
+            try:
+                splash.close()
+                splash.deleteLater()
+            except RuntimeError:
+                pass
             _gone()
 
-        QTimer.singleShot(PAINT_MS, lambda: motion.run(splash.set_fade, motion.SWAP, gone))
+        def start_fade() -> None:
+            try:
+                motion.run(splash.set_fade, motion.SWAP, gone, owner=splash)
+            except RuntimeError:
+                _gone()
 
-    motion.run(splash.set_grow, motion.MOVE, grown)
+        QTimer.singleShot(PAINT_MS, splash, start_fade)
+
+    splash.destroyed.connect(lambda *_: _gone() if _leaving is splash else None)
+    motion.run(splash.set_grow, motion.MOVE, grown, owner=splash)
 
 
 def leaving() -> bool:

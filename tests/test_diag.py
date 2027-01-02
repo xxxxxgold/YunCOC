@@ -159,3 +159,17 @@ def test_the_log_carries_on_when_another_window_holds_it_at_midnight(tmp_path, m
     finally:
         handler.close()
     assert path.read_text("utf-8").count("after midnight") == 2 and handler.rolloverAt > time.time()
+
+
+def test_crashes_filters_old_blocks_by_start_timestamp(tmp_path):
+    path = tmp_path / diag.CRASH_FILE
+    path.write_text(
+        "--- COCFARM 1.0.0 started 2020-01-01 00:00:00\n"
+        "Old crash line\n"
+        "--- COCFARM 1.18.0 started 2030-01-01 00:00:00\n"
+        "New crash line\n",
+        encoding="utf-8",
+    )
+    cutoff = time.mktime(time.strptime("2025-01-01 00:00:00", "%Y-%m-%d %H:%M:%S"))
+    found = diag.crashes(path, since=cutoff)
+    assert "New crash line" in found and "Old crash line" not in found

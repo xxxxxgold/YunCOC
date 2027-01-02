@@ -43,16 +43,24 @@ def collect_resources(game: Game, kinds: tuple[str, ...] = ("gold", "elixir", "d
     player); a kind's picture, if taught, is the fallback. Returns the
     kinds collected."""
     collected = []
+    screen = None
+    all_bubbles = None
+    dirty = True
+    h = w = 0
     for kind in kinds:
-        screen = game.refresh()
-        h, w = screen.shape[:2]
-        seen = [b for b in bubbles.find(screen) if b.kind == kind and not near_side_buttons(b.x, b.y, w, h)]
+        if dirty:
+            screen = game.refresh()
+            h, w = screen.shape[:2]
+            all_bubbles = bubbles.find(screen)
+            dirty = False
+        seen = [b for b in all_bubbles if b.kind == kind and not near_side_buttons(b.x, b.y, w, h)]
         if seen:
             # The one nearest the middle (any one collects them all).
             best = min(seen, key=lambda b: abs(b.x - w / 2) + abs(b.y - h / 2))
             game.tap(best.x, best.y)
             game.wait(COLLECT_SETTLE)
             collected.append(kind)
+            dirty = True
             continue
         name = COLLECTOR_PICTURES.get(kind)
         if name is None or not game.has(name):
@@ -65,6 +73,7 @@ def collect_resources(game: Game, kinds: tuple[str, ...] = ("gold", "elixir", "d
         game.tap_match(bubble)
         game.wait(COLLECT_SETTLE)
         collected.append(kind)
+        dirty = True
     if collected:
         log.info("Collected %s", ", ".join(collected))
     return collected

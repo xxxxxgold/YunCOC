@@ -46,3 +46,16 @@ def test_a_bubble_beside_the_chat_button_is_not_tapped():
     assert village.near_side_buttons(93, 378, w, h)  # (the one beside the chat button)
     assert not village.near_side_buttons(466, 385, w, h)
     assert not village.near_side_buttons(399 * w // 1177, 101 * h // 920, w, h)  # an ice cube up top, mid-screen
+
+
+def test_collect_resources_refreshes_once_when_empty(make_game):
+    refreshes = []
+    blank = blank_screen()
+
+    def grab(_d):
+        refreshes.append(1)
+        return blank
+
+    game, device = make_game(grab)
+    assert village.collect_resources(game, ("gold", "elixir", "dark", "ice")) == []
+    assert len(refreshes) == 1 and device.taps == []

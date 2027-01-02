@@ -39,3 +39,25 @@ def test_a_part_reads_no_name_replaced_on_the_clan_games_module(path):
 
 def test_every_name_replaced_is_still_on_the_clan_games_module():
     assert not [name for name in REPLACED if not hasattr(clan_games, name)]
+
+
+def test_memory_load_handles_short_going_and_rewards_clips_edges(tmp_path):
+    import json
+    import numpy as np
+    from farmbot.clangamesparts import memory as cg_mem, rewards as cg_rewards, units as cg_units
+
+    bad = tmp_path / "cg.json"
+    bad.write_text(json.dumps({"ends": None, "going": ["only_one"], "known": []}), encoding="utf-8")
+    loaded = cg_mem.Memory.load(bad, None)
+    assert loaded.going is None
+    loaded.save(bad, None)
+    assert bad.is_file()
+
+    # Edge reward at (5, 5) must clip to 0 without negative slice start wrap.
+    green_screen = np.full((100, 100, 3), (0, 220, 0), np.uint8)
+    picks = cg_rewards.reward_picks(green_screen, [], [[(5, 5)]])
+    assert picks == [(5, 5)]
+
+    # Cached _sized_unit returns same object for identical (picture, size).
+    pic = np.full((24, 24, 3), 120, np.uint8)
+    assert cg_units._sized_unit(pic, 1.5) is cg_units._sized_unit(pic, 1.5)

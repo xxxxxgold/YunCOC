@@ -64,3 +64,21 @@ def test_the_bot_upgrades_by_the_plan_for_its_town_hall(make_game):
     assert cfg.upgrade.only == ["Cannon"]
     bot.village = Village(town_hall=14)  # (the Town Hall's upgrade done)
     assert bot._planned_upgrade().only == ["Builder's Hut"]
+
+
+def test_town_hall_19_plan_is_kept_and_form_rejects_non_finite_numbers():
+    from farmbot import form
+
+    p19 = thplans.with_plan({}, 19, ["Inferno Tower"], ["Dragon"])
+    assert p19 == {"19": {"only": ["Inferno Tower"], "research_only": ["Dragon"]}}
+    assert thplans.plan_for(p19, 19) == p19["19"]
+
+    _, errs = form.validate({
+        "search.min_gold": "inf",
+        "search.min_elixir": "nan",
+        "attack.hero_ability_delay": "nan",
+        "search.lower_by": "inf",
+    })
+    assert set(errs) == {"search.min_gold", "search.min_elixir", "attack.hero_ability_delay", "search.lower_by"}
+    summary = form.plan_summary({"bot.mode": "builder", "schedule.enabled": False, "bot.stop_when_full": []})
+    assert ": ." not in summary

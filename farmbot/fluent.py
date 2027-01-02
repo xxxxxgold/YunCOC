@@ -165,7 +165,6 @@ def _update_styles(lazy: bool = False) -> None:
             if not (lazy and widget.visibleRegion().isNull()):
                 _sheets.setStyleSheet(widget, source, qconfig.theme)
             else:
-                manager.register(source, widget)
                 widget.setProperty("dirty-qss", True)
                 widget.installEventFilter(_first_drawn)  # (again: it stays there once)
         except RuntimeError:  # deleted
@@ -261,7 +260,8 @@ def restyle(widget) -> None:
     try:
         if widget.property("dirty-qss"):
             widget.setProperty("dirty-qss", False)
-            _sheets.setStyleSheet(widget, _sheets.styleSheetManager.source(widget), qconfig.theme, register=False)
+            if widget in _sheets.styleSheetManager.widgets:
+                _sheets.setStyleSheet(widget, _sheets.styleSheetManager.source(widget), qconfig.theme, register=False)
     except RuntimeError:
         pass
 

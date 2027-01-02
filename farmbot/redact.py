@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,9 +35,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from farmbot import imagefile, winocr
+from farmbot import imagefile, vision, winocr
 from farmbot.geometry import Rect
 from farmbot.vision import TemplateLibrary, match_template
+
+_OCR_SEMAPHORE = threading.Semaphore(3)  # caps concurrent WinRT OCR/PowerShell calls across parallel exports
 
 BASE_HEIGHT = 920  # the corner below is measured on a 1177 x 920 screen; the HUD scales with the height
 # The player's or the defender's name, clan and badge: the village's sits lower
@@ -120,26 +123,72 @@ def _scaled(box: tuple[int, int, int, int], height: int) -> Rect:
     return Rect(round(x * s), round(y * s), round(w * s), round(h * s))
 
 
-def _best(screen: np.ndarray, images: list[np.ndarray], threshold: float) -> list[tuple[float, Rect]]:
+@dataclass(frozen=True)
+class Prepared:
+    """Pre-loaded, thread-safe template snapshot for batch redaction."""
+
+    by_name: dict[str, tuple[np.ndarray, ...]]
+
+
+def prepare(library: TemplateLibrary | Prepared | None) -> Prepared | None:
+    """Load redaction templates once so parallel export never re-stats disk."""
+    if library is None or isinstance(library, Prepared):
+        return library
+    return Prepared({
+        name: tuple(_pictures(library, name))
+        for name in (CHAT_CLOSE, WAR_MAP, OWN_CASTLE, CLAN_CASTLE)
+    })
+
+
+def _scaled_template(image: np.ndarray, size: float) -> np.ndarray:
+    if size == 1.0:
+        return image
+    th, tw = max(1, round(image.shape[0] * size)), max(1, round(image.shape[1] * size))
+    if (th, tw) == image.shape[:2]:
+        return image
+    return vision._keep_made(image, ("redact", th, tw),
+                             lambda: cv2.resize(image, (tw, th), interpolation=cv2.INTER_AREA))
+
+
+def _best(
+    screen: np.ndarray,
+    images: list[np.ndarray],
+    threshold: float,
+    *,
+    region: Rect | None = None,
+    first_hit: bool = False,
+) -> list[tuple[float, Rect]]:
     """Where any of ``images`` shows on ``screen``, at any of :data:`SIZES`
     (and those for a smaller screen than the 920-high one most are cut on)."""
+    if not images:
+        return []
     found: list[tuple[float, Rect]] = []
     shrink = screen.shape[0] / BASE_HEIGHT
-    sizes = sorted(set(SIZES) | ({round(s * shrink, 3) for s in SIZES} if abs(shrink - 1) > 0.02 else set()))
+    all_sizes = set(SIZES) | ({round(s * shrink, 3) for s in SIZES} if abs(shrink - 1) > 0.02 else set())
+    preferred = [s for s in (1.0, round(shrink, 3)) if s in all_sizes]
+    sizes = preferred + sorted(all_sizes - set(preferred))
+    sh, sw = screen.shape[:2]
     for image in images:
+        ih, iw = image.shape[:2]
+        seen_dims: set[tuple[int, int]] = set()
         for size in sizes:
-            picture = image if size == 1.0 else cv2.resize(image, None, fx=size, fy=size,
-                                                            interpolation=cv2.INTER_AREA)
-            if picture.shape[0] > screen.shape[0] or picture.shape[1] > screen.shape[1]:
+            th, tw = (ih, iw) if size == 1.0 else (max(1, round(ih * size)), max(1, round(iw * size)))
+            if (th, tw) in seen_dims or th > sh or tw > sw:
                 continue
-            for m in match_template(screen, picture, threshold):
+            seen_dims.add((th, tw))
+            picture = _scaled_template(image, size)
+            for m in match_template(screen, picture, threshold, region=region):
                 found.append((m.score, Rect(m.x - m.w // 2, m.y - m.h // 2, m.w, m.h)))
+            if first_hit and found:
+                return sorted(found, key=lambda f: -f[0])
     return sorted(found, key=lambda f: -f[0])
 
 
 def _pictures(library, name: str) -> list[np.ndarray]:
     if library is None:
         return []
+    if isinstance(library, Prepared):
+        return list(library.by_name.get(name, ()))
     try:
         return [image for _, image in library.get(name)] if library.has(name) else []
     except (OSError, KeyError, ValueError):
@@ -168,13 +217,20 @@ def castles(screen: np.ndarray, library: TemplateLibrary | None) -> list[Rect]:
     return boxes
 
 
-def chat_edge(screen: np.ndarray, library: TemplateLibrary | None) -> int | None:
+def chat_edge(screen: np.ndarray, library: TemplateLibrary | Prepared | None) -> int | None:
     """The open clan chat's right edge (x), or None when it isn't open."""
-    found = _best(screen, _pictures(library, CHAT_CLOSE), CHAT_LIKENESS)
+    imgs = _pictures(library, CHAT_CLOSE)
+    if not imgs:
+        return None
+    h, w = screen.shape[:2]
+    max_scale = max(max(SIZES), max(SIZES) * h / BASE_HEIGHT)
+    max_w = max(round(im.shape[1] * max_scale) for im in imgs)
+    region = Rect(0, 0, min(w, int(w * 0.6) + max_w + 2), h)
+    found = _best(screen, imgs, CHAT_LIKENESS, region=region)
     if not found:
         return None
     _, r = found[0]
-    return r.x + r.w if r.x < screen.shape[1] * 0.6 else None  # (the chat opens from the left)
+    return r.x + r.w if r.x < w * 0.6 else None  # (the chat opens from the left)
 
 
 def read_lines(image: np.ndarray, zoom: float) -> list[Rect] | None:
@@ -194,23 +250,24 @@ def read_text(image: np.ndarray, zoom: float) -> list[tuple[Rect, str]] | None:
     if image is None or getattr(image, "size", 0) == 0 or zoom <= 0:
         return None
     bigger = image if zoom == 1 else cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
-    seen = winocr.look(bigger, OCR_TIMEOUT)
-    if seen is not None:
-        return [(Rect(*(round(v / zoom) for v in line[:4])), line[4].strip()) for line in seen[1]]
-    if not OCR_LINES.exists():
-        return None
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "screen.png"
-        if not imagefile.write(str(path), bigger):
+    with _OCR_SEMAPHORE:
+        seen = winocr.look(bigger, OCR_TIMEOUT)
+        if seen is not None:
+            return [(Rect(*(round(v / zoom) for v in line[:4])), line[4].strip()) for line in seen[1]]
+        if not OCR_LINES.exists():
             return None
-        try:
-            out = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                 str(OCR_LINES), str(path)],
-                env=dict(os.environ, USE_PS5="1"),
-                capture_output=True, timeout=OCR_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        except (OSError, subprocess.TimeoutExpired):
-            return None
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "screen.png"
+            if not imagefile.write(str(path), bigger):
+                return None
+            try:
+                out = subprocess.run(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                     str(OCR_LINES), str(path)],
+                    env=dict(os.environ, USE_PS5="1"),
+                    capture_output=True, timeout=OCR_TIMEOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.TimeoutExpired):
+                return None
     if out.returncode != 0:
         return None
     lines = []
@@ -332,7 +389,9 @@ def block(screen: np.ndarray, library: TemplateLibrary | None = None, extra: lis
     if edge:
         done.chat = True
         done.areas.append(("clan chat", Rect(0, 0, edge, height)))
-    if _best(screen, _pictures(library, WAR_MAP), WAR_LIKENESS):
+    h, w = image.shape[:2]
+    war_roi = Rect(0, int(h * 0.55), int(w * 0.50), h - int(h * 0.55))
+    if _best(screen, _pictures(library, WAR_MAP), WAR_LIKENESS, region=war_roi, first_hit=True):
         done.war = True
         done.areas.append(("war clans", _scaled(WAR_BANNER, height)))
         found = war_text(screen)

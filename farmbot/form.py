@@ -7,6 +7,7 @@ next to the control that caused it.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -331,6 +332,8 @@ def parse_amount(text: str) -> int:
         value = float(cleaned) * multiplier
     except ValueError:
         raise ValueError("enter a number, e.g. 500k or 1,500,000") from None
+    if not math.isfinite(value):
+        raise ValueError("enter a number, e.g. 500k or 1,500,000")
     if value < 0:
         raise ValueError("cannot be negative")
     return int(round(value))
@@ -479,6 +482,8 @@ def _parse(field: Field, raw: Any) -> Any:
             else float(str(raw).strip())
     except ValueError:
         raise ValueError("enter a whole number" if field.kind in ("int", "instance") else "enter a number") from None
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("enter a number")
     if field.low is not None and value < field.low or field.high is not None and value > field.high:
         raise ValueError(f"use {field.low:g} to {field.high:g}")
     if field.kind == "instance":
@@ -648,7 +653,7 @@ def plan_summary(values: dict[str, Any], lines: bool = False) -> str:
             shown.append(warning)
         return "\n".join(shown + [tr(" Press Start (F5).").strip()])
     listed = tr(", ").join(parts)
-    summary = tr(f"Plays {village}: {listed}.")
+    summary = tr(f"Plays {village}: {listed}.") if listed else tr(f"Plays {village}.")
     if warning:
         summary += " " + warning
     return summary + tr(" Press Start (F5).")

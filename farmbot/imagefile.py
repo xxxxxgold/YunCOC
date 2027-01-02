@@ -32,7 +32,12 @@ def read(path: str | Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray | None:
 
 def write(path: str | Path, image: np.ndarray, params: list[int] | tuple[int, ...] = ()) -> bool:
     """Save ``image`` to ``path`` (in the format its extension names)."""
-    ok, data = cv2.imencode(Path(path).suffix or ".png", image, list(params))
+    if image is None or getattr(image, "size", 0) == 0:
+        return False
+    try:
+        ok, data = cv2.imencode(Path(path).suffix or ".png", image, list(params))
+    except cv2.error:
+        return False
     if not ok:
         return False
     try:

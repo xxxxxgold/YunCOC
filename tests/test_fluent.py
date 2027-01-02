@@ -97,3 +97,27 @@ def test_a_theme_changed_twice_out_of_view_ends_in_the_last(app, themed):
     themed.repaint()
     app.processEvents()
     assert themed.styleSheet() == dark
+
+
+def test_repeated_lazy_theme_toggles_do_not_nest_compose_or_break_deregistered(app, themed):
+    from qfluentwidgets import PushButton, Theme, setTheme
+    from qfluentwidgets.common import style_sheet as _sheets
+    from farmbot import fluent
+
+    def depth(src):
+        if isinstance(src, _sheets.StyleSheetCompose):
+            return 1 + max((depth(s) for s in src.sources), default=0)
+        return 0
+
+    themed.hide()
+    before = depth(_sheets.styleSheetManager.source(themed))
+    for i in range(6):
+        setTheme(Theme.LIGHT if i % 2 == 0 else Theme.DARK, lazy=True)
+    assert depth(_sheets.styleSheetManager.source(themed)) == before
+
+    bare = PushButton("Bare")
+    bare.setProperty("dirty-qss", True)
+    fluent.without_sheet(bare)
+    fluent.restyle(bare)
+    assert bare.styleSheet() == "" and not bare.property("dirty-qss")
+    bare.deleteLater()

@@ -17,15 +17,13 @@ from __future__ import annotations
 import faulthandler
 import logging
 import platform
+import re
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from farmbot.platform.base import Device
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +134,9 @@ def _crash_trace(path: Path) -> None:
         log.info("No crash file: %s", exc)
 
 
+_CRASH_STARTED = re.compile(r"started (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+
+
 def crashes(path: Path, since: float = 0.0) -> list[str]:
     """crash.log's crashes (not its "started" lines alone), from the
     starts after ``since`` (a time.time())."""
@@ -150,7 +151,16 @@ def crashes(path: Path, since: float = 0.0) -> list[str]:
     for line in [*lines, "--- end"]:
         if line.startswith("--- "):
             if len(block) > 1:  # a start with something after it: a crash
-                out += block
+                include = True
+                if since > 0:
+                    m = _CRASH_STARTED.search(block[0])
+                    if m is not None:
+                        try:
+                            include = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")) >= since
+                        except (OverflowError, ValueError):
+                            include = True
+                if include:
+                    out += block
             block = []
         block.append(line)
     return out
@@ -166,7 +176,7 @@ def startup() -> str:
             f"Python {platform.python_version()}")
 
 
-def device_facts(device: Device, package: str) -> dict[str, str]:
+def device_facts(device: Any, package: str) -> dict[str, str]:
     """The game's version and the device's Android, display and density, as
     the device answers (an answer it can't give is left out)."""
     shell = getattr(device, "shell", None)

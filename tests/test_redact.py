@@ -202,3 +202,21 @@ def test_redact_read_text_and_cover_handle_empty_and_tiny_regions():
     assert redact.read_text(img, 0) is None
     out = redact.cover(img.copy(), [("war map", Rect(0, 0, 5, 5))])
     assert out.shape == img.shape
+
+
+def test_prepared_snapshot_reuses_templates_and_scales(tmp_path):
+    import cv2
+
+    tpl = np.random.default_rng(7).integers(0, 255, (32, 32, 3), np.uint8)
+    (tmp_path / "buttons").mkdir()
+    imagefile.write(tmp_path / "buttons" / "close_chat.png", tpl)
+    prep = redact.prepare(TemplateLibrary(tmp_path))
+    assert isinstance(prep, redact.Prepared)
+    assert len(redact._pictures(prep, redact.CHAT_CLOSE)) == 1
+    scaled_a = redact._scaled_template(tpl, 0.8)
+    scaled_b = redact._scaled_template(tpl, 0.8)
+    assert scaled_a is scaled_b
+    canvas = np.full((672, 860, 3), 120, np.uint8)
+    canvas[200:232, 240:272] = tpl
+    done = redact.block(canvas, prep)
+    assert done.chat and blocked(done.image, 100, 300)

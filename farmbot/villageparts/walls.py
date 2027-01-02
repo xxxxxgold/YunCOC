@@ -37,7 +37,7 @@ GOLD_HUE, ELIXIR_HUE = (15, 35), (135, 165)
 def cost_kind(screen: np.ndarray, x: int, y: int, offset: tuple[int, int] = WALL_ICON_OFFSET) -> str | None:
     """"gold" or "elixir": the colour of the cost icon above an Upgrade button."""
     dx, dy = offset
-    patch = screen[max(y + dy - 5, 0):y + dy + 5, max(x + dx - 5, 0):x + dx + 5]
+    patch = screen[max(y + dy - 5, 0):max(y + dy + 5, 0), max(x + dx - 5, 0):max(x + dx + 5, 0)]
     if patch.size == 0:
         return None
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)

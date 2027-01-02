@@ -75,3 +75,23 @@ def test_the_cheapest_wall_as_the_lists_last_row_is_found():
 def test_a_list_without_walls_gives_none():
     game = FakeList(["other"] * 20)
     assert village.find_wall_entry(game) is None
+
+
+def test_wall_cost_kind_clamps_top_edge_and_inspect_draws_castle_card(monkeypatch):
+    from farmbot import armybar, inspect as inspect_mod
+    from farmbot.config import Config
+    from farmbot.tasks.search import Loot
+    from farmbot.vision import TemplateLibrary, Vision
+
+    # Top-edge y=10 with dy=-50 produces y+dy+5 = -35; must not wrap slice to bottom of screen.
+    gold_screen = np.full((200, 200, 3), (0, 220, 255), np.uint8)
+    assert village.cost_kind(gold_screen, 50, 10) is None
+
+    screen = np.zeros((200, 300, 3), np.uint8)
+    cfg = Config()
+    cfg.redline.enabled = cfg.zone.enabled = False
+    monkeypatch.setattr(inspect_mod, "read_loot", lambda *_a: Loot(100_000, 100_000, 1000))
+    monkeypatch.setattr(armybar, "find_cards",
+                        lambda *_a: [armybar.Card(left=10, top=120, right=60, bottom=180, kind="castle", saturation=100.0)])
+    lines, overlay = inspect_mod.describe(screen, cfg, Vision(TemplateLibrary("templates")))
+    assert any("castle" in line for line in lines) and overlay.shape == screen.shape

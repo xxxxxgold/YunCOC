@@ -17,11 +17,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Iterable
 
+from farmbot.configparts.minimums import MAX_TOWN_HALL
+
 if TYPE_CHECKING:
     from farmbot.config import UpgradeConfig
 
 KEYS = ("only", "research_only")
-LEVELS = range(1, 19)  # Town Hall levels a plan can be made for
+LEVELS = range(1, MAX_TOWN_HALL + 1)  # Town Hall levels a plan can be made for
 
 
 def clean(plans: object) -> dict[str, dict[str, list[str]]]:

@@ -49,7 +49,7 @@ def reward_picks(screen: np.ndarray, infos: list, tiers: list[list[tuple[int, in
             return any(abs(m.x - (p[0] + 35)) < 25 and abs(m.y - (p[1] - 35)) < 25 for m in infos)
 
         def gem(p):
-            part = screen[p[1] - 25:p[1] + 15, p[0] - 25:p[0] + 25]
+            part = screen[max(0, p[1] - 25):max(0, p[1] + 15), max(0, p[0] - 25):max(0, p[0] + 25)]
             if not part.size:
                 return False
             hsv = cv2.cvtColor(part, cv2.COLOR_BGR2HSV)
