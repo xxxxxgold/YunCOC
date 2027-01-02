@@ -229,7 +229,7 @@ def test_star_bonus_zaps_air_defenses_when_switch_on_and_army_unrecognized() -> 
     def run_case(kind: str | None) -> list:
         calls: list = []
         with tempfile.TemporaryDirectory(prefix="yuncoc_starzap_") as tmp:
-            tpl_root = conftest.template_root(pathlib.Path(tmp))
+            tpl_root = conftest.make_template_root(pathlib.Path(tmp))
             vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
             battle = CountingBattle([("troop", 6), ("spell", 4)])
             device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
@@ -263,7 +263,7 @@ def test_remaining_lightning_fallback_uses_ground_base_aim_without_darkrun_scope
     spots: list[tuple[int, int]] = []
     ad = (600, 350)
     with tempfile.TemporaryDirectory(prefix="yuncoc_adfb_") as tmp:
-        tpl_root = conftest.template_root(pathlib.Path(tmp))
+        tpl_root = conftest.make_template_root(pathlib.Path(tmp))
         vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
         battle = CountingBattle([("troop", 6), ("spell", 4)])
         device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)

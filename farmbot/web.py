@@ -372,8 +372,11 @@ def _mode(farm: dict, token: str) -> str:
     """Farm ``farm``'s mode picker (its ``modes``)."""
     if not farm.get("modes"):
         return ""
-    options = "".join(f"<option value='{html.escape(m)}'{' selected' if m == farm.get('mode') else ''}>"
-                      f"{html.escape(_t(m))}</option>" for m in farm["modes"])
+    def _opt(m: str) -> str:
+        label = _t(m)
+        val = f" value='{html.escape(m)}'" if label != m else ""
+        return f"<option{val}{' selected' if m == farm.get('mode') else ''}>{html.escape(label)}</option>"
+    options = "".join(_opt(m) for m in farm["modes"])
     return _form("mode", farm, token, f"{_icon('PLAY')}<label for='mode{farm['farm']}'>{html.escape(_t('Mode'))}"
                  f"<span class='small soft'>{html.escape(_t('A saved way to play.'))}</span></label>"
                  "<input type='hidden' name='do' value='mode'>"

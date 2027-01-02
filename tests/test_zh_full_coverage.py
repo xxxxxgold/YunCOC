@@ -145,6 +145,7 @@ def test_notifications_and_console_disk_log_separation():
         assert zh_notify.translate_title("Storage full") == "资源库已满"
         assert zh_notify.translate_title("Daily summary · Sat 19 Dec") == "每日战报 · 12月19日（周六）"
         assert "进攻" in zh_notify.translate_body("Finished after 12 attacks.")
+        assert zh_notify.translate_body("Inferno Tower → 10, done Sat 14:20.") == "地狱之塔 → 10 级（预计 周六 14:20 完工）。"
         assert zh_notify.translate_fields([("⚔️ Attacks", "12"), ("⏱️ Ran for", "2h 05m")]) == [
             ("⚔️ 进攻场次", "12"), ("⏱️ 运行时长", "2小时05分")]
         assert zh_notify.translate_loot_line("Loot: gold 1M · elixir 2M · dark 10k") == "战利品：金币 1M · 圣水 2M · 黑油 10k"
