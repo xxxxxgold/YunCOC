@@ -1247,6 +1247,28 @@ def test_auto_switch_moves_to_the_builder_base_once_storage_is_full(make_game, m
     assert bot.cycle() and builder_rounds  # the next round is a builder battle
 
 
+def test_auto_switch_does_not_sleep_idle_wait_before_sailing(make_game, monkeypatch):
+    from farmbot.game import Stopped
+
+    game, _ = make_game(lambda d: _bars_screen({"gold"}))
+    cfg = _sized(Config())
+    cfg.bot.mode = "auto"
+    cfg.bot.stop_when_full = ["gold"]
+    cfg.bot.loop_delay = 1.0
+    bot = Bot(game, cfg)
+    monkeypatch.setattr(bot.notifier, "send", lambda *a, **k: None)
+    rests, builder_rounds = [], []
+    monkeypatch.setattr(bot, "_rest_after_round", lambda s: rests.append(s))
+
+    def fake_builder():
+        builder_rounds.append(1)
+        raise Stopped
+
+    monkeypatch.setattr(bot, "builder_cycle", fake_builder)
+    bot.run()
+    assert builder_rounds == [1] and rests == []  # sailed straight on without IDLE_WAIT
+
+
 def test_auto_switch_can_start_in_the_builder_base_and_stops_when_both_are_full(make_game, monkeypatch):
     game, _ = make_game(lambda d: _bars_screen({"gold"}))
     cfg = Config()

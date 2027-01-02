@@ -79,7 +79,11 @@ def _identify(game: Game, refresh: bool) -> Screen:
     # Every picture of a step looked for at once (the same answers, sooner).
     from farmbot.geometry import Rect
 
-    looks: list[tuple[str, Rect | None]] = [(name, None) for name in COVERS]
+    banner = builder._banner_region(game)
+    looks: list[tuple[str, Rect | None]] = [
+        (name, banner if name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS) else None)
+        for name in COVERS
+    ]
     size = getattr(game, "size", None)
     if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
         w, h = size
@@ -105,7 +109,9 @@ def _identify(game: Game, refresh: bool) -> Screen:
         return Screen.CHEST
     if _seen(game, T.RETURN_HOME) or _seen(game, T.BB_RETURN_HOME):
         return Screen.RESULTS
-    if any(_seen(game, name) for name in (T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)):
+    if (_seen(game, T.END_BATTLE)
+            or any(game.has(name) and game.find(name, region=banner) is not None
+                   for name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS))):
         return Screen.BATTLE
     game.prefetch([(name, None) for name in (*POPUP_BUTTONS, T.BATTLE, T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)]
                   + [(T.BB_BATTLE, game.region(builder.BATTLE_AREA))])

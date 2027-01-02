@@ -1503,7 +1503,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self._was_paused = False
                 self._collect_back = self.config.bot.collect_after_break
             attacked = False
-            builder_extra = self.config.bot.mode == "auto" and self.playing() == "builder"
+            playing_before = self.playing()
+            builder_extra = self.config.bot.mode == "auto" and playing_before == "builder"
             try:
                 attacked = self.cycle()
                 self._deploy_alert()
@@ -1570,6 +1571,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                     continue
                 self._round_failed(exc)
             self.take_break()
+            if not attacked and not self.errors and self.playing() != playing_before:
+                # Switched villages (e.g. Home storages full -> Builder Base): move straight on
+                # instead of sleeping IDLE_WAIT (~60-90s) before sailing over.
+                self._round_over(attacked)
+                continue
             self.status("Waiting")
             # (After a first failure the game was just restarted: on with it. Only failing again waits.)
             rest = (self.config.bot.loop_delay if attacked or self.errors == 1

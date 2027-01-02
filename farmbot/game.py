@@ -112,6 +112,9 @@ UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour
 RECENTRE_DRAGS = 2
 RECENTRE_DRAG_MS = 300
 RECENTRE_SETTLE = 0.3
+RECENTRE_COAST_CHECKS = 3  # settle checks after recentre swipes so coasting stops before caching _zoomed_view
+ZOOMED_VIEWS_MAX = 3  # recent zoomed-out views kept (home, builder base, battle) so a battle doesn't evict the village's
+ZOOMED_VIEW_SCALE_MAX = 1.08  # older cached view must also match scale closely (never accept a zoomed-in view)
 
 
 SCOUT_Y = 0.42  # the look-around drags go through the middle of the map: the base, where nothing deploys
@@ -162,7 +165,7 @@ class Game:
         self._calibration_tried: dict[str, float] = {}
         self._any_sizes: dict[str, float] = {}  # ANY_SIZE picture -> the size it last matched at
         self._selected_sizes: dict[str, float] = {}  # the same, under a selected building (no list open)
-        self._zoomed_view: np.ndarray | None = None  # the screen the last full zoom-out ended on
+        self._zoomed_views: list[np.ndarray] = []  # recent screens full zoom-outs ended on
         # Finds on the screenshot in ``_seen_on``: (name, threshold, region) -> matches.
         self._seen_on: np.ndarray | None = None
         self._seen: dict[tuple, list[Match]] = {}
@@ -749,7 +752,8 @@ class Game:
             # way out. Another pinch would only make the map spring back.
             log.debug("Still zoomed out: no pinch")
             return True
-        self._zoomed_view = None
+        if force:
+            self._zoomed_view = None
         for _ in range(ZOOM_TRIES):
             # Pinch again while the view keeps changing: a pinch the game misses
             # (it happens on LDPlayer) must not leave a battle zoomed in.
@@ -831,15 +835,37 @@ class Game:
                                        screen=screen)
         return True
 
+    @property
+    def _zoomed_view(self) -> np.ndarray | None:
+        return self._zoomed_views[-1] if self._zoomed_views else None
+
+    @_zoomed_view.setter
+    def _zoomed_view(self, view: np.ndarray | None) -> None:
+        if view is None:
+            self._zoomed_views.clear()
+        else:
+            self._zoomed_views.append(view)
+            if len(self._zoomed_views) > ZOOMED_VIEWS_MAX:
+                del self._zoomed_views[:-ZOOMED_VIEWS_MAX]
+
     def _still_zoomed_out(self, screen: np.ndarray) -> bool:
-        """``screen`` shows the very view the last full zoom-out ended on:
+        """``screen`` shows a view a recent full zoom-out ended on:
         hardly anything changed, and the map's features sit where they did
-        (another base, mostly grass too, can change as little)."""
-        view = self._zoomed_view
-        if view is None or view_change(view, screen) >= VIEW_STILL:
-            return False
-        shift = view_shift(view, screen)
-        return shift is not None and abs(shift[0]) <= VIEW_NEAR and abs(shift[1]) <= VIEW_NEAR
+        (another base, mostly grass too, can change as little). Keeping a
+        few recent views avoids re-pinching our own village when returning
+        from an enemy battle whose zoom-out ran in between."""
+        for idx, view in enumerate(reversed(self._zoomed_views)):
+            if view_change(view, screen) >= VIEW_STILL:
+                continue
+            shift = view_shift(view, screen)
+            if shift is None or abs(shift[0]) > VIEW_NEAR or abs(shift[1]) > VIEW_NEAR:
+                continue
+            if idx > 0:
+                scale = view_scale(view, screen)
+                if scale is None or scale > ZOOMED_VIEW_SCALE_MAX:
+                    continue
+            return True
+        return False
 
     def selected(self) -> bool:
         """A building is selected in a village (its Upgrade button shows
@@ -966,8 +992,15 @@ class Game:
         if first is not None:
             # Still all the way out, only moved: wait for swipe inertia to settle so the kept
             # reference frame isn't caught mid-coast (which would make the next zoom-out pinch again).
-            self.wait(RECENTRE_SETTLE, exact=True)
-            self._zoomed_view = self.refresh().copy()
+            prev = self.refresh()
+            for _ in range(RECENTRE_COAST_CHECKS):
+                self.wait(RECENTRE_SETTLE, exact=True)
+                curr = self.refresh()
+                if view_change(prev, curr) < VIEW_STILL / 2:
+                    prev = curr
+                    break
+                prev = curr
+            self._zoomed_view = prev.copy()
         return first
 
     def _drag_view(self, cx: int, cy: int, dx: int, dy: int) -> None:

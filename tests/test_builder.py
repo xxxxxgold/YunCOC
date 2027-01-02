@@ -521,3 +521,28 @@ def test_a_builder_battle_never_looks_like_the_builder_base(real_vision, name, h
     game, _ = _game(real_vision, lambda d: fixture(name))
     game.refresh()
     assert (game.find(T.BB_BATTLE) is not None) is home
+
+
+def test_stage_reset_and_speed_up_scope_to_their_regions(make_game, monkeypatch):
+    from conftest import blank_screen
+    from farmbot.config import BuilderConfig
+    from farmbot.game import T
+
+    game, _ = make_game(lambda d: blank_screen())
+    game.refresh()
+    seen_find, seen_click = [], []
+    monkeypatch.setattr(game, "has", lambda name: True)
+    monkeypatch.setattr(game, "find", lambda name, *a, **k: (
+        seen_find.append((name, k.get("region"))) or (True if name == T.BB_RETURN_HOME else None)))
+    monkeypatch.setattr(game, "click", lambda name, *a, **k: seen_click.append((name, k.get("region"))) or True)
+    assert not builder.stage_reset(game)
+    assert seen_find[-1] == (T.BB_BATTLE_STARTS, builder._banner_region(game))
+    assert builder._banner_region(game) is not None
+
+    monkeypatch.setattr(builder, "start_battle", lambda g: None)
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (g.clock(), []))
+    monkeypatch.setattr(builder, "_finish", lambda g, s: builder.BattleResult(s))
+    cfg = BuilderConfig(speed_up=True, use_hero=False, troop_abilities=False)
+    builder.attack(game, cfg)
+    assert (T.BB_SPEED, builder._speed_region(game)) in seen_click
+    assert builder._speed_region(game) is not None

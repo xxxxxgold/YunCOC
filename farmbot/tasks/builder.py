@@ -39,9 +39,10 @@ from farmbot.tasks import village
 from farmbot.vision import Match, Vision
 # (What farmbot/builderparts holds, and what's imported here only for it, stays farmbot.tasks.builder.<name>:
 # tests, the bot and other tasks reach it there)
-from farmbot.builderparts.battle import (_later, _opponent_found, _rhythm_wait, _settle_home, BANNER_THRESHOLD,
-                                         base_centre, BattleResult, end_battle, end_reached, HOME_SETTLE, MAP,
-                                         SEARCH_FOR, stage_reset, TIMING_SPREAD)
+from farmbot.builderparts.battle import (_banner_region, _later, _opponent_found, _rhythm_wait, _settle_home,
+                                         _speed_region, BANNER_AREA, BANNER_THRESHOLD, base_centre, BattleResult,
+                                         end_battle, end_reached, HOME_SETTLE, MAP, SEARCH_FOR, SPEED_AREA,
+                                         stage_reset, TIMING_SPREAD)
 from farmbot.builderparts.cards import (_fire_abilities, _tap_card, _toward, CARD_DETAIL, card_state, place_first,
                                         PLACE_STEP, PLACE_STEPS, ready_troops, Slot, slot_x, troop_count)
 from farmbot.builderparts.collecting import (_area_rect, _around, _by_the_dock, _cart_frames, _cart_open, _cart_tags,
@@ -696,7 +697,8 @@ def start_battle(game: Game) -> None:
             game.wait(SEARCH_POLL)
             return
         game.refresh()
-        if game.find(T.BB_BATTLE_STARTS) or game.find(T.BB_BATTLE_ENDS):  # found just then
+        banner = _banner_region(game)
+        if game.find(T.BB_BATTLE_STARTS, region=banner) or game.find(T.BB_BATTLE_ENDS, region=banner):  # found just then
             game.wait(SEARCH_POLL)
             return
         if search == SEARCHES - 1:
@@ -1017,7 +1019,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                              f"{charges} bars charged" if charges >= CHARGES_TO_FIRE else
                              f"two bars charged for {CHARGE_THIRD:.0f} s, the third not seen",
                              extra=diag.links(("Hero ability", "builder.hero_ability")))
-            if cfg.speed_up and not sped_up and game.has(T.BB_SPEED) and game.click(T.BB_SPEED):
+            if (cfg.speed_up and not sped_up and game.has(T.BB_SPEED)
+                    and game.click(T.BB_SPEED, region=_speed_region(game))):
                 sped_up = True
                 log.info("Battle speed: 4x")
             if game.find(T.BB_RETURN_HOME):

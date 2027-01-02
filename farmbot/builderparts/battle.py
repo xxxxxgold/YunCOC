@@ -11,8 +11,27 @@ from farmbot import human, result, text
 from farmbot.builderparts.timings import RESULT_TIMEOUT, SEARCH_POLL, SETTLE_POLL, SURRENDER_TIMEOUT, SURRENDER_WAIT
 from farmbot.config import BuilderConfig
 from farmbot.game import Game, T, view_change, VIEW_STILL
+from farmbot.geometry import Rect
 
 MAP = np.array([(170, 468), (595, 140), (1020, 455), (600, 770)])
+BANNER_AREA = (0.20, 0.0, 0.60, 0.18)  # top-center countdown ("Battle starts in:" / "Battle ends in:")
+SPEED_AREA = (0.72, 0.20, 0.28, 0.70)  # right-side 1x/4x battle speed button
+
+
+def _area_box(game: Game, area: tuple[float, float, float, float]) -> Rect | None:
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        return Rect(int(w * area[0]), int(h * area[1]), int(w * area[2]), int(h * area[3]))
+    return None
+
+
+def _banner_region(game: Game) -> Rect | None:
+    return _area_box(game, BANNER_AREA)
+
+
+def _speed_region(game: Game) -> Rect | None:
+    return _area_box(game, SPEED_AREA)
 
 
 def base_centre(screen: np.ndarray) -> tuple[int, int]:
@@ -41,7 +60,8 @@ def _opponent_found(game: Game, seconds: float | None = None) -> bool:
     deadline = game.clock() + (SEARCH_FOR if seconds is None else seconds)
     while True:
         game.refresh()
-        if game.find(T.BB_BATTLE_STARTS) or game.find(T.BB_BATTLE_ENDS):
+        banner = _banner_region(game)
+        if game.find(T.BB_BATTLE_STARTS, region=banner) or game.find(T.BB_BATTLE_ENDS, region=banner):
             return True
         pressed = attack_despite_obstructed_layout(game)
         if game.clock() >= deadline:
@@ -74,7 +94,8 @@ def stage_reset(game: Game) -> bool:
     """The first base fell and the second began: its "Battle starts in"
     countdown is up. (The cards alone can't tell: between the bases the
     survivors' cards look much like ready ones.)"""
-    return game.has(T.BB_BATTLE_STARTS) and game.find(T.BB_BATTLE_STARTS, threshold=BANNER_THRESHOLD) is not None
+    return (game.has(T.BB_BATTLE_STARTS)
+            and game.find(T.BB_BATTLE_STARTS, threshold=BANNER_THRESHOLD, region=_banner_region(game)) is not None)
 
 
 @dataclass
