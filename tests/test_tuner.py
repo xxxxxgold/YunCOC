@@ -698,3 +698,23 @@ def test_tuner_drops_removed_knobs_and_handles_null_open_and_missing_done(farm):
     assert put_back is not None and tuner.wins(farm.path, farm.cfg) == []
     put_back()
     assert len(tuner.wins(farm.path, farm.cfg)) == 1
+
+
+def test_tuner_judge_guards_small_or_extreme_samples_words_missing_gain_and_archetype_unrelated(farm):
+    from farmbot.tunerparts import judge, words
+
+    # Small / zero-time / extreme samples must never divide by zero, emit NaN, or overflow expm1.
+    assert judge.verdict(judge.FARM, [{"side": judge.OWN, "share": 0.5, "seconds": 30, "stars": 1}], plan=4) is None
+    g, lo, hi = judge.compare(judge.FARM, [
+        {"side": judge.OWN, "share": 1e-9, "seconds": 100.0, "stars": 0},
+        {"side": judge.OWN, "share": 1e-9, "seconds": 100.0, "stars": 0},
+        {"side": judge.NEW, "share": 1.0, "seconds": 1.0, "stars": 1},
+        {"side": judge.NEW, "share": 1.0, "seconds": 1.0, "stars": 1},
+    ])
+    assert all(x == x for x in (g, lo, hi))
+    assert judge._loot([{"share": 0.5, "seconds": -100.0, "stars": 0}] * 2, gap=10.0) == (-float("inf"), 0.0)
+    # Missing or non-finite gain in win record must not raise KeyError/OverflowError.
+    assert "waves" in words.learned(judge.FARM, {"knob": "waves", "value": 2}) or "2" in words.learned(judge.FARM, {"knob": "waves", "value": 2})
+    assert words.learned(judge.FARM, {"knob": "waves", "value": 2, "gain": float("inf")})
+    # Changing attack.archetype metadata must not reset the tuner setup.
+    assert "archetype" in knobs.UNRELATED

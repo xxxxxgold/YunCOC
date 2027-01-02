@@ -135,3 +135,12 @@ def test_a_castle_level_added_since_the_presets_were_saved_gets_the_one_below(tm
     path.write_text('[clan.donate_presets]\n9 = []\n14 = []\n15 = []\n')
     presets = load_config(path).clan.donate_presets
     assert presets["9"] == [] and presets["15"] == []
+
+
+def test_parse_entry_rejects_unicode_superscript_and_multi_zero():
+    from farmbot.castle import parse_entry
+
+    assert parse_entry("² Dragon") is None
+    assert parse_entry("00 Dragon") is None
+    assert parse_entry("000 Wizard") is None
+    assert parse_entry("2 Dragon") == ("Dragon", 2)

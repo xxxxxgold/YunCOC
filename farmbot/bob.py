@@ -73,12 +73,18 @@ def picks(village: Village | None) -> Picks | None:
     if p is None:
         return None
     buildings = [gamedata.BUILDINGS[BOB_CONTROL]]
-    if p.defense < DEFENSE_LEVEL:
+    rising = village.bb_rising
+    defense_done_soon = any(lvl + 1 >= DEFENSE_LEVEL for i in BB_DEFENSES for lvl, _ in rising.get(i, ()))
+    if p.defense < DEFENSE_LEVEL and not defense_done_soon:
         defenses = {i: lvl for i, lvl in village.bb_levels.items() if i in BB_DEFENSES}
         buildings += [gamedata.BUILDINGS[i] for i in _highest(defenses, DEFENSE_LEVEL)]
     research: list[str] = []
-    if p.troop < TROOP_LEVEL:
+    troop_done_soon = any(lvl + 1 >= TROOP_LEVEL for i, rs in rising.items()
+                          if i // 1_000_000 == 4 for lvl, _ in rs)
+    if p.troop < TROOP_LEVEL and not troop_done_soon:
         troops = {i: lvl for i, lvl in village.bb_levels.items() if i in gamedata.TROOPS and i // 1_000_000 == 4}
         research = [gamedata.TROOPS[i] for i in _highest(troops, TROOP_LEVEL)]
         buildings.append(gamedata.BUILDINGS[1000046])  # Star Laboratory
-    return Picks(tuple(dict.fromkeys(buildings)), tuple(dict.fromkeys(research)), p.heroes < HERO_TOTAL)
+    heroes_rising = sum(len(rs) for i, rs in rising.items() if i // 1_000_000 == 28)
+    return Picks(tuple(dict.fromkeys(buildings)), tuple(dict.fromkeys(research)),
+                 p.heroes + heroes_rising < HERO_TOTAL)

@@ -186,3 +186,19 @@ def test_the_best_tested_model_is_picked_when_none_is_set(monkeypatch):
     assert ai.pick_model("", "", in_battle=True) == "gemma3:4b"
     have[:] = ["alpha:1b", "qwen3-vl:2b"]  # (a smaller one of the same family isn't the tested one)
     assert ai.pick_model("", "") == "alpha:1b"
+
+
+def test_bad_port_and_non_ollama_json_shapes_raise_ai_error(monkeypatch):
+    with pytest.raises(ai.AIError):
+        ai.models("http://localhost:abc")
+    with pytest.raises(ai.AIError):
+        ai.models("http://localhost:99999")
+    monkeypatch.setattr(ai, "_call", lambda *a, **k: {"models": None})
+    with pytest.raises(ai.AIError, match="answer like Ollama"):
+        ai.models("http://127.0.0.1:11434")
+    monkeypatch.setattr(ai, "_call", lambda *a, **k: {"capabilities": 123})
+    ai._THINKERS.clear()
+    assert ai.thinks("http://127.0.0.1:11434", "m") is False
+    monkeypatch.setattr(ai, "_call", lambda *a, **k: {"message": "not-a-dict"})
+    with pytest.raises(ai.AIError, match="answer like Ollama"):
+        ai.chat("http://127.0.0.1:11434", "m", [], 5)

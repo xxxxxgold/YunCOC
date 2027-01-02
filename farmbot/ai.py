@@ -52,34 +52,39 @@ def _url(base: str, path: str) -> str:
     base = (base or "").strip().rstrip("/") or "http://localhost:11434"
     if "://" not in base:
         base = "http://" + base
-    parsed = urlparse(base)
+    try:
+        parsed = urlparse(base)
+        port = parsed.port
+    except ValueError as exc:
+        raise AIError("The Ollama address must be an http:// or https:// address") from exc
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise AIError("The Ollama address must be an http:// or https:// address")
     if (parsed.hostname or "").lower() == "localhost":
         # Windows tries ::1 first, where Ollama doesn't listen: every question waited 2 to 21 s for nothing
         # (live, 24 Dec), longer than a battle gives a plan or an order.
-        base = base.replace(parsed.netloc, "127.0.0.1" + (f":{parsed.port}" if parsed.port else ""), 1)
+        base = base.replace(parsed.netloc, "127.0.0.1" + (f":{port}" if port else ""), 1)
     return base + path
 
 
 def _call(base: str, path: str, body: dict | None, timeout: float) -> dict:
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(_url(base, path), data=data, headers={
-        "Content-Type": "application/json", "User-Agent": f"COCFARM/{__version__}"})
     try:
+        request = urllib.request.Request(_url(base, path), data=data, headers={
+            "Content-Type": "application/json", "User-Agent": f"COCFARM/{__version__}"})
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read(MAX_ANSWER + 1)
             if len(body) > MAX_ANSWER:
                 raise AIError(NOT_OLLAMA)
             answer = json.loads(body or b"{}")
     except urllib.error.HTTPError as exc:
-        try:
-            said = json.loads(exc.read(MAX_ANSWER + 1) or b"{}")
-        except ValueError:
-            said = {}
+        with exc:
+            try:
+                said = json.loads(exc.read(MAX_ANSWER + 1) or b"{}")
+            except (ValueError, OSError, http.client.HTTPException):
+                said = {}
         said = said.get("error", "") if isinstance(said, dict) else ""
         raise AIError(f"Ollama said: {said or exc.reason}") from None
-    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+    except (urllib.error.URLError, OSError) as exc:
         raise AIError("Ollama isn't answering: start it (the Ollama app), or check the address") from exc
     except (ValueError, http.client.HTTPException) as exc:  # (not JSON, or not even HTTP)
         raise AIError(NOT_OLLAMA) from exc
@@ -91,7 +96,10 @@ def _call(base: str, path: str, body: dict | None, timeout: float) -> dict:
 def models(base: str) -> list[str]:
     """The models Ollama has downloaded, e.g. ["gemma3:4b", "qwen3:8b"]."""
     answer = _call(base, "/api/tags", None, LIST_TIMEOUT)
-    return sorted(m.get("name", "") for m in answer.get("models", []) if m.get("name"))
+    raw = answer.get("models", [])
+    if not isinstance(raw, list):
+        raise AIError(NOT_OLLAMA)
+    return sorted(m["name"] for m in raw if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"])
 
 
 # The models that read settings best (tests/compare_sentences.py, right of 28
@@ -124,7 +132,8 @@ def thinks(base: str, model: str) -> bool:
     if key not in _THINKERS:
         try:
             shown = _call(base, "/api/show", {"model": model}, LIST_TIMEOUT)
-            _THINKERS[key] = "thinking" in (shown.get("capabilities") or [])
+            caps = shown.get("capabilities")
+            _THINKERS[key] = isinstance(caps, list) and "thinking" in caps
         except AIError:
             return False  # (not known: asked again next time)
     return _THINKERS[key]
@@ -150,7 +159,13 @@ def chat(base: str, model: str, messages: list[dict], timeout: float, json_answe
             raise
         log.info("%s: asking once more", exc)  # (Ollama starts the model anew by itself)
         answer = _call(base, "/api/chat", body, left)
-    text = ((answer.get("message") or {}).get("content") or "").strip()
+    msg = answer.get("message")
+    if not isinstance(msg, dict):
+        raise AIError(NOT_OLLAMA)
+    content = msg.get("content")
+    if content is not None and not isinstance(content, str):
+        raise AIError(NOT_OLLAMA)
+    text = (content or "").strip()
     if "</think>" in text:
         text = text.rsplit("</think>", 1)[1].strip()
     if not text:

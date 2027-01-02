@@ -76,7 +76,7 @@ KNOBS = (
 BY_NAME = {k.name: k for k in KNOBS}
 
 # Settings that change nothing in these battles, or only which battles are fought: changing one keeps what was learned.
-UNRELATED = {"recipe", "army", "army_name", "reward_first", "reward_second", "reward_final", "super_troops",
+UNRELATED = {"recipe", "army", "army_name", "archetype", "reward_first", "reward_second", "reward_final", "super_troops",
              "star_bonus", "star_focus", "star_spell_delay", "star_spell_depth", "star_lure_wait", "star_ground_lead",
              "league_bonus", "league_bonus_damage", "dark_run", "dark_lightning", "dark_leave",
              "end_when_full"}

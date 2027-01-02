@@ -38,3 +38,10 @@ def test_picks_go_to_what_is_left():
 def test_tasks_done_drop_out():
     p = bob.picks(_village(troop=18, defense=9, heroes=45, gear=2))
     assert p.buildings == ("B.O.B Control",) and p.research == () and p.heroes is False
+
+
+def test_picks_skips_tasks_already_rising_to_goal():
+    v = _village(troop=17, defense=8, heroes=44)
+    v.bb_rising = {1000056: [(8, 9999999999)], 4000036: [(17, 9999999999)], 28000003: [(22, 9999999999)]}
+    p = bob.picks(v)
+    assert p.buildings == ("B.O.B Control",) and p.research == () and p.heroes is False

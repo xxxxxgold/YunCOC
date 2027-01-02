@@ -24,6 +24,13 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **AI 请求容错、分享码兼容、攻击配置防清空、设置向导、B.O.B 与学习器边界加固**：
+  - `ai.py` 捕获非法端口/地址的 `ValueError`、`HTTPError.read()` 断流与 HTTPS `ssl.SSLError`（并关闭 `HTTPError` 响应流），并对非 Ollama 畸形 JSON 结构统一抛出 `AIError` 而非未捕获 `TypeError`/`AttributeError`。
+  - `sharing.py` 为 `applied()` 补齐 `_siege_out_of_main()` 与 `_upgrade_orders()` 旧版配置迁移并修复收件人已是 `auto` 模式时回退仍触发校验失败的缺陷；`read_code()` 拦截含非 ASCII 尾随聊天文本的原始 `ValueError` 并校验 `unpacker.eof` 完整性。
+  - `setups.py` 在写盘路径改为仅对 `FileNotFoundError`/损坏 JSON 回退空表，遇临时文件占用 `OSError` 直接上抛防止静默清空全部已保存配置；`_write()` 改用进程+线程隔离临时文件并清理失败残留；`attack_of()` 补齐深拷贝与 `Config.validate()` 校验。
+  - `assistant.py` 修复 `recommend()` 与 `check_conflicts()` 在纯主世界模式下误计 `builder.upgrade`、修复 `walls + fill` 生成自相冲突配置，并将 `busy_mode()` 优先级对齐运行时顺序（`close > pause > fill`）。
+  - `bob.py` 在 `picks()` 中计入 `village.bb_rising` 进行中升级，避免某防御/兵种/英雄已升向 9/18/45 级时重复安排冗余升级；`castle.py` 拒绝 Unicode 上标数字（如 `"²"`）崩溃与 `"00"` 零数量绕过。
+  - `tunerparts/judge.py` 补齐 `len < 2`、`time.mean() <= 0` 与 `expm1` 上溢防护；`tunerparts/words.py` 修复胜出记录省略极端 `gain` 时引发持续 `KeyError: 'gain'` 崩溃的问题；`tunerparts/knobs.py` 将纯展示元数据 `"archetype"` 纳入 `UNRELATED` 避免改标签重置学习进度；`zh_log_rules/village_clan.py` 补齐星空实验室忙碌中文日志翻译。
 - **桌面端截图/动画/多开面板并发与泄漏加固**：
   - `guiparts/pictures.py` 在 `_capture_screen()` 启动后台截屏线程前先深拷贝 `self.config` 与模板库快照，消除后台读取与主线程修改设置的竞态。
   - `guiparts/cards.py` 修复 `Roll.drop()` 在卡片展开/折叠动画中途被打断时未调用 `page.follow_end()` 与 `deleteLater()` 导致的 `QObject` 泄漏及页面滚动跟随卡死问题。

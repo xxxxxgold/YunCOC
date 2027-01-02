@@ -103,3 +103,26 @@ def test_its_window_shows_what_changes_and_apply_keeps_it(app, tmp_path, monkeyp
         assert snapshots.load(snapshots.path_for(window.config_path), "")  # History can undo it
     finally:
         window.close()
+
+
+def test_assistant_mode_aware_conflicts_walls_fill_and_busy_precedence():
+    cfg = Config()
+    cfg.bot.mode = "home"
+    cfg.upgrade.enabled = False
+    cfg.builder.upgrade = True
+    cfg.upgrade.wake_up = True
+    cfg.bot.read_village = True
+    assert any("upgrades are off" in title for _, title, _ in assistant.check_conflicts(cfg))
+
+    rec = assistant.changed(cfg, assistant.recommend(cfg, 12, goal="gold", include_builder=False, close_when_busy="close"))
+    assert rec.upgrade.enabled is True
+
+    walls_fill = assistant.changed(Config(), assistant.recommend(Config(), 12, goal="walls", close_when_busy="fill"))
+    assert walls_fill.walls.enabled is True and walls_fill.walls.only_when_full is True
+    assert not any("Walls spend" in title for _, title, _ in assistant.check_conflicts(walls_fill))
+
+    multi = Config()
+    multi.upgrade.fill_then_pause = True
+    multi.upgrade.pause_when_idle = True
+    multi.upgrade.wake_up = True
+    assert assistant.busy_mode(multi) == "close"

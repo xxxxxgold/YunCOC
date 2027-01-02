@@ -55,9 +55,11 @@ def _t(n: int) -> float:
 
 def _loot(rows: list[dict], gap: float) -> tuple[float, float]:
     """The log of the loot taken per second, and its variance."""
+    if len(rows) < 2:
+        return -np.inf, 0.0
     share = np.array([r["share"] + WIN_SHARE * bool(r.get("stars")) for r in rows], float)
     time = np.array([r["seconds"] for r in rows], float) + gap
-    if share.mean() <= 0:
+    if share.mean() <= 0 or time.mean() <= 0:
         return -np.inf, 0.0
     rate = share.mean() / time.mean()
     return float(np.log(rate)), float((share - rate * time).var(ddof=1) / len(rows) / share.mean() ** 2)
@@ -66,6 +68,8 @@ def _loot(rows: list[dict], gap: float) -> tuple[float, float]:
 def compare(kind: str, rows: list[dict]) -> tuple[float, float, float]:
     """The change's gain and its 90% interval, from ``rows`` of both sides."""
     own, new = ([r for r in rows if r["side"] == side] for side in (OWN, NEW))
+    if len(own) < 2 or len(new) < 2:
+        return (0.0, -1.0, 1.0) if kind == FARM else (0.0, -100.0, 100.0)
     if kind == FARM:
         gaps = [r["gap"] for r in rows if r.get("gap") is not None]
         gap = float(np.median(gaps)) if len(gaps) >= 5 else USUAL_GAP
@@ -73,7 +77,7 @@ def compare(kind: str, rows: list[dict]) -> tuple[float, float, float]:
         if not np.isfinite(a) or not np.isfinite(b):  # (a side that never took any loot: nothing to go by)
             return 0.0, -1.0, 1.0
         room = _t(min(len(own), len(new))) * np.sqrt(va + vb)
-        return tuple(float(np.expm1(v)) for v in (b - a, b - a - room, b - a + room))
+        return tuple(float(np.expm1(min(v, 700.0))) for v in (b - a, b - a - room, b - a + room))
     x, y = (np.array([r["damage"] for r in side], float) for side in (own, new))
     room = _t(min(len(x), len(y))) * np.sqrt(x.var(ddof=1) / len(x) + y.var(ddof=1) / len(y))
     gain = float(y.mean() - x.mean())
@@ -89,7 +93,9 @@ def verdict(kind: str, rows: list[dict], plan: int | None = None) -> Verdict | N
     """How the trial ends with ``rows`` in, or None: more battles to fight."""
     plan = plan or PLAN[kind]
     each = len(rows) // 2
-    if len(rows) % 2 or each not in (plan // 4, plan // 2, plan):
+    if each < 2 or len(rows) % 2 or each not in (plan // 4, plan // 2, plan):
+        return None
+    if sum(1 for r in rows if r["side"] == OWN) < 2 or sum(1 for r in rows if r["side"] == NEW) < 2:
         return None
     gain, low, high = compare(kind, rows)
     if each == plan:

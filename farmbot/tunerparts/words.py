@@ -49,12 +49,17 @@ def trying(kind: str, trial: dict) -> str:
 
 def learned(kind: str, win: dict) -> str:
     """A change that did better, in use now."""
+    import math
+
     what = _said(win["knob"], win["value"])
-    if kind == FARM:
-        gain = round(win["gain"] * 100)
-        return tr(f"Farming: {what} does better, about {gain}% more loot an hour. In use.")
-    gain = round(win["gain"])
-    return tr(f"Star Bonus battles: {what} does better, about {gain} more damage. In use.")
+    raw = win.get("gain")
+    if isinstance(raw, (int, float)) and math.isfinite(raw):
+        if kind == FARM:
+            gain = round(raw * 100)
+            return tr(f"Farming: {what} does better, about {gain}% more loot an hour. In use.")
+        gain = round(raw)
+        return tr(f"Star Bonus battles: {what} does better, about {gain} more damage. In use.")
+    return what
 
 
 def finished(kind: str, tried: int) -> str:

@@ -81,8 +81,11 @@ def recommend(config: Config, town_hall: int, goal: str = "balanced", include_bu
         desired.append(("attack.dark_run", th >= DARK_FROM, "Quick attacks on the dark elixir drills"
                         if th >= DARK_FROM else "Dark elixir comes with Town Hall 7"))
     elif goal == "walls":
+        only_full = close_when_busy == "fill"
         desired += [("walls.enabled", True, "Spends the loot on walls"),
-                    ("walls.only_when_full", False, "Walls as soon as there's loot for one")]
+                    ("walls.only_when_full", only_full,
+                     "Walls only get what the upgrades leave" if only_full
+                     else "Walls as soon as there's loot for one")]
     elif goal == "balanced":
         desired += [("upgrade.enabled", True, "Keeps your builders busy"),
                     ("walls.only_when_full", True, "Walls only get what the upgrades leave")]
@@ -101,7 +104,7 @@ def recommend(config: Config, town_hall: int, goal: str = "balanced", include_bu
         desired.append((path, key == close_when_busy, ""))  # (the window says it)
     if close_when_busy != "keep":
         desired.append(("bot.read_village", True, "Tells it when the upgrades are done"))
-        if goal != "balanced" and not (config.upgrade.enabled or config.builder.upgrade or include_builder):
+        if goal != "balanced" and not (config.upgrade.enabled or include_builder):
             desired.append(("upgrade.enabled", True, "Without upgrades there's nothing to close for"))
 
     return [(path, old, new, reason) for path, new, reason in desired if (old := get_path(config, path)) != new]
@@ -116,8 +119,8 @@ def changed(config: Config, changes: list[Change]) -> Config:
 
 
 def busy_mode(config: Config) -> str:
-    """Which of BUSY_MODES ``config`` has now."""
-    return next((key for key, path in BUSY_SETTINGS.items() if get_path(config, path)), "keep")
+    """Which of BUSY_MODES ``config`` has now (matching runtime precedence)."""
+    return next((key for key in ("close", "pause", "fill") if get_path(config, BUSY_SETTINGS[key])), "keep")
 
 
 def check_conflicts(config: Config, town_hall: int | None = None) -> list[Finding]:
@@ -128,7 +131,8 @@ def check_conflicts(config: Config, town_hall: int | None = None) -> list[Findin
     if closes and not config.bot.read_village:
         found.append(("warning", "Closing while every builder is busy needs the village data",
                       "Turn on Read the village data once a day, so COCFARM knows when the upgrades are done."))
-    if closes and not (u.enabled or config.builder.upgrade):
+    upgrades_on = (u.enabled and config.bot.mode != "builder") or (config.builder.upgrade and config.bot.mode != "home")
+    if closes and not upgrades_on:
         found.append(("warning", "It never closes: upgrades are off",
                       "Turn on upgrades, or pick Keep farming for when every builder is busy."))
     if config.walls.enabled and not config.walls.only_when_full and u.fill_then_pause:

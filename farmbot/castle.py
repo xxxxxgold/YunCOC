@@ -84,12 +84,13 @@ def parse_entry(entry: str) -> tuple[str, int | None] | None:
     """``"3 Valkyrie"`` → ``("Valkyrie", 3)``, ``"Valkyrie"`` → ``("Valkyrie",
     None)`` (as many as fit); ``None`` for an unknown unit."""
     count, _, name = entry.strip().partition(" ")
-    if not count.isdigit():
+    if not (count.isascii() and count.isdigit()):
         count, name = "", entry.strip()
     unit = _BY_LOWER.get(name.strip().lower())
-    if unit is None or count == "0":
+    n = int(count) if count else None
+    if unit is None or n == 0:
         return None
-    return unit.name, int(count) if count else None
+    return unit.name, n
 
 
 def preset(entries: list[str]) -> dict[str, int | None]:

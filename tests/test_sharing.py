@@ -190,3 +190,30 @@ def test_while_the_army_is_switched_off_codes_neither_carry_nor_load_it(monkeypa
     code = sharing.make_code(cfg, "attack")  # (made by a COCFARM with the army on)
     monkeypatch.setattr(army, "ENABLED", False)
     assert "army" not in sharing.read_code(code).settings["attack"]
+
+
+def test_old_upgrade_order_auto_fallback_non_ascii_and_truncated_zlib():
+    # Old share code missing newer upgrade.order entries + auto mode without stop_when_full on auto recipient
+    old_code = _code({
+        "part": "all", "name": "",
+        "settings": {
+            "bot": {"mode": "auto", "stop_when_full": []},
+            "upgrade": {"order": ["buildings", "heroes", "research"]},
+        },
+    })
+    recipient = Config()
+    recipient.bot.mode = "auto"
+    recipient.bot.stop_when_full = ["gold"]
+    out = sharing.applied(recipient, sharing.read_code(old_code))
+    assert out.bot.mode == "home"
+    assert "walls" in out.upgrade.order and "equipment" in out.upgrade.order
+
+    # Non-ASCII trailing chat text produces friendly ValueError, not raw base64 ValueError
+    with pytest.raises(ValueError, match="cut short or changed"):
+        sharing.read_code(old_code + "我的配置")
+
+    # Truncated zlib Adler-32 trailer fails eof check
+    packed = zlib.compress(b'{"part":"attack","name":"","settings":{}}')
+    trunc = sharing.PREFIX + base64.urlsafe_b64encode(packed[:-2]).decode("ascii").rstrip("=")
+    with pytest.raises(ValueError, match="cut short or changed"):
+        sharing.read_code(trunc)

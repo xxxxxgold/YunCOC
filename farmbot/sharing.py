@@ -23,7 +23,7 @@ import zlib
 from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any
 
-from farmbot.config import Config, _merge, _two_spell_choices
+from farmbot.config import Config, _merge, _siege_out_of_main, _two_spell_choices, _upgrade_orders
 
 log = logging.getLogger(__name__)
 
@@ -84,13 +84,20 @@ def read_code(text: str) -> Shared:
     if start < 0:
         raise ValueError("that isn't a COCFARM share code (it starts with COCFARM1:)")
     raw = text[start + len(PREFIX):]
+    if not raw.isascii():
+        raise ValueError("the code is cut short or changed: copy all of it again")
     try:
         packed = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
         unpacker = zlib.decompressobj()
         data = unpacker.decompress(packed, MAX_SIZE)
         if unpacker.unconsumed_tail:
             raise ValueError("the code is too big")
-        body = json.loads(data.decode("utf-8"))
+        tail = unpacker.flush()
+        if len(data) + len(tail) > MAX_SIZE:
+            raise ValueError("the code is too big")
+        if not unpacker.eof:
+            raise ValueError("the code is cut short or changed: copy all of it again")
+        body = json.loads((data + tail).decode("utf-8"))
     except RecursionError as exc:
         raise ValueError("the code is changed: it nests too deep") from exc
     except (binascii.Error, zlib.error, UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -185,7 +192,9 @@ def applied(config: Config, shared: Shared) -> Config:
     for section, values in shared.settings.items():
         _merge(getattr(new, section), values, f"{section}.")
     if new.bot.mode == "auto" and not new.bot.stop_when_full:
-        new.bot.mode = config.bot.mode  # (auto needs storages to watch)
+        new.bot.mode = config.bot.mode if config.bot.mode != "auto" else "home"  # (auto needs storages to watch)
     _two_spell_choices(new.attack)
+    _siege_out_of_main(new.clan)
+    _upgrade_orders(new)
     new.validate()
     return new

@@ -64,6 +64,7 @@ EXACT: dict[str, str] = {
     "Upgrades: the laboratory is free, but there's nothing left it can research: not waiting for it": "升级检查：实验室虽空闲但已无可研究项目，无需等待",
     "Upgrades: the pet house is busy": "升级检查：战宠小屋忙碌中",
     "Upgrades: the star laboratory is busy": "升级检查：星空实验室忙碌中",
+    "Upgrades: nothing can start (no builder to use, the star laboratory busy): the Build list stays shut": "升级检查：暂无可用建筑工人且星空实验室忙碌，不打开建造列表",
     "Upgrades: waiting to read how much the storages hold (from their \"Max\" box)": "升级检查：正在等待读取各资源库上限（从 Max 提示框获取）",
     "Walls: the Build list didn't open": "刷墙检查：未能打开建造列表",
     "Walls: the list stayed open; tapping the wall again": "刷墙：建造列表仍未收起，正在重新点击城墙",

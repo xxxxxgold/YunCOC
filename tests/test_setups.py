@@ -91,3 +91,30 @@ def test_the_window_saves_and_loads_a_setup(tmp_path):
 def test_a_setup_saved_with_a_spell_choice_since_dropped_loads_as_auto(old):
     assert setups.attack_of({"spells": old}).spells == "auto"
     assert setups.attack_of({"spells": "bat"}).spells == "bat"
+
+
+def test_save_propagates_read_oserror_and_attack_of_copies_and_validates(tmp_path, monkeypatch):
+    from pathlib import Path
+    from farmbot.config import AttackConfig
+
+    path = tmp_path / "attack_setups.json"
+    setups.save(path, "Keep", AttackConfig(waves=2))
+    real_read_text = Path.read_text
+
+    def fail_read(self, *a, **kw):
+        if self == path:
+            raise PermissionError("locked")
+        return real_read_text(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", fail_read)
+    with pytest.raises(PermissionError):
+        setups.save(path, "Other", AttackConfig(waves=3))
+    monkeypatch.setattr(Path, "read_text", real_read_text)
+    assert "Keep" in setups.load_all(path)  # existing setup not wiped
+
+    raw = {"sides": ["nw"], "waves": 2}
+    atk = setups.attack_of(raw)
+    atk.sides.append("ne")
+    assert raw["sides"] == ["nw"]  # deep-copied
+    with pytest.raises(ValueError):
+        setups.attack_of({"waves": 0})
