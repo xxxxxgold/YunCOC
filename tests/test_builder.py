@@ -546,3 +546,34 @@ def test_stage_reset_and_speed_up_scope_to_their_regions(make_game, monkeypatch)
     builder.attack(game, cfg)
     assert (T.BB_SPEED, builder._speed_region(game)) in seen_click
     assert builder._speed_region(game) is not None
+    assert (T.BB_RETURN_HOME, builder._return_home_region(game)) in seen_find
+    assert builder._return_home_region(game) is not None
+
+
+def test_empty_ability_batches_do_not_delay_live_cards(make_game, monkeypatch):
+    from conftest import blank_screen
+    from farmbot.config import BuilderConfig
+    from farmbot.game import T
+
+    game, _ = make_game(lambda d: blank_screen())
+    game.refresh()
+    slots = [builder.Slot(i, 81 + (i - 1) * 100) for i in range(1, 6)]
+    fired_at: list[tuple[list[int], float]] = []
+
+    def fake_fire(g, batch, cfg):
+        idxs = [s.index for s in batch]
+        fired_at.append((idxs, g.clock()))
+        return 1 if 5 in idxs else 0  # slots 1..4 already dead on stage 2; only slot 5 is alive
+
+    monkeypatch.setattr(builder, "start_battle", lambda g: None)
+    monkeypatch.setattr(builder, "deploy_stage", lambda g, c, first=False: (g.clock(), slots))
+    monkeypatch.setattr(builder, "_fire_abilities", fake_fire)
+    monkeypatch.setattr(builder, "stage_reset", lambda g: False)
+    monkeypatch.setattr(builder, "_finish", lambda g, s: builder.BattleResult(s))
+    monkeypatch.setattr(game, "has", lambda name: name == T.BB_RETURN_HOME)
+    monkeypatch.setattr(game, "find", lambda name, *a, **k: True if (name == T.BB_RETURN_HOME and game.clock() >= 8) else None)
+    cfg = BuilderConfig(use_hero=False, speed_up=False, troop_abilities=True, ability_batch=2, ability_delay=6.0)
+    builder.attack(game, cfg)
+    # Dead batches [1,2] and [3,4] returned 0, so live [5] fired on the same tick (~6s), not 18s later.
+    assert [b for b, _ in fired_at] == [[1, 2], [3, 4], [5]]
+    assert fired_at[-1][1] - fired_at[0][1] < 1.0

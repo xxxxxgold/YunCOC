@@ -39,10 +39,10 @@ from farmbot.tasks import village
 from farmbot.vision import Match, Vision
 # (What farmbot/builderparts holds, and what's imported here only for it, stays farmbot.tasks.builder.<name>:
 # tests, the bot and other tasks reach it there)
-from farmbot.builderparts.battle import (_banner_region, _later, _opponent_found, _rhythm_wait, _settle_home,
-                                         _speed_region, BANNER_AREA, BANNER_THRESHOLD, base_centre, BattleResult,
-                                         end_battle, end_reached, HOME_SETTLE, MAP, SEARCH_FOR, SPEED_AREA,
-                                         stage_reset, TIMING_SPREAD)
+from farmbot.builderparts.battle import (_banner_region, _later, _opponent_found, _return_home_region, _rhythm_wait,
+                                         _settle_home, _speed_region, BANNER_AREA, BANNER_THRESHOLD, base_centre,
+                                         BattleResult, end_battle, end_reached, HOME_SETTLE, MAP, RETURN_HOME_AREA,
+                                         SEARCH_FOR, SPEED_AREA, stage_reset, TIMING_SPREAD)
 from farmbot.builderparts.cards import (_fire_abilities, _tap_card, _toward, CARD_DETAIL, card_state, place_first,
                                         PLACE_STEP, PLACE_STEPS, ready_troops, Slot, slot_x, troop_count)
 from farmbot.builderparts.collecting import (_area_rect, _around, _by_the_dock, _cart_frames, _cart_open, _cart_tags,
@@ -896,7 +896,7 @@ def _cut_off(game: Game) -> bool:
         if look:
             game.wait(1.0, exact=True)
             game.refresh()
-        if not game.find(T.BB_BATTLE) or game.find(T.BB_RETURN_HOME):
+        if not game.find(T.BB_BATTLE) or game.find(T.BB_RETURN_HOME, region=_return_home_region(game)):
             break
     else:
         log.warning("Back in the builder base without a result screen (the game reloaded, a reconnect?); "
@@ -912,7 +912,7 @@ def _finish(game: Game, stages: int) -> BattleResult:
 
     result = BattleResult(stages, None if game.screen is None else game.screen.copy())
     look_at_result(game)
-    game.click(T.BB_RETURN_HOME)
+    game.click(T.BB_RETURN_HOME, region=_return_home_region(game))
     if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT):
         if getattr(game, "note_wanted", False):  # a Clan Games challenge's note (it shows a few seconds)
             from farmbot.tasks import clan_games
@@ -969,7 +969,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
             log.exception("Builder deployment stopped; waiting for the natural battle result")
             if on_deployment_error:
                 on_deployment_error()
-            if game.wait_for(T.BB_RETURN_HOME, timeout=cfg.battle_timeout + RESULT_GRACE, interval=RESULT_POLL):
+            if game.wait_for(T.BB_RETURN_HOME, timeout=cfg.battle_timeout + RESULT_GRACE, interval=RESULT_POLL,
+                             region=_return_home_region(game)):
                 _finish(game, stages + 1)
             raise
         stages += 1
@@ -987,10 +988,13 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         while game.clock() - started < cfg.battle_timeout:
             now = game.clock()
             if cfg.troop_abilities and batches and now >= next_batch:
-                batch = batches.pop(0)
-                log.debug("Troop abilities: cards %s", [s.index for s in batch])
-                _fire_abilities(game, batch, cfg)
-                next_batch = now + _later(game, cfg.ability_delay)
+                # Skip dead/empty batches immediately instead of sleeping ability_delay while live cards wait.
+                while batches:
+                    batch = batches.pop(0)
+                    log.debug("Troop abilities: cards %s", [s.index for s in batch])
+                    if _fire_abilities(game, batch, cfg) != 0:
+                        next_batch = now + _later(game, cfg.ability_delay)
+                        break
             screen = game.refresh()
             lit = result.battle_stars(screen)
             if lit is not None:
@@ -1023,7 +1027,7 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                     and game.click(T.BB_SPEED, region=_speed_region(game))):
                 sped_up = True
                 log.info("Battle speed: 4x")
-            if game.find(T.BB_RETURN_HOME):
+            if game.find(T.BB_RETURN_HOME, region=_return_home_region(game)):
                 log.info("Builder battle over after %d stage(s)", stages)
                 _hero_told(ability, hero_uses, most_charges)
                 return finish()
@@ -1053,14 +1057,14 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         if not new_stage:
             break
     # Time's up (or something unexpected): wait for the result, then go home.
-    if game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_GRACE, interval=RESULT_POLL):
+    if game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_GRACE, interval=RESULT_POLL, region=_return_home_region(game)):
         return finish()
     # Something covers it, or the battle hangs: a window closed, then the battle ended by hand.
     from farmbot.tasks.village import clear_popups
 
     clear_popups(game, rounds=2)
     game.refresh()
-    if game.find(T.BB_RETURN_HOME) or end_battle(game):
+    if game.find(T.BB_RETURN_HOME, region=_return_home_region(game)) or end_battle(game):
         return finish()
     if _cut_off(game):
         return BattleResult(stages)

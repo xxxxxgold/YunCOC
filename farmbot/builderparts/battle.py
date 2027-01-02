@@ -16,6 +16,7 @@ from farmbot.geometry import Rect
 MAP = np.array([(170, 468), (595, 140), (1020, 455), (600, 770)])
 BANNER_AREA = (0.20, 0.0, 0.60, 0.18)  # top-center countdown ("Battle starts in:" / "Battle ends in:")
 SPEED_AREA = (0.72, 0.20, 0.28, 0.70)  # right-side 1x/4x battle speed button
+RETURN_HOME_AREA = (0.30, 0.62, 0.40, 0.35)  # bottom-center "Return Home" button on the battle result screen
 
 
 def _area_box(game: Game, area: tuple[float, float, float, float]) -> Rect | None:
@@ -32,6 +33,10 @@ def _banner_region(game: Game) -> Rect | None:
 
 def _speed_region(game: Game) -> Rect | None:
     return _area_box(game, SPEED_AREA)
+
+
+def _return_home_region(game: Game) -> Rect | None:
+    return _area_box(game, RETURN_HOME_AREA)
 
 
 def base_centre(screen: np.ndarray) -> tuple[int, int]:
@@ -114,7 +119,7 @@ def end_battle(game: Game) -> bool:
     game.wait(SURRENDER_WAIT)
     if game.has(T.SURRENDER_OK):
         game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_TIMEOUT)
-    return game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_TIMEOUT) is not None
+    return game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_TIMEOUT, region=_return_home_region(game)) is not None
 
 
 HOME_SETTLE = 5.0  # s at most for the clouds to clear off the village after a battle

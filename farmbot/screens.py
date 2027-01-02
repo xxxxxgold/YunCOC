@@ -80,8 +80,10 @@ def _identify(game: Game, refresh: bool) -> Screen:
     from farmbot.geometry import Rect
 
     banner = builder._banner_region(game)
+    bb_return = builder._return_home_region(game)
     looks: list[tuple[str, Rect | None]] = [
-        (name, banner if name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS) else None)
+        (name, banner if name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
+         else bb_return if name == T.BB_RETURN_HOME else None)
         for name in COVERS
     ]
     size = getattr(game, "size", None)
@@ -107,7 +109,8 @@ def _identify(game: Game, refresh: bool) -> Screen:
         return Screen.REWARD
     if village.in_chest_room(game):  # (its window picture, or its Skip: the same in every room)
         return Screen.CHEST
-    if _seen(game, T.RETURN_HOME) or _seen(game, T.BB_RETURN_HOME):
+    if _seen(game, T.RETURN_HOME) or (game.has(T.BB_RETURN_HOME)
+                                      and game.find(T.BB_RETURN_HOME, region=bb_return) is not None):
         return Screen.RESULTS
     if (_seen(game, T.END_BATTLE)
             or any(game.has(name) and game.find(name, region=banner) is not None
@@ -229,7 +232,9 @@ def settle(game: Game, steps: int | None = None) -> Screen:
             if not village.open_event_chests(game):
                 game.wait(UNKNOWN_WAIT)
         elif screen is Screen.RESULTS:
-            if not (game.click(T.RETURN_HOME) or game.click(T.BB_RETURN_HOME)):
+            from farmbot.tasks import builder
+
+            if not (game.click(T.RETURN_HOME) or game.click(T.BB_RETURN_HOME, region=builder._return_home_region(game))):
                 game.wait(1)
             game.wait(3)
         elif screen is Screen.BATTLE:
