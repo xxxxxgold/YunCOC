@@ -352,11 +352,30 @@ def _close_army(game: Game) -> None:
     screens.settle(game)
 
 
+REQUEST_GREY_SAT = 15.0  # mean HSV saturation below which the Request button is greyed out (Clan Castle full)
+
+
+def _request_grey(game: Game, button) -> bool:
+    """True when the matched Request button is desaturated grey (disabled because the Clan Castle is full)."""
+    screen = getattr(game, "screen", None)
+    if screen is None or screen.ndim != 3:
+        return False
+    h, w = screen.shape[:2]
+    x0, x1 = max(button.x - button.w // 2, 0), min(button.x + button.w // 2, w)
+    y0, y1 = max(button.y - button.h // 2, 0), min(button.y + button.h // 2, h)
+    box = screen[y0:y1, x0:x1]
+    if box.size == 0:
+        return False
+    return float(cv2.cvtColor(box, cv2.COLOR_BGR2HSV)[:, :, 1].mean()) < REQUEST_GREY_SAT
+
+
 def _send_request(game: Game) -> bool:
     """Request (when free: on cooldown it shows a gem price and isn't the
-    button's picture) → Send."""
-    if not game.click(T.REQUEST, region=game.region(REQUEST_AREA)):
+    button's picture; when full it is desaturated grey) → Send."""
+    button = game.find(T.REQUEST, region=game.region(REQUEST_AREA))
+    if button is None or _request_grey(game, button):
         return False
+    game.tap_match(button)
     if game.click_when_visible(T.REQUEST_SEND, timeout=SEND_TIMEOUT):
         log.info("Requested Clan Castle troops")
         return True

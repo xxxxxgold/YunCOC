@@ -56,7 +56,7 @@ class Struck:
 def _template_score(game: Game, at: Point) -> float:
     """Best Air Defense template likeness near ``at`` on ``game.screen``."""
     screen = game.screen
-    if screen is None:
+    if screen is None or not game.has(T.AIR_DEFENSE):
         return 0.0
     x, y = at
     h, w = screen.shape[:2]
@@ -75,7 +75,7 @@ def _template_score(game: Game, at: Point) -> float:
 def _capture_baseline(game: Game, at: Point) -> _Baseline | None:
     """Capture pre-zap score and lower-core patch (excluding top HP bar area) if real texture exists."""
     screen = game.screen
-    if screen is None or screen.ndim < 2:
+    if screen is None or screen.ndim < 2 or not game.has(T.AIR_DEFENSE):
         return None
     pics = game.vision.library.get(T.AIR_DEFENSE)
     if not pics:
