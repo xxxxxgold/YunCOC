@@ -114,7 +114,11 @@ class BattleResult:
 def end_battle(game: Game) -> bool:
     """Press End Battle (and Okay, if it asks) and wait for the result.
     True once the result's Return Home shows."""
-    if not game.has(T.END_BATTLE) or not game.click(T.END_BATTLE):
+    from farmbot import screens
+
+    end_reg = screens.end_battle_region(game)
+    if not game.has(T.END_BATTLE) or not (game.click(T.END_BATTLE, region=end_reg) if end_reg is not None
+                                          else game.click(T.END_BATTLE)):
         return False
     game.wait(SURRENDER_WAIT)
     if game.has(T.SURRENDER_OK):

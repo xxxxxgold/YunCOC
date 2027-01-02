@@ -241,7 +241,10 @@ def _still_on(game: Game) -> bool:
             game.wait(1.0, exact=True)
         try:
             game.refresh()
-            if game.find(T.END_BATTLE):
+            from farmbot import screens
+
+            end_reg = screens.end_battle_region(game)
+            if (game.find(T.END_BATTLE, region=end_reg) if end_reg is not None else game.find(T.END_BATTLE)):
                 return True
             if game.find(T.RETURN_HOME):
                 return False

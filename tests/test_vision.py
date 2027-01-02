@@ -290,6 +290,44 @@ def test_masked_fft_matches_opencv_on_hits_and_flat_areas():
     assert crop_fft is not None and abs(float(crop_fft[40, 50]) - float(crop_cv[40, 50])) < 1e-3
 
 
+def test_masked_coarse_matches_full_on_all_four_shifts_and_flat_areas():
+    import cv2
+    import numpy as np
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(19)
+    # Smooth structured foreground so half-res self-correlation passes MASKED_COARSE_KEEPS (>=0.78).
+    ys, xs = np.mgrid[0:48, 0:48]
+    template = np.stack([
+        np.clip(80 + 120 * np.sin(xs / 6.0), 0, 255),
+        np.clip(110 + 100 * np.cos(ys / 7.0), 0, 255),
+        np.clip(90 + 90 * np.sin((xs + ys) / 8.0), 0, 255),
+    ], axis=-1).astype(np.uint8)
+    mask = np.zeros((48, 48), dtype=np.uint8)
+    mask[6:42, 6:42] = 255
+    mask[6:14, 6:14] = 0
+    coarse = V._masked_coarse_prep(template, mask)
+    assert isinstance(coarse, V._MaskedCoarse)
+    solid = mask > 0
+
+    for dy in (0, 1):
+        for dx in (0, 1):
+            screen = rng.integers(0, 255, (520, 620, 3), dtype=np.uint8)  # 322k px >= MASKED_COARSE_WORTH
+            screen[360:480, 400:520] = 128  # flat area must not produce false hits
+            y0, x0 = 140 + dy, 220 + dx
+            noisy = np.clip(template.astype(np.int16) + rng.integers(-10, 11, template.shape), 0, 255).astype(np.uint8)
+            screen[y0:y0 + 48, x0:x0 + 48][solid] = noisy[solid]
+            raw_hits = V._masked_coarse_hits(screen, template, mask, 0.90)
+            assert raw_hits is not None and any(abs(x - x0) <= 1 and abs(y - y0) <= 1 for _, x, y in raw_hits)
+            hits = V.match_template(screen, template, 0.90, mask=mask)
+            assert len(hits) == 1 and abs(hits[0].x - (x0 + 24)) <= 1 and abs(hits[0].y - (y0 + 24)) <= 1
+
+    # Non-binary mask skips coarse cleanly and falls back to OpenCV.
+    non_binary = mask.copy()
+    non_binary[20, 20] = 128
+    assert V._masked_coarse_prep(template, non_binary) is V._NO_MASKED_COARSE
+
+
 def test_passing_scale_deduplicates_identical_small_resizes(monkeypatch):
     import numpy as np
     from farmbot import vision as V

@@ -727,7 +727,8 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     list has closed), LOCKED if the game says it can't be upgraded yet,
     FAILED otherwise. Nothing is left open over the list, or being put down."""
     game.refresh()
-    list_close = game.find(T.CLOSE)
+    top = _list_top(game)
+    list_close = game.find(T.CLOSE, region=top) if top is not None else game.find(T.CLOSE)
     list_y = list_close.y if list_close else 0
     w, _ = game.size
     confirm = None
@@ -826,12 +827,17 @@ def place(game: Game) -> bool:
     return False
 
 
+def _list_top(game: Game) -> Rect | None:
+    """Top strip where the Build list's own close X sits (above LIST_TOP)."""
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        return Rect(0, 0, size[0], min(size[1], LIST_TOP + 60))
+    return None
+
+
 def list_shown(game: Game) -> bool:
     """Whether the list is open: its own X, top right (a window's X sits lower)."""
-    size = getattr(game, "size", None)
-    top = (Rect(0, 0, size[0], min(size[1], LIST_TOP + 60))
-           if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0 else None)
-    return any(m.y < LIST_TOP for m in game.find_all(T.CLOSE, region=top))
+    return any(m.y < LIST_TOP for m in game.find_all(T.CLOSE, region=_list_top(game)))
 
 
 def free_rows(game: Game, lst: BuildList = HOME) -> list[Match]:

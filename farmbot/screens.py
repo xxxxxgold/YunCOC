@@ -53,6 +53,23 @@ COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.EVENT_CHEST,
           T.RETURN_HOME, T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
 
 
+# End Battle / Surrender always sits in the bottom-left HUD band on both 4:3 and 16:9+ displays.
+END_BATTLE_AREA = (0.0, 0.48, 0.30, 0.48)
+
+
+def end_battle_region(game: Game):
+    """Bottom-left region where ``T.END_BATTLE`` sits (``None`` on stub games without ``size``)."""
+    from farmbot.geometry import Rect
+
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        x = int(w * END_BATTLE_AREA[0]) & ~1
+        y = int(h * END_BATTLE_AREA[1]) & ~1
+        return Rect(x, y, int(w * END_BATTLE_AREA[2]), int(h * END_BATTLE_AREA[3]))
+    return None
+
+
 def _seen(game: Game, name: str) -> bool:
     return game.has(name) and game.find(name) is not None
 
@@ -81,9 +98,11 @@ def _identify(game: Game, refresh: bool) -> Screen:
 
     banner = builder._banner_region(game)
     bb_return = builder._return_home_region(game)
+    end_reg = end_battle_region(game)
     looks: list[tuple[str, Rect | None]] = [
         (name, banner if name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
-         else bb_return if name == T.BB_RETURN_HOME else None)
+         else bb_return if name == T.BB_RETURN_HOME
+         else end_reg if name == T.END_BATTLE else None)
         for name in COVERS
     ]
     size = getattr(game, "size", None)
@@ -112,7 +131,7 @@ def _identify(game: Game, refresh: bool) -> Screen:
     if _seen(game, T.RETURN_HOME) or (game.has(T.BB_RETURN_HOME)
                                       and game.find(T.BB_RETURN_HOME, region=bb_return) is not None):
         return Screen.RESULTS
-    if (_seen(game, T.END_BATTLE)
+    if ((game.has(T.END_BATTLE) and (game.find(T.END_BATTLE, region=end_reg) if end_reg else game.find(T.END_BATTLE)) is not None)
             or any(game.has(name) and game.find(name, region=banner) is not None
                    for name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS))):
         return Screen.BATTLE

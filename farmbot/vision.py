@@ -149,12 +149,14 @@ def match_template(
     if area.shape[0] < th or area.shape[1] < tw:
         return []
     if mask is not None:
-        scores = _masked_scores(area, template, mask)
-        if scores is None:
-            scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
-            scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
-        ys, xs = np.where(scores >= threshold)
-        hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
+        hits = _masked_coarse_hits(area, template, mask, threshold)
+        if hits is None:
+            scores = _masked_scores(area, template, mask)
+            if scores is None:
+                scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+                scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
+            ys, xs = np.where(scores >= threshold)
+            hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
     else:
         hits = _coarse_hits(area, template, threshold, quarter)
     if hits is None:
@@ -382,6 +384,167 @@ def _masked_scores(area: np.ndarray, template: np.ndarray, mask: np.ndarray) -> 
     valid = var > prep.flat_var
     denom = np.sqrt(np.maximum(var, prep.flat_var)) * prep.t_norm
     return np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
+
+
+@dataclass(frozen=True)
+class _MaskedCoarse:
+    mask_ref: weakref.ReferenceType[np.ndarray]
+    half_tpl: np.ndarray
+    half_mask: np.ndarray
+    half_prep: _MaskedTemplate
+    grey_zt: np.ndarray
+    grey_mask: np.ndarray
+    grey_inv_n: np.float32
+    grey_norm: np.float32
+    grey_flat_var: np.float32
+    keep_rgb: float
+    keep_grey: float
+    contrast: float
+
+
+_NO_MASKED_COARSE = object()
+MASKED_COARSE_WORTH = FULL_WORTH  # px of screen where half-res masked prefiltering beats full-res FFT
+MASKED_COARSE_MIN_PX = 40  # eroded 3x3 interior foreground pixels required at half size
+MASKED_COARSE_KEEPS = 0.78  # worst 4-shift half-res self-correlation required to trust coarse pruning
+MASKED_COARSE_GREY_ONE_BY_ONE = 20  # grey spots checked one-by-one before running one half-res colour pass
+MASKED_COARSE_MAX_SPOTS = 30  # colour spots refined at full size before falling back to full-res FFT
+
+
+def _masked_patch_scores(patch: np.ndarray, prep: _MaskedTemplate) -> np.ndarray:
+    """Exact masked ``TM_CCOEFF_NORMED`` on a small BGR patch via ``TM_CCORR`` (faster than OpenCV's scalar mask loop)."""
+    p0, p1, p2 = [c.astype(np.float32) - np.float32(128.0) for c in cv2.split(patch)]
+    sq = p0 * p0 + p1 * p1 + p2 * p2
+    num = cv2.matchTemplate(p0, prep.zeroed[0], cv2.TM_CCORR)
+    num += cv2.matchTemplate(p1, prep.zeroed[1], cv2.TM_CCORR)
+    num += cv2.matchTemplate(p2, prep.zeroed[2], cv2.TM_CCORR)
+    var = cv2.matchTemplate(sq, prep.mask_f32, cv2.TM_CCORR)
+    for plane in (p0, p1, p2):
+        s = cv2.matchTemplate(plane, prep.mask_f32, cv2.TM_CCORR)
+        var -= (s * s) * prep.inv_n
+    valid = var > prep.flat_var
+    denom = np.sqrt(np.maximum(var, prep.flat_var)) * prep.t_norm
+    return np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
+
+
+def _masked_coarse_prep(template: np.ndarray, mask: np.ndarray) -> _MaskedCoarse | object:
+    """Half-size eroded-mask data for coarse-to-fine masked matching (cached per template+mask).
+    Using a 3x3 erosion of the binary mask guarantees every kept half-res pixel is 100% inside
+    the foreground for all 4 even/odd alignments, preventing background bleed across mask edges."""
+    def make() -> _MaskedCoarse | object:
+        if (template.ndim != 3 or template.shape[2] != 3 or mask.ndim != 2
+                or mask.shape != template.shape[:2] or mask.dtype != np.uint8
+                or ((mask != 0) & (mask != 255)).any()):
+            return _NO_MASKED_COARSE
+        th, tw = template.shape[:2]
+        hh, hw = th // 2, tw // 2
+        if hh * hw < MASKED_TPL_MIN or min(hh, hw) < 8:
+            return _NO_MASKED_COARSE
+        eroded = cv2.erode(mask, _KERNEL, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        hm = eroded[:2 * hh:2, :2 * hw:2]
+        n = float((hm == 255).sum())
+        if n < MASKED_COARSE_MIN_PX:
+            return _NO_MASKED_COARSE
+        htpl = _halved(template)
+        hprep = _masked_prep(htpl, hm)
+        if not isinstance(hprep, _MaskedTemplate):
+            return _NO_MASKED_COARSE
+        gtpl = cv2.cvtColor(htpl, cv2.COLOR_BGR2GRAY)
+        m3 = cv2.merge([hm, hm, hm])
+
+        def worst_shift(grey: bool) -> float:
+            worst = 1.0
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    canvas = np.zeros((th + 6, tw + 6, 3), np.uint8)
+                    canvas[2 + dy:2 + dy + th, 2 + dx:2 + dx + tw] = template
+                    small = _halved(canvas)
+                    if grey:
+                        small = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                    sc = cv2.matchTemplate(small, gtpl if grey else htpl, cv2.TM_CCOEFF_NORMED,
+                                           mask=hm if grey else m3)
+                    sc[~np.isfinite(sc)] = -1.0
+                    worst = min(worst, float(sc.max()))
+            return worst
+
+        keep_rgb = worst_shift(False)
+        if keep_rgb < MASKED_COARSE_KEEPS:
+            return _NO_MASKED_COARSE
+        keep_grey = worst_shift(True)
+        contrast = float(gtpl[hm > 0].std())
+        m = (hm > 0).astype(np.float32)
+        tp = gtpl.astype(np.float32) - np.float32(128.0)
+        zt = (tp - np.float32(float((tp * m).sum()) / n)) * m
+        norm_sq = float((zt * zt).sum())
+        t_norm = np.float32(math.sqrt(norm_sq)) if norm_sq > 1e-6 else np.float32(0.0)
+        return _MaskedCoarse(weakref.ref(mask), htpl, hm, hprep, zt, m,
+                             np.float32(1.0 / n), t_norm, np.float32(FLAT * n),
+                             keep_rgb, keep_grey, contrast)
+
+    entry = _keep_made(template, ("masked_coarse", id(mask), mask.shape), make)
+    if isinstance(entry, _MaskedCoarse) and entry.mask_ref() is not mask:
+        entry = make()
+    return entry
+
+
+def _masked_coarse_hits(area: np.ndarray, template: np.ndarray, mask: np.ndarray,
+                        threshold: float) -> list[tuple[float, int, int]] | None:
+    """Coarse-to-fine exact masked matches on large BGR areas (2-11x faster on misses);
+    returns ``None`` when full-res matching should run instead."""
+    if (area.shape[0] * area.shape[1] < MASKED_COARSE_WORTH or area.ndim != 3 or area.shape[2] != 3
+            or min(area.shape[:2]) < 2 * min(template.shape[:2])):
+        return None
+    coarse = _masked_coarse_prep(template, mask)
+    if not isinstance(coarse, _MaskedCoarse):
+        return None
+    full_prep = _masked_prep(template, mask)
+    if not isinstance(full_prep, _MaskedTemplate):
+        return None
+    th, tw = template.shape[:2]
+    hh, hw = coarse.half_tpl.shape[:2]
+    small, grey, _ = _half(area)
+    rgb_bar = min(threshold - COARSE_DROP, threshold * coarse.keep_rgb - 0.10)
+    spots: list[tuple[int, int]] | None = None
+    if (coarse.contrast >= GREY_MIN_CONTRAST and coarse.keep_grey >= MASKED_COARSE_KEEPS
+            and coarse.grey_norm > 0 and grey is not small):
+        grey_bar = min(rgb_bar - GREY_DROP, threshold * coarse.keep_grey - 0.12)
+        gp = grey._made()[0]
+        num = cv2.matchTemplate(gp, coarse.grey_zt, cv2.TM_CCORR)
+        var = cv2.matchTemplate(grey._squares, coarse.grey_mask, cv2.TM_CCORR)
+        s = cv2.matchTemplate(gp, coarse.grey_mask, cv2.TM_CCORR)
+        var -= (s * s) * coarse.grey_inv_n
+        valid = var > coarse.grey_flat_var
+        denom = np.sqrt(np.maximum(var, coarse.grey_flat_var)) * coarse.grey_norm
+        sc = np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
+        ys, xs = np.nonzero((sc >= grey_bar) & (sc == cv2.dilate(sc, _KERNEL)))
+        if len(xs) <= MASKED_COARSE_GREY_ONE_BY_ONE:
+            found_half = set()
+            for gx, gy in zip(xs.tolist(), ys.tolist()):
+                x0, y0 = max(gx - 1, 0), max(gy - 1, 0)
+                patch = small.image[y0:gy + 2 + hh, x0:gx + 2 + hw]
+                rs = _masked_patch_scores(patch, coarse.half_prep)
+                _, best, _, (bx, by) = cv2.minMaxLoc(rs)
+                if best >= rgb_bar:
+                    found_half.add((x0 + bx, y0 + by))
+            spots = sorted(found_half)
+    if spots is None:
+        sc = _masked_scores(small.image, coarse.half_tpl, coarse.half_mask)
+        if sc is None:
+            return None
+        ys, xs = np.nonzero((sc >= rgb_bar) & (sc == cv2.dilate(sc, _KERNEL)))
+        spots = list(zip(xs.tolist(), ys.tolist()))
+    if len(spots) > MASKED_COARSE_MAX_SPOTS:
+        return None
+    if not spots:
+        return []
+    found: dict[tuple[int, int], float] = {}
+    h, w = area.shape[:2]
+    for sx, sy in spots:
+        x0, y0 = max(2 * sx - COARSE_PAD, 0), max(2 * sy - COARSE_PAD, 0)
+        x1, y1 = min(2 * sx + COARSE_PAD + 2 + tw, w), min(2 * sy + COARSE_PAD + 2 + th, h)
+        rs = _masked_patch_scores(area[y0:y1, x0:x1], full_prep)
+        for y, x in zip(*np.nonzero(rs >= threshold)):
+            found[(x0 + int(x), y0 + int(y))] = float(rs[y, x])
+    return [(score, x, y) for (x, y), score in found.items()]
 
 
 def _places(level: _Level, picture: np.ndarray, zeroed: _Zeroed, bar: float, kernel: np.ndarray,
@@ -766,11 +929,10 @@ class Vision:
             found = [self._find_picture(screen, tname, image, threshold, region) for tname, image in pictures]
         else:
             mask_of = getattr(self.library, "mask", lambda _: None)
-            has_mask = [mask_of(tname) is not None for tname, _ in pictures]
-            if any(has_mask):
-                _full_level(area)  # (once, for all of them)
-            if not all(has_mask):
-                _half(area)  # (once, for all of them)
+            _half(area)  # (once, for both unmasked and coarse-to-fine masked pictures)
+            if any((m := mask_of(tname)) is not None and _masked_coarse_prep(img, m) is _NO_MASKED_COARSE
+                   for tname, img in pictures):
+                _full_level(area)  # (only when at least one masked picture skips coarse)
             found = list(picture_pool().map(
                 lambda p: self._find_picture(screen, p[0], p[1], threshold, region), pictures))
         return sorted((m for hits in found for m in hits), key=lambda m: -m.score)

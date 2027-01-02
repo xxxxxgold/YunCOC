@@ -100,7 +100,10 @@ def into_battle(game: Game, timeout: float, who: str) -> bool:
 
             attack_despite_obstructed_layout(game)
             continue
-        if game.find(T.END_BATTLE):
+        from farmbot import screens
+
+        end_reg = screens.end_battle_region(game)
+        if (game.find(T.END_BATTLE, region=end_reg) if end_reg is not None else game.find(T.END_BATTLE)):
             return True
         if lost and game.find(T.BATTLE):  # (last: the village shows behind a ranked battle's windows)
             log.info("%s: the game came back in the village after the lost connection", who)

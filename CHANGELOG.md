@@ -10,7 +10,8 @@
 - **夜世界与主世界全链路视觉与计算提速**：
   - `zoom_out(quick=True)` 识别 `>=1%` 的比例缩小（`QUICK_ZOOM_RATIO = 0.99`），避免第二阶段轻度缩放画面重复双轮捏合；主世界满库且无工坊活动建筑时跳过 5 秒冗余缩放；收敛夜世界 `builder/speed_1x`、建造列表 `list_shown()` 顶部条、部落聊天 `buttons/donate` 与搜鱼 `buttons/next` 检索区域，在 `clear_popups()` 补齐 `buttons/new_content` 并行预取，并消除 `search.storage_max()` 每次读取多余的 2 次截屏（夜世界单轮视觉耗时由 `9.8s` 降至 `3.6s`）。
   - `armybar.is_spent()` 与 `armybar.find_cards()` 改为局部裁剪后再转 HSV（实测分别提速约 `64×` 与 `18×`）；`result.stars()` 取消全帧 HSV 转换；`deployzone.detect()`、`deploy_edges` 与 `DeployPoints.redraw()` 复用单次 `hsv`/`open_ground`/Sobel `texture()` 避免跨边重复计算。
-  - 消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
+  - `vision.py` 为带 Alpha 掩码的模板新增 3×3 腐蚀半分辨率粗精匹配（含 4 相位自检与 FFT 局部精炼，全屏未命中提速 `2.2×`–`11.5×`，如 `craft/station` `8.6×`、`grove-a` `11.5×`、`chest_tap` `9.6×`），并免除多掩码文件夹在粗搜已完结时无谓构建 17MB 全分辨率层。
+  - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、战斗开局/结束/点位与夜世界撤退）及 `build_list.upgrade_row()` 顶栏 `T.CLOSE` 区域；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
 - **部落援兵状态识别与多农场并发安全**：修复部落城堡已满且要兵按钮置灰时 `clan.request_troops()` 仍额外刷屏并误报“按钮空闲但未发出”的问题（现直接识别满仓并记录中文日志）；将 `capital.py`（`results`/`_scenery`/`_counts`/`capital_problem`）与 `clangamesparts/board.py`（`_scroll`）的共享可变全局状态改为线程隔离，避免多农场并发串扰。

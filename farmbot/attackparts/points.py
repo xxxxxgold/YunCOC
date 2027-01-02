@@ -37,8 +37,12 @@ def button_row_top(game: Game) -> int | None:
     """Top of the row of battle buttons (End Battle, Boost Army, Boost
     Heroes, Next): taps at or below it could press one of them, so no troop
     is dropped there. ``None`` if neither End Battle nor Next is seen."""
-    tops = [m.y - m.h // 2 for name in (T.END_BATTLE, T.NEXT) if game.has(name)
-            for m in game.find_all(name)[:1]]
+    from farmbot import screens
+    from farmbot.tasks import search
+
+    regions = {T.END_BATTLE: screens.end_battle_region(game), T.NEXT: search._next_region(game)}
+    tops = [m.y - m.h // 2 for name, reg in regions.items() if game.has(name)
+            for m in (game.find_all(name, region=reg) if reg is not None else game.find_all(name))[:1]]
     width = game.screen.shape[1] if game.screen is not None else STANDARD_WIDTH
     return round(min(tops) - scaled(BUTTON_ROW_MARGIN, width)) if tops else None
 
