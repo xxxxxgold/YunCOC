@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from farmbot import diag, human
+from farmbot import diag, human, instances
 from farmbot.game import Stopped, T
 from farmbot.tasks import browse
 
@@ -83,6 +83,11 @@ class RestsMixin:
             self._look_at = game.clock() + game.rng.uniform(*IDLE_LOOK)
         check_at = game.clock() + IDLE_CHECK
         while not self.pause_event.is_set() and game.clock() < end:
+            if getattr(self, "play_next", None):
+                return
+            reread = getattr(self, "reread_switch_list", None)
+            if reread is not None and reread.is_set():
+                return
             if self._break_now():
                 self.take_break()
                 return
@@ -90,6 +95,12 @@ class RestsMixin:
                 check_at = game.clock() + IDLE_CHECK
                 if self.pause_reason():
                     return  # (the round loop says why)
+                if getattr(self, "_busy_until", None) and self._switching():
+                    now_ts = self._now().timestamp()
+                    if any(t <= now_ts and name != self._account and name not in self._full_accounts
+                           and not instances.account_taken(name)
+                           for name, t in self._busy_until.items()):
+                        return
             if acts and game.clock() >= self._look_at and end - game.clock() > 5:
                 self._look_at = game.clock() + game.rng.uniform(*IDLE_LOOK)
                 if not self._idle_look():

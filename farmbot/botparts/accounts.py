@@ -443,7 +443,9 @@ class AccountsMixin:
         if not self._switching():
             return at
         now = self._now().timestamp()
-        others = [t for name, t in self._busy_until.items() if name != self._account and t > now]
+        others = [t for name, t in self._busy_until.items()
+                  if name != self._account and name not in self._full_accounts
+                  and not instances.account_taken(name) and t > now]
         return min([at, *others])
 
     def _switch_when_full(self, reason: str = "full") -> bool:
@@ -664,7 +666,8 @@ class AccountsMixin:
         now = self._now().timestamp()
         due = sorted((t, name) for name, t in self._busy_until.items() if t <= now)
         for _, name in due:
-            del self._busy_until[name]
+            if name == self._account or name in self._full_accounts:
+                self._busy_until.pop(name, None)
         fights = {name for t, name in due if self._wake_reason(t)}  # (back for the clan war, its builders still busy)
         due = [name for _, name in due if name != self._account and name not in self._full_accounts
                and not instances.account_taken(name)]
@@ -675,7 +678,9 @@ class AccountsMixin:
                       else (f"{want}'s upgrade is done", f"{want}'s builder is free"))
         log.info("Switch accounts: %s: going back to it", why)
         if not self._switch_to(want, f"{shown}: switching accounts"):
+            self._busy_until[want] = now + 300  # retry later instead of spinning or dropping forever
             return False
+        self._busy_until.pop(want, None)
         self.notifier.send("Switching accounts", f"{why}. Now farming {self._account}.",
                            "on_storage_full", "info", attacks=self.attacks, loot=self.gained)
         return True

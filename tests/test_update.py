@@ -273,3 +273,56 @@ def test_a_restart_waits_for_cocfarm_to_close_then_opens_it_as_it_was(monkeypatc
     commands = []
     update.restart(launch=commands.append)
     assert commands and commands[0][0] == "powershell.exe"
+
+
+def test_download_clears_part_on_416_and_oversize_and_unpack_caps_size(monkeypatch, tmp_path):
+    import hashlib
+    import io
+    import urllib.error
+
+    monkeypatch.setattr(update.time, "sleep", lambda _: None)
+    payload = b"hello-yuncoc-update"
+    sha = hashlib.sha256(payload).hexdigest()
+    target = tmp_path / "pkg.zip"
+    part = target.with_suffix(".part")
+    part.write_bytes(b"stale-longer-or-bad-part")
+
+    class _Resp(io.BytesIO):
+        status = 200
+        headers = {"Content-Length": str(len(payload))}
+        def geturl(self):
+            return "https://github.com/xxxxxgold/YunCOC/releases/download/v1.18.0/YunCOC-windows.zip"
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            self.close()
+
+    attempts = []
+
+    def opener(url, headers):
+        attempts.append(dict(headers))
+        if len(attempts) == 1:
+            raise urllib.error.HTTPError(url, 416, "Range Not Satisfiable", {}, None)
+        return _Resp(payload)
+
+    out = update._download("https://github.com/xxxxxgold/YunCOC/releases/download/v1.18.0/YunCOC-windows.zip",
+                           len(payload), sha, target, None, None, opener)
+    assert out == target and target.read_bytes() == payload
+    assert "Range" not in attempts[1]  # stale .part was unlinked after HTTP 416
+
+    # Oversized stream deletes .part cleanly instead of leaving it wedged.
+    bad_target = tmp_path / "over.zip"
+    bad_part = bad_target.with_suffix(".part")
+    with pytest.raises(update.UpdateError, match="bigger than"):
+        update._fetch("https://github.com/xxxxxgold/YunCOC/releases/download/v1.18.0/YunCOC-windows.zip",
+                      0, bad_part, None, None, lambda u, h: _Resp(b"x" * 20), limit=10)
+    assert not bad_part.exists()
+
+    # unpack rejects zip whose total uncompressed size exceeds MAX_DOWNLOAD.
+    zpath = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(f"YunCOC/{update.EXE}", b"0" * 500)
+    monkeypatch.setattr(update, "MAX_DOWNLOAD", 100)
+    with pytest.raises(update.UpdateError, match="bigger than"):
+        update.unpack(zpath, tmp_path)
+    assert "$tplBackedUp" in update.INSTALLER

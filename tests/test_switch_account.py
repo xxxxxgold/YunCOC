@@ -911,3 +911,30 @@ def test_every_account_gets_its_turn_though_two_ids_read_the_same(make_game, mon
     bot._supercell_ids.link("conveyor", "Ava")
     bot._switch_when_full()
     assert tapped[0] is not None and tapped[0].names("Max")
+
+
+def test_multiple_due_accounts_keep_remaining_wakeups_and_idle_rest_breaks(make_game, monkeypatch):
+    from datetime import timedelta
+
+    bot, tried, clock, sent, *_ = _busy_bot(make_game, monkeypatch, ["Ava", "Max", "Kit"])
+    t = clock["now"].timestamp()
+    assert bot._close_or_pause_until(t + 60) and bot._account == "Max"
+    bot._busy_until["Kit"] = t + 120
+    clock["now"] += timedelta(minutes=5)
+    assert bot._switch_back_when_free() is True
+    assert bot._account == "Ava"
+    assert "Ava" not in bot._busy_until and "Kit" in bot._busy_until  # second due account preserved
+
+    # _first_free ignores full or taken accounts.
+    now_t = clock["now"].timestamp()
+    bot._full_accounts.add("FullAcc")
+    monkeypatch.setattr(instances, "account_taken", lambda name: name == "TakenAcc")
+    bot._busy_until = {"FullAcc": now_t + 60, "TakenAcc": now_t + 120, "Kit": now_t + 300}
+    assert bot._first_free(now_t + 600) == now_t + 300
+
+    # _idle_rest breaks immediately on play_next instead of waiting 600s.
+    waited = []
+    bot.game.wait = lambda s, exact=False: waited.append(s)
+    bot.play_next = ["Kit"]
+    bot._idle_rest(600.0)
+    assert waited == []

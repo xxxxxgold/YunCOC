@@ -312,6 +312,8 @@ def _download(url: str, size: int, sha256: str, path: Path, progress, cancel, op
             _fetch(url, size, part, progress, cancel, opener or _open, limit)
             break
         except (OSError, urllib.error.URLError) as exc:  # a dropped connection: carry on from where it stopped
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 416:
+                part.unlink(missing_ok=True)
             if attempt == 3 or (cancel and cancel.is_set()):
                 raise UpdateError(f"The download kept failing ({exc}). Try again later.") from exc
             log.info("Update download interrupted (%s): resuming", exc)
@@ -354,6 +356,8 @@ def _fetch(url: str, size: int, part: Path, progress, cancel, open_, limit: int 
                 out.write(chunk)
                 done += len(chunk)
                 if done > limit:
+                    out.close()
+                    part.unlink(missing_ok=True)
                     raise UpdateError("The download is bigger than the release says it is; stopping there.")
                 if progress:
                     progress(done, total)
@@ -469,10 +473,11 @@ def _stage_changes(release: Release, app: Path, folder: Path, progress, cancel, 
             out.parent.mkdir(parents=True, exist_ok=True)
             if entry in changed:
                 with archives[name].open(path) as src, out.open("wb") as dst:
-                    _copy_at_most(src, dst, size)
+                    written, got_sha = _copy_at_most(src, dst, size)
             else:
-                shutil.copy2(app / path, out)
-            if not (out.stat().st_size == size and _sha256(out) == sha256):
+                with (app / path).open("rb") as src, out.open("wb") as dst:
+                    written, got_sha = _copy_at_most(src, dst, size)
+            if not (written == size and got_sha == sha256):
                 raise UpdateError(f"{path} in the download isn't the release's.")
     return staged
 
@@ -485,13 +490,16 @@ def _same(path: Path, size: int, sha256: str) -> bool:
         return False
 
 
-def _copy_at_most(src, dst, size: int) -> None:
+def _copy_at_most(src, dst, size: int) -> tuple[int, str]:
     written = 0
+    digest = hashlib.sha256()
     for chunk in iter(lambda: src.read(CHUNK), b""):
         written += len(chunk)
         if written > size:
             raise UpdateError("A file in the download is bigger than the release says.")
+        digest.update(chunk)
         dst.write(chunk)
+    return written, digest.hexdigest()
 
 
 def _safe_path(path: str) -> bool:
@@ -530,14 +538,21 @@ def _read_listing(listing: Path, release: Release) -> list[tuple[str, int, str, 
 def unpack(zip_path: Path, folder: Path | None = None) -> Path:
     """Extract the zip into ``folder/new`` and return its YunCOC folder."""
     target = (folder or WORK) / "new"
-    shutil.rmtree(target, ignore_errors=True)
+    if target.exists():
+        shutil.rmtree(target)
     try:
         with zipfile.ZipFile(zip_path) as archive:
-            names = archive.namelist()
-            for name in names:
+            infos = archive.infolist()
+            names = [info.filename for info in infos]
+            total_size = 0
+            for info in infos:
+                name = info.filename
                 parts = Path(name).parts
                 if not parts or parts[0] != "YunCOC" or ".." in parts or Path(name).is_absolute() or ":" in name:
                     raise UpdateError(f"The download has an unexpected file in it ({name}).")
+                total_size += info.file_size
+                if total_size > MAX_DOWNLOAD:
+                    raise UpdateError("The extracted update is bigger than an update can be.")
             if f"YunCOC/{EXE}" not in names:
                 raise UpdateError(f"The download doesn't contain {EXE}.")
             archive.extractall(target)
@@ -565,10 +580,15 @@ try { Wait-Process -Id $ParentId -Timeout 120 -ErrorAction Stop } catch {}
 Start-Sleep -Milliseconds 500
 if (Test-Path $old) { Remove-Item $old -Recurse -Force }
 New-Item -ItemType Directory $old | Out-Null
-$moved = @(); $placed = @()
+$moved = @(); $placed = @(); $tplBackedUp = $false
 function Undo {
     foreach ($name in $placed) { $path = Join-Path $App $name; Retry { if (Test-Path $path) { Remove-Item $path -Recurse -Force } } }
     foreach ($name in $moved) { Retry { Move-Item (Join-Path $old $name) (Join-Path $App $name) -Force } }
+    if ($tplBackedUp) {
+        $dstTpl = Join-Path $App "templates"
+        $oldTpl = Join-Path $old "templates"
+        Retry { if (Test-Path $dstTpl) { Remove-Item $dstTpl -Recurse -Force }; Move-Item $oldTpl $dstTpl -Force }
+    }
 }
 $swapped = $false
 try {
@@ -578,9 +598,18 @@ try {
         if (Test-Path $target) { Retry { Move-Item $target $old }; $moved += $item.Name }
         Retry { Move-Item $item.FullName $target }; $placed += $item.Name
     }
-    # Shipped pictures are refreshed; pictures you added stay.
+    # Shipped pictures are refreshed; pictures you added stay (previous templates backed up for rollback).
     $pictures = Join-Path $New "templates"
-    if (Test-Path $pictures) { Copy-Item (Join-Path $pictures "*") (Join-Path $App "templates") -Recurse -Force }
+    if (Test-Path $pictures) {
+        $dstTpl = Join-Path $App "templates"
+        if (Test-Path $dstTpl) {
+            Retry { Copy-Item $dstTpl (Join-Path $old "templates") -Recurse -Force }
+            $tplBackedUp = $true
+        } else {
+            New-Item -ItemType Directory $dstTpl | Out-Null
+        }
+        Copy-Item (Join-Path $pictures "*") $dstTpl -Recurse -Force
+    }
     Say "Updated"
     $swapped = $true
 } catch {

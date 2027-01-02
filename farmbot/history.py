@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -486,6 +487,7 @@ def totals_path(path: str | Path) -> Path:
 
 _BOOKS: dict[Path, tuple[tuple, Book, _Start]] = {}  # books read, by log: (its size, time changed and the day, the
 # book, what the log was then)
+_BOOKS_LOCK = threading.Lock()
 
 
 @dataclass
@@ -507,14 +509,15 @@ def book(path: str | Path, today: date | None = None) -> Book:
     except OSError:
         return Book(since=since)
     key = (stat.st_size, stat.st_mtime_ns, since)
-    known = _BOOKS.get(path)
-    if known is None or known[0] != key:
-        if not path.is_file():
-            return Book(since=since)
-        header, start, data = _open(path)
-        added = _add_to(known[1], known[2], data) if known is not None and known[1].since == since else None
-        known = _BOOKS[path] = (key, *(added or _read_book(path, since, header, start, data)))
-    return known[1]
+    with _BOOKS_LOCK:
+        known = _BOOKS.get(path)
+        if known is None or known[0] != key:
+            if not path.is_file():
+                return Book(since=since)
+            header, start, data = _open(path)
+            added = _add_to(known[1], known[2], data) if known is not None and known[1].since == since else None
+            known = _BOOKS[path] = (key, *(added or _read_book(path, since, header, start, data)))
+        return known[1]
 
 
 def _add_to(book: Book, was: _Start, data: bytes) -> tuple[Book, _Start] | None:

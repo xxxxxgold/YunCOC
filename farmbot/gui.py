@@ -1351,6 +1351,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._app_filter = False  # the hub's: its filter of every event in COCFARM is on
         self._stop_when_paused = False  # switched off: stops at the next safe point
         self._profile_cache: dict[int, tuple[float, ProfilesConfig]] = {}
+        self._profile_cache_lock = threading.Lock()
         self.config_path = Path(config_path)
         if farm == 1:  # the other farms' folders are beside its file
             instances.ROOT = self.config_path.resolve().parent
@@ -2484,11 +2485,12 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         path = instances.config_path(n)
         try:
             stamp = path.stat().st_mtime
-            cached = self._profile_cache.get(n)
-            if cached is None or cached[0] != stamp:
-                cached = (stamp, load_config(path).profiles)
-                self._profile_cache[n] = cached
-            return cached[1]
+            with self._profile_cache_lock:
+                cached = self._profile_cache.get(n)
+                if cached is None or cached[0] != stamp:
+                    cached = (stamp, load_config(path).profiles)
+                    self._profile_cache[n] = cached
+                return cached[1]
         except (OSError, ValueError):
             return ProfilesConfig()
 
