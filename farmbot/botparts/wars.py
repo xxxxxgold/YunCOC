@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from farmbot import diag, instances, playmodes, screens, setups, strategies
 from farmbot.botparts import schedule
@@ -34,7 +35,7 @@ def raid_report(results: list[tuple[str, int | None, int | None]]) -> str:
     """One line a raid: "Wizard Valley: 27% → 81% (+54)", "?" where unread."""
     pct = lambda v: "?" if v is None else f"{v}%"  # noqa: E731
     return "\n".join(f"{name}: {pct(before)} → {pct(after)}"
-                     + ("" if before is None or after is None else f" (+{after - before})")
+                     + ("" if before is None or after is None else f" ({after - before:+d})")
                      for name, before, after in results)
 
 
@@ -161,6 +162,12 @@ class WarsMixin:
             log.info("%s: fought with \"%s\" (train: %s)", who, chosen.name, chosen.army)
             return replace(base, attack=strategies.applied(base.attack, chosen))
         data = setups.load_all(instances.resolve(self.config, setups.FILE)).get(choice)
+        if data is None:
+            home = getattr(self.config, "home", None)
+            if home is not None:
+                hp = Path(home).resolve()
+                if hp.parent.name == "instances":
+                    data = setups.load_all(hp.parent.parent / setups.FILE).get(choice)
         if data is None:
             log.warning("%s: no attack setup \"%s\" is saved: fought with the Home village → Attacking settings",
                         who, choice, extra=attacking)

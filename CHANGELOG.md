@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **账号管理面板缓存、多语言校验与夜世界唤醒读取提速**：
+  - `accounts.py` 为 `SupercellIds`、`PlayerTags` 与 `Profiles.picture()` 增加基于 `(路径, mtime_ns, size)` 的 `@lru_cache` 缓存，消除多开界面每秒刷新时重复解析 JSON 与解码 PNG 造成的 ~42ms/tick 主线程卡顿。
+  - `packaging/locales.py` 在 `check()` 中单次读取 `en.json` 并预先提取英文占位符与复数词尾，消除 30 语种循环内 ~33,000 次重复正则扫描（单次校验提速约 0.7–0.85s）。
+  - `botparts/builder_base.py` 在 `wake=True` 时跳过冗余 `full_storages("builder")` 读屏；`botparts/clan.py` 在 `_clan_check`/`_request_troops`/`_donate` 已暂停时不再盲目设置 `chat_used` 触发多余的 `_close_chat` 截屏与匹配。
 - **诊断包脱敏导出、部落竞赛兵种识别与资源收集大幅提速**：
   - `redact.py` 新增不可变 `Prepared` 模板快照、基于弱引用缓存的多尺度模板去重与缩放复用（避免每帧重算 OpenCV 缩放并击穿 `vision._made`），将 `chat_edge()` 收敛至左侧 60%、`WAR_MAP` 检索收敛至左下角并开启首命中短路，并为 OCR 调用增设 `Semaphore(3)` 并发限流。
   - `trace_report.py` 在 `export_bundle()` 与 `render_session()` 中启用最多 4 线程 `ThreadPoolExecutor` 并行脱敏、标注与编码，复用 `redact.block()` 已覆盖图像消除二次 `cover()`，并以 `ZIP_STORED` 写入已压缩 WebP/PNG 避免无效 DEFLATE 重压缩（217 帧 + 99 标注帧实测脱敏导出由 `117.8s` 降至 `27.2s`，提速 `4.3×`）；`vision.py` 为 `TemplateLibrary` 补齐线程锁（`RLock`）并将 `_FULLS_KEPT`/`_HALVES_KEPT` 扩容至 `4`/`24` 防多线程缓存抖动。
@@ -30,6 +34,13 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **多账号副文件迁移、AI 自然语言解析、多开共享配置、Bot 状态隔离与打包工具全面加固**：
+  - `accounts.py` 在 `Profiles.files()` 补齐 `.upgradable.json`、`.clan_games.json`、`.obstacles.json`、`.raids.json` 四个按账号副文件，修复重命名/删除/合并时数据遗失与残留，并将图片、历史名、Supercell ID 与玩家标签写盘全面改为 PID+TID 隔离的原子 `os.replace()`（含 `_renamed()` 并发加锁）。
+  - `armylist.py` 的 `path_for()` 解包 `instances/<n>/` 使多开实例共享根 `armies.json`，加强 `_shaped()` 对非字典条目的校验防 `apply()` 崩溃并改为原子写盘；`armydata.py` 加固 `_rows()`/`have()` 防损坏 JSON 或 `bool` 触发 `KeyError`/`TypeError` 并改为唯一临时文件原子写盘；`botparts/wars.py` 为多开实例的 `_fight_config()` 补齐根目录 `attack_setups.json` 回退并修复 `raid_report()` 负增量 `"+-5"` 格式。
+  - `botparts/accounts.py` 在 `_became()` 切号时完整重置 11 个按账号残留状态字段，修复 `_switch_when_full()` 夏令时/时区偏移，将 `_cards_told.add(key)` 移至识别成功之后并在 `_play_asked()` 同步清理真实切入账号的满库/忙碌标记。
+  - `botparts/rests.py` 修复仅维护模式开启“每轮检查捐兵”（`donate_every_max == 0`）与定时收集/要兵共存时 `_idle_wait()` 误将等待拉长至 600 秒的缺陷；`botparts/builder_base.py` 下限截断 `cart_in` 防负值；`botparts/clan_games.py` 非竞赛期重置 `_games_goal_said` 且仅同村战斗累加 `_games_quiet`；`botparts/reports.py` 保护时钟回拨负时长并累积 `_just_started`；`botparts/village.py` 为 `_obstacles_done()` 补齐原子写盘并在 `know_village()` 同步切号后的当前账号。
+  - `aicommand.py` 将 `"half"`/`"quarter"`/`"third"` 移出 `_COUNT` 整数词表修复 `"every half hour"` 被误算为 3000 分钟（50 小时）的严重缺陷，拦截非有限数 `inf` 防 `schema()` 溢出，修复 `_play_hours()` 对 `"9:00 to 9:30"` 及 `>=60` 分钟的处理，并在 `complete()` 为越界配对加异常保护；`aiadvice.py` 拦截不可哈希 `action` 防绕过 `AIError` 回退并在 `Adviser.ask_now()` 将回调纳入 `try/finally`；`compat.py` 校验 `before` 字符串类型并原子写盘；`advice.py` 扣除正在升级的低级建筑后再计算落后等级。
+  - `packaging/locales.py` 容错 `"meta": null`；`packaging/release_notes.py` 兼容大写 `V` 标签、收紧非版本二级标题截断并将写盘纳入异常处理；`packaging/check_whatsnew.py` 拒绝无版本号标签；`packaging/farmbot_app.py` 跳过前置全局 CLI 参数后再判定是否启动 GUI 引导屏。
 - **诊断视图、表单校验、Fluent 主题、19 本计划、动画生命周期与边角防崩修复**：
   - `inspect.py` 补齐 `"castle"` 部落城堡卡片配色与缺省回退，修复侦查画面含援兵卡时 `KeyError: 'castle'` 崩溃。
   - `form.py` 拦截 `parse_amount()` 与 `_parse()` 中的 `inf`/`-inf`/`NaN`（修复 `"inf"` 未捕获 `OverflowError` 及 `"nan"` 绕过上下界校验污染配置的问题），并消除纯夜世界无附加项时摘要出现 `": ."` 的拼接瑕疵。

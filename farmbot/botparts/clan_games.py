@@ -86,7 +86,7 @@ class ClanGamesMixin:
         now = self._now()
         stage, ends = clan_games.phase(now.astimezone(timezone.utc))
         if stage != "games":
-            self._games_going = None
+            self._games_going, self._games_goal_said = None, False
         if stage is None or (stage == "rewards" and not cfg.rewards):
             return
         ends = ends.astimezone(now.tzinfo) if now.tzinfo else ends.astimezone().replace(tzinfo=None)
@@ -191,8 +191,8 @@ class ClanGamesMixin:
         if village == "home" and out:
             memory.saw_heroes(out)
         if note is None:
-            self._games_quiet += 1
             if its:
+                self._games_quiet += 1
                 memory.idle += 1
                 if self._games_stuck():
                     log.info("Clan Games: %r made no progress in %d of its battles: the board is looked at",

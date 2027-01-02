@@ -60,3 +60,9 @@ def test_the_version_kept_once_looked_at(real_vision, tmp_path):
     assert compat.changed(tmp_path, "19.40.1") == "19.32.4"
     bot._look_after_update()
     assert compat.changed(tmp_path, "19.40.1") is None
+
+
+def test_non_string_version_ignored_and_atomic_keep(tmp_path):
+    (tmp_path / compat.FILE).write_text('{"version": 123}', encoding="utf-8")
+    assert compat.changed(tmp_path, "19.40.1") is None
+    assert compat.changed(tmp_path, "19.41.0") == "19.40.1"

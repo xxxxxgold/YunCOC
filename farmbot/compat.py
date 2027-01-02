@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -39,6 +41,8 @@ def changed(folder: Path, version: str | None) -> str | None:
         before = json.loads((Path(folder) / FILE).read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError, AttributeError):
         before = None
+    if not isinstance(before, str):
+        before = None
     if before == version:
         return None
     if not before:
@@ -50,10 +54,13 @@ def keep(folder: Path, version: str) -> None:
     """Remembers ``version`` as the game's version in ``folder``. A file that
     can't be written is only logged."""
     path = Path(folder) / FILE
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"version": version}), encoding="utf-8")
+        temp.write_text(json.dumps({"version": version}), encoding="utf-8")
+        os.replace(temp, path)
     except OSError as exc:
+        temp.unlink(missing_ok=True)
         log.info("Couldn't keep the game's version in %s: %s", path, exc)
 
 

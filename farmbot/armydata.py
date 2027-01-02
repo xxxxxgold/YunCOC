@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -24,7 +25,13 @@ def load(path: Path) -> dict:
 
 def _rows(entries: list | None) -> set[tuple[int, int]]:
     """An army's troops, spells and siege machines, to compare (heroes aren't always read)."""
-    return {(e["id"], e["count"]) for e in entries or [] if kind_of(e["id"]) != "hero"}
+    if not isinstance(entries, list):
+        return set()
+    return {(e["id"], e["count"]) for e in entries
+            if isinstance(e, dict)
+            and isinstance(e.get("id"), int) and not isinstance(e.get("id"), bool)
+            and isinstance(e.get("count"), int) and not isinstance(e.get("count"), bool)
+            and kind_of(e["id"]) != "hero"}
 
 
 def about_to_change(path: Path, old: list[Entry], today: date) -> None:
@@ -74,9 +81,13 @@ def _write(path: Path, kept: dict, today: date) -> None:
     path = Path(path)
     kept["read_on"] = today.isoformat()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    os.replace(temp, path)
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def have(village_json: Path, army_json: Path) -> Have:
@@ -88,7 +99,7 @@ def have(village_json: Path, army_json: Path) -> Have:
     except (OSError, ValueError, AttributeError):
         export = None
     if isinstance(export, dict):
-        units = {row["data"] for kind in _KINDS for row in export.get(kind) or []
-                 if isinstance(row, dict) and isinstance(row.get("data"), int)}
+        units = {row["data"] for kind in _KINDS for row in (export.get(kind) if isinstance(export.get(kind), list) else ())
+                 if isinstance(row, dict) and isinstance(row.get("data"), int) and not isinstance(row.get("data"), bool)}
     space = load(army_json).get("space")
     return Have(units=units, space=space if isinstance(space, dict) else None)

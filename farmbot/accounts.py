@@ -366,11 +366,28 @@ class Profiles:
         """The reward links the account has claimed (``farmbot/rewards.py``)."""
         return self.folder / f"{name}.rewards.json"
 
+    def upgradable_path(self, name: str) -> Path:
+        """The account's Build-list upgrade survey (``farmbot/upgradable.py``)."""
+        return self.folder / f"{name}.upgradable.json"
+
+    def clan_games_path(self, name: str) -> Path:
+        """The account's Clan Games board memory (``farmbot/clangamesparts/memory.py``)."""
+        return self.folder / f"{name}.clan_games.json"
+
+    def obstacles_path(self, name: str) -> Path:
+        """The account's obstacle removal timestamps (``farmbot/botparts/village.py``)."""
+        return self.folder / f"{name}.obstacles.json"
+
+    def raids_path(self, name: str) -> Path:
+        """The account's Clan Capital raid history (``farmbot/tasks/capital.py``)."""
+        return self.folder / f"{name}.raids.json"
+
     def files(self, name: str) -> list[Path]:
         """Every file of the profile's own (there or not), in one order for all."""
         return [self.path(name), self.picture_path(name), self.village_path(name), self.army_path(name),
                 self.learned_path(name), self.searches_path(name), self.modes_path(name),
-                self.rewards_path(name), *self.more_pictures(name)]
+                self.rewards_path(name), self.upgradable_path(name), self.clan_games_path(name),
+                self.obstacles_path(name), self.raids_path(name), *self.more_pictures(name)]
 
     def mask(self, name: str) -> np.ndarray | None:
         """The profile's picture as a grey image, or None if it has none."""
@@ -378,10 +395,12 @@ class Profiles:
 
     @staticmethod
     def picture(path: Path) -> np.ndarray | None:
-        if not path.is_file():
+        try:
+            st = path.stat()
+        except OSError:
             return None
-        picture = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_GRAYSCALE)
-        return picture if picture is not None and picture.size else None
+        loaded = _load_picture(str(path), st.st_mtime_ns, st.st_size)
+        return loaded.copy() if loaded is not None else None
 
     def more_pictures(self, name: str) -> list[Path]:
         """Where the profile's other pictures go: its name as drawn other times (:meth:`learn`)."""
@@ -491,8 +510,16 @@ class Profiles:
     @staticmethod
     def _write_picture(path: Path, mask: np.ndarray) -> None:
         ok, data = cv2.imencode(".png", mask)
-        if ok:
-            path.write_bytes(data.tobytes())
+        if not ok:
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            temp.write_bytes(data.tobytes())
+            os.replace(temp, path)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
 
     def load(self, name: str, shared: Config) -> Config:
         """Profile ``name``'s settings, with the PC's own from ``shared``."""
@@ -575,18 +602,25 @@ class Profiles:
 
     def _renamed(self, old: str, new: str | None) -> None:
         """Profile ``old`` is now ``new`` (None: deleted): what it was called is kept."""
-        kept = self._former()
-        names = kept.pop(old, [])
-        if new is not None and not FALLBACK_NAME.fullmatch(old):
-            names = [n for n in names if n != old] + [old]
-        if new is not None and names:
-            kept[new] = names
-        if kept == self._former():
-            return
-        try:
-            (self.folder / FORMER_NAMES).write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
-        except OSError as exc:  # (renamed all the same: it's known by its picture)
-            log.info("Couldn't keep the profile's earlier name: %s", exc)
+        with _ids_lock:
+            before = self._former()
+            kept = {k: list(v) for k, v in before.items()}
+            names = kept.pop(old, [])
+            if new is not None and not FALLBACK_NAME.fullmatch(old):
+                names = [n for n in names if n != old] + [old]
+            if new is not None and names:
+                kept[new] = names
+            if kept == before:
+                return
+            target = self.folder / FORMER_NAMES
+            temp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                temp.write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp, target)
+            except OSError as exc:  # (renamed all the same: it's known by its picture)
+                temp.unlink(missing_ok=True)
+                log.info("Couldn't keep the profile's earlier name: %s", exc)
 
 
 FORMER_NAMES = "former_names.json"
@@ -605,6 +639,38 @@ def supercell_key(key: str) -> str:
 _ids_lock = threading.Lock()  # (every farm's bot runs in this program, sharing the file)
 
 
+@lru_cache(maxsize=256)
+def _load_picture(path: str, _mtime_ns: int, _size: int) -> np.ndarray | None:
+    try:
+        picture = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_GRAYSCALE)
+    except OSError:
+        return None
+    if picture is None or not picture.size:
+        return None
+    picture.flags.writeable = False
+    return picture
+
+
+@lru_cache(maxsize=64)
+def _load_json_map(path: str, _mtime_ns: int, _size: int) -> dict[str, str]:
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+
+def _atomic_write_json(path: Path, payload: dict[str, str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(json.dumps(payload, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
+
+
 class SupercellIds:
     """Which profile each Supercell ID loads: the first line of its card in
     the game's Switch ID list (plain letters), learned when the bot switches
@@ -615,17 +681,20 @@ class SupercellIds:
     def __init__(self, path: str | Path):
         self.path = Path(path)
 
-    def load(self) -> dict[str, str]:
+    def _read(self) -> dict[str, str]:
         try:
-            links = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            st = self.path.stat()
+        except OSError:
             return {}
-        return {str(k): str(v) for k, v in links.items()} if isinstance(links, dict) else {}
+        return _load_json_map(str(self.path), st.st_mtime_ns, st.st_size)
+
+    def load(self) -> dict[str, str]:
+        return dict(self._read())
 
     def get(self, key: str) -> str | None:
         if not key:
             return None
-        key, links = supercell_key(key), self.load()
+        key, links = supercell_key(key), self._read()
         found = next((v for k, v in links.items() if supercell_key(k) == key), None)
         key, twin, village = key.partition(identity.TWIN)
         if found is None and twin:  # (its village's name read a little differently, or kept before its twin was seen)
@@ -637,11 +706,11 @@ class SupercellIds:
 
     def twins(self) -> set[str]:
         """The Supercell IDs (their keys) that more than one account's reads as."""
-        return {k.partition(identity.TWIN)[0] for k in map(supercell_key, self.load()) if identity.TWIN in k}
+        return {k.partition(identity.TWIN)[0] for k in map(supercell_key, self._read()) if identity.TWIN in k}
 
     def key_of(self, profile: str) -> str:
         """The Supercell ID that loads ``profile`` ("": none known)."""
-        return next((supercell_key(k) for k, v in self.load().items() if v == profile), "")
+        return next((supercell_key(k) for k, v in self._read().items() if v == profile), "")
 
     def apart(self, profile: str, key: str, beside: tuple[str, ...] = ()) -> bool:
         """``profile`` is loaded by another Supercell ID than ``key``: one
@@ -675,10 +744,7 @@ class SupercellIds:
             self._save({k: new if v == old else v for k, v in links.items() if v != old or new})
 
     def _save(self, links: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(f".{os.getpid()}.tmp")  # (another COCFARM may be writing its own)
-        temp.write_text(json.dumps(links, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(temp, self.path)
+        _atomic_write_json(self.path, links)
 
 
 @lru_cache(maxsize=256)  # (the Farms page asks for every profile's every second)
@@ -700,13 +766,16 @@ class PlayerTags:
         self.profiles = profiles
         self.path = profiles.folder / PLAYER_TAGS
 
+    def _read(self) -> dict[str, str]:
+        try:
+            st = self.path.stat()
+        except OSError:
+            return {}
+        return _load_json_map(str(self.path), st.st_mtime_ns, st.st_size)
+
     def load(self) -> dict[str, str]:
         """Tag -> profile, as kept."""
-        try:
-            kept = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return {str(k): str(v) for k, v in kept.items()} if isinstance(kept, dict) else {}
+        return dict(self._read())
 
     def missing(self) -> bool:
         """A profile's tag isn't known: it may be the account playing's."""
@@ -714,11 +783,11 @@ class PlayerTags:
 
     def any(self) -> bool:
         """A profile's account is known by its tag."""
-        return bool(self.load()) or any(self.exported(n) for n in self.profiles.names())
+        return bool(self._read()) or any(self.exported(n) for n in self.profiles.names())
 
     def kept(self, profile: str) -> str:
         """The profile's tag, read while it was played ("": not yet)."""
-        return next((tag for tag, name in self.load().items() if name == profile), "")
+        return next((tag for tag, name in self._read().items() if name == profile), "")
 
     def of(self, profile: str) -> str:
         """The profile's tag: the one kept, else the one in its village data."""
@@ -740,7 +809,7 @@ class PlayerTags:
         one in use, ``active``, else the one used last)."""
         if not tag:
             return None
-        kept = self.load()
+        kept = self._read()
         name = self.holder(tag)
         if name and self.profiles.path(name).is_file():
             return name
@@ -752,7 +821,7 @@ class PlayerTags:
 
     def holder(self, tag: str) -> str | None:
         """The profile ``tag`` is kept for, if any."""
-        near = {known: name for known, name in self.load().items() if identity.same_tag(known, tag)}
+        near = {known: name for known, name in self._read().items() if identity.same_tag(known, tag)}
         if tag in near:
             return near[tag]
         return next((name for known, name in near.items() if identity.reads_as(known, tag)), next(iter(near.values()), None))
@@ -783,10 +852,7 @@ class PlayerTags:
                 self._save({t: new if n == old else n for t, n in kept.items() if n != old or new})
 
     def _save(self, kept: dict[str, str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.path.with_suffix(f".{os.getpid()}.tmp")
-        temp.write_text(json.dumps(kept, indent=1, ensure_ascii=False, sort_keys=True), encoding="utf-8")
-        os.replace(temp, self.path)
+        _atomic_write_json(self.path, kept)
 
 
 def share(source: Config, target: Config) -> None:

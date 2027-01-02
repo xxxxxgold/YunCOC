@@ -121,3 +121,13 @@ def test_pick_these_hands_them_to_the_bot(tmp_path):
     finally:
         instances.emulators, instances.choices = saved
         FarmbotWindow.LAZY_PAGES = lazy
+
+
+def test_behind_excludes_upgrading_lowest_copy():
+    v = village(buildings=[
+        {"data": 1000008, "lvl": 10, "cnt": 2},
+        {"data": 1000008, "lvl": 8, "timer": 3600},
+        {"data": 1000008, "lvl": 9, "cnt": 1},
+    ])
+    found = dict((name, (cnt, low, top)) for name, cnt, low, top in advice.behind(v, NOW))
+    assert found["Cannon"] == (1, 9, 10)

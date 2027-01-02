@@ -140,3 +140,17 @@ def test_deleting_an_army_takes_it_off_the_list():
     armylist.delete(d, "Ava")
     armylist.delete(d, "Ava")
     assert d["armies"] == {}
+
+
+def test_path_for_unwraps_instance_and_shaped_rejects_bad_entries(tmp_path):
+    from farmbot import armydata
+
+    inst_cfg = tmp_path / "instances" / "2" / "farmbot.toml"
+    inst_cfg.parent.mkdir(parents=True)
+    assert armylist.path_for(inst_cfg) == tmp_path / armylist.FILE
+    assert not armylist._shaped({"armies": {"A": [123]}, "recipes": {}})
+    assert not armylist._shaped({"armies": {}, "recipes": {"Max": {"list": [["R", [123], False]]}}})
+    assert armydata._rows([{"id": True, "count": 1}, "bad", {"id": 4000000}]) == set()
+    v_path, a_path = tmp_path / "v.json", tmp_path / "a.json"
+    v_path.write_text('{"export": {"units": 123}}', encoding="utf-8")
+    assert armydata.have(v_path, a_path).units == set()

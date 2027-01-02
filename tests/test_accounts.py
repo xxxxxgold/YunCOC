@@ -331,3 +331,21 @@ def test_copied_previews_without_saving(tmp_path):
     assert load_config(profiles.path("Max")).search.min_gold == 2  # nothing saved yet
     profiles.copy("Ava", "Max", Config())
     assert load_config(profiles.path("Max")).search.min_gold == 1
+
+
+def test_rename_and_delete_carry_all_sidecar_files_and_cache_maps(tmp_path):
+    profiles = accounts.Profiles(tmp_path / "profiles")
+    profiles.create("Ava", Config(), accounts.name_mask(village("Ava")))
+    sidecars = (profiles.upgradable_path, profiles.clan_games_path, profiles.obstacles_path, profiles.raids_path)
+    for fn in sidecars:
+        fn("Ava").write_text("{}", encoding="utf-8")
+    assert profiles.rename("Ava", "Max") == "Max"
+    for fn in sidecars:
+        assert fn("Max").exists() and not fn("Ava").exists()
+    profiles.supercell_ids.link("sid1", "Max")
+    assert profiles.supercell_ids.get("sid1") == "Max"
+    profiles.player_tags.link("#2PP", "Max")
+    assert profiles.player_tags.of("Max") == "#2PP"
+    profiles.delete("Max")
+    for fn in sidecars:
+        assert not fn("Max").exists()

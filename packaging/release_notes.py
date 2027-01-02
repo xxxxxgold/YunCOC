@@ -40,8 +40,8 @@ FOOTER = f"""
 
 def extract_section(tag: str, text: str) -> str:
     """Return the markdown body under ``## [<version>]`` for ``tag``."""
-    version = tag.lstrip("v")
-    pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.MULTILINE | re.DOTALL)
+    version = re.sub(r"^[vV]", "", tag.strip())
+    pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
     match = pattern.search(text)
     if not match:
         raise ValueError(f"CHANGELOG.md 中未找到版本 [{version}] 的更新记录")
@@ -64,11 +64,11 @@ def main(argv: list[str]) -> int:
     tag, out_path = argv[1], Path(argv[2])
     try:
         notes = build_notes(tag)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(notes, encoding="utf-8")
     except (OSError, ValueError) as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(notes, encoding="utf-8")
     print(f"Wrote Chinese release notes for {tag} to {out_path} ({len(notes)} chars)")
     return 0
 

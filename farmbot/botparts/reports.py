@@ -27,7 +27,7 @@ class ReportsMixin:
         it stops: how long it ran, and what it upgraded and boosted."""
         fields = []
         if self._session_start is not None:
-            minutes = int((self._now() - self._session_start).total_seconds() // 60)
+            minutes = max(0, int((self._now() - self._session_start).total_seconds() // 60))
             fields.append(("⏱️ Ran for", f"{minutes // 60}h {minutes % 60:02d}m" if minutes >= 60 else f"{minutes}m"))
         for key, label in (("walls", "🧱 Walls upgraded"), ("upgrades", "🔨 Upgrades started"),
                            ("super troops", "⭐ Super troops boosted"), ("raids", "🏰 Capital raids"),
@@ -90,7 +90,7 @@ class ReportsMixin:
         # Of what's new since, as many as the bot started: the last to end (one started by
         # hand since the reading before most likely ends sooner).
         new = sorted(tracker.started(before, after, now.timestamp()), key=lambda j: j.ends)[-count:]
-        self._just_started[self._account] = new
+        self._just_started.setdefault(self._account, []).extend(new)
         if not new or not self.config.notify.on_upgrade_started:
             return
         new.sort(key=lambda j: (j.ends, j.where != "home", str(j.what)))

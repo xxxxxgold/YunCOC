@@ -188,9 +188,7 @@ class BuilderBaseMixin:
         if bcfg.upgrade:
             # Before walls (one builder is kept for them), and before mode
             # "auto" moves on: spending a full storage keeps this village going.
-            bb_full = self.full_storages("builder")
-            if wake:
-                bb_full = {"gold", "elixir"}  # tried with the loot held: what it covers starts
+            bb_full = {"gold", "elixir"} if wake else self.full_storages("builder")
             if not bb_full & {"gold", "elixir"}:
                 bb_full = set()
             elif before_walls or not after_walls:
@@ -326,7 +324,7 @@ class BuilderBaseMixin:
             self._on_builder({
                 "stages": result.stages, "seconds": seconds, "gained": gained, "screen": result.screen,
                 "walls": walls, "cart": cart,
-                "cart_in": (self._cart_due - self._since_cart) if bcfg.collect_cart and self._cart_due else None,
+                "cart_in": max(0, self._cart_due - self._since_cart) if bcfg.collect_cart and self._cart_due else None,
             })
         self.status(f"Attack {self.attacks} done")
         return True

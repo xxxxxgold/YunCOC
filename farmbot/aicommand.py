@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import math
 import re
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -397,9 +398,11 @@ def numbers(sentence: str) -> set[float] | None:
         plain = digits.rstrip(".,")
         for read in {plain.replace(",", ""), plain.replace(".", "").replace(",", ".")}:
             try:
-                found.add(float(read) * {"k": 1e3, "thousand": 1e3, "": 1}.get(unit, 1e6))
+                val = float(read) * {"k": 1e3, "thousand": 1e3, "": 1}.get(unit, 1e6)
             except ValueError:
                 continue
+            if math.isfinite(val):
+                found.add(val)
     words = re.findall(r"[a-z]+", text)
     found |= {float(SPELLED[w]) for w in words if w in SPELLED}
     if not text.isascii():
@@ -409,13 +412,14 @@ def numbers(sentence: str) -> set[float] | None:
     if re.search(r"\bevery single\b|\beach\b", text):
         found.add(1.0)
     if re.search(r"\b(hour|hourly)", text):
-        found |= {60.0} | {n * 60 for n in found} | ({30.0, 90.0} if "half" in words else set())
+        found |= {60.0} | {n * 60 for n in found if math.isfinite(n * 60)} | ({30.0, 90.0} if "half" in words else set())
     if re.search(r"\bminute", text):
-        found |= {n * 60 for n in found}  # (for a setting in seconds)
+        found |= {n * 60 for n in found if math.isfinite(n * 60)}  # (for a setting in seconds)
     return found
 
 
-_COUNT = r"(\d+|" + "|".join(SPELLED) + r"|half an|an?)"
+_COUNT_WORDS = "|".join(k for k in SPELLED if k not in ("half", "quarter", "third"))
+_COUNT = rf"(\d+|(?:a )?half(?: an?)?|(?:a )?quarter(?: of an?)?|{_COUNT_WORDS}|an?)"
 _RANGE = _COUNT + r"(?:\s*(?:-|to|or|and)\s*" + _COUNT + r")?"
 _TIME = r"(\d{1,2})(?::(\d\d))?\s*(am|pm|a\.m\.|p\.m\.)?|(noon|midday|midnight)"
 _HOURS = re.compile(rf"\b(?:{_TIME})\s*(?:-|to|and|until|till)\s*(?:{_TIME})(?!\s*(?:min|sec|attack|battle|%|\w))")
@@ -438,8 +442,14 @@ _BREAKS = ("schedule.breaks", "schedule.break_")
 
 
 def _count(said: str | None) -> float:
-    said = said or "a"
-    return float(said) if said.isdigit() else {"a": 1.0, "an": 1.0, "half an": 0.5}.get(said) or float(SPELLED[said])
+    said = (said or "a").strip()
+    if said.isdigit():
+        return float(said)
+    if said.startswith(("half", "a half")):
+        return 0.5
+    if said.startswith(("quarter", "a quarter")):
+        return 0.25
+    return {"a": 1.0, "an": 1.0}.get(said) or float(SPELLED[said])
 
 
 def _clock(hour: str | None, half: str | None, word: str | None, other_half: str | None) -> int | None:
@@ -460,13 +470,22 @@ def _play_hours(text: str) -> list[int] | None:
     h1, m1, half1, word1, h2, m2, half2, word2 = m.groups()
     if not (half1 or half2 or m1 or m2 or word1 or word2):
         return None  # ("between 5 and 10": of what?)
+    if int(m1 or 0) >= 60 or int(m2 or 0) >= 60:
+        return None
     start, end = _clock(h1, half1, word1, half2), _clock(h2, half2, word2, half1)
     if half2 and not half1 and h1 and h2 and start is not None and end is not None and int(h1) % 12 > int(h2) % 12:
         start = (start + 12) % 24  # ("9 to 5pm" begins in the morning)
-    if start is None or end is None or start % 24 == end % 24:
+    if start is None or end is None:
         return None
-    if int(m2 or 0):
+    if start % 24 == end % 24:
+        if int(m2 or 0) > int(m1 or 0):
+            end = start + 1
+        else:
+            return None
+    elif int(m2 or 0):
         end += 1  # (until 11:30: that hour too)
+        if end % 24 == start % 24:
+            return None
     hours = {h % 24 for h in range(start, end if end > start else end + 24)}
     if re.search(r"\b(not|don't|never|except|sleep|offline|stop|pause|rest|off)\b", text[:m.start()]):
         hours = set(range(24)) - hours
@@ -581,10 +600,23 @@ def complete(out: Proposal, settings: list[Setting], sentence: str = "") -> None
     for path, value in list(out.values.items()):
         if path[-4:] not in ("_min", "_max") or path[:-4] + "_min" not in by_path or path[:-4] + "_max" not in by_path:
             continue
-        ends = next(((a, b) for a, b in ranges.items() if float(str(value).replace(",", "")) in (a, b)), None)
-        for end, n in zip(("_min", "_max"), ends or ()):
+        try:
+            cur = float(str(value).replace(",", ""))
+        except ValueError:
+            continue
+        ends = next(((a, b) for a, b in ranges.items() if cur in (a, b)), None)
+        if not ends:
+            continue
+        parsed = []
+        for end, n in zip(("_min", "_max"), ends):
             twin = by_path[path[:-4] + end]
-            out.values[twin.path] = shown = _value(twin, int(n))
+            try:
+                parsed.append((twin, _value(twin, int(n))))
+            except (ValueError, OverflowError):
+                parsed = []
+                break
+        for twin, shown in parsed:
+            out.values[twin.path] = shown
             out.changes.pop(twin.path, None)
             if shown != _same(twin):
                 out.changes[twin.path] = shown

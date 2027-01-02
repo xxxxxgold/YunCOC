@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,8 +33,10 @@ class Choice:
 
 
 def path_for(settings: str | Path) -> Path:
-    """The army list's file, beside the settings file ``settings``."""
-    return Path(settings).with_name(FILE)
+    """The army list's file, shared beside the root settings file."""
+    from farmbot.accounts import Profiles
+
+    return Profiles.beside(settings).folder.parent / FILE
 
 
 def empty() -> dict:
@@ -43,13 +47,15 @@ def _shaped(data) -> bool:
     if not isinstance(data, dict) or not isinstance(data.get("armies"), dict) or not isinstance(data.get("recipes"), dict):
         return False
     for entries in data["armies"].values():
-        if not isinstance(entries, list):
+        if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
             return False
     for rec in data["recipes"].values():
         if not isinstance(rec, dict) or not isinstance(rec.get("list"), list):
             return False
         for item in rec["list"]:
             if not isinstance(item, list) or len(item) != 3 or not isinstance(item[0], str):
+                return False
+            if item[1] is not None and (not isinstance(item[1], list) or not all(isinstance(e, dict) for e in item[1])):
                 return False
     return True
 
@@ -82,9 +88,13 @@ def _set_aside(path: Path) -> None:
 
 def save(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    temp.replace(path)  # (never half written)
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp, path)  # (never half written)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def _clean(name: str) -> str:

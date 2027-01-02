@@ -26,3 +26,22 @@ def test_the_app_version_must_match_the_release():
 
 def test_this_copy_has_notes_for_its_own_version():
     assert check.problems(f"v{check.__version__}") == []
+
+
+def test_packaging_helpers_edge_cases(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "packaging"))
+    import farmbot_app, locales, release_notes
+
+    assert any("no version number" in p for p in check.problems("latest", NOTES, "2.0.0"))
+    md = "## [1.2.0]\n- 修复 A\n\n## 其他说明\n不应该被包含\n"
+    extracted = release_notes.extract_section("V1.2.0", md)
+    assert "修复 A" in extracted and "不应该被包含" not in extracted
+    assert farmbot_app._subcommand(["-c", "a.toml", "-v", "gui"]) == "gui"
+    assert farmbot_app._subcommand(["--config=a.toml", "run"]) == "run"
+    assert farmbot_app._subcommand(["-v"]) is None
+
+    (tmp_path / "en.json").write_text('{"meta": {"code": "en", "name": "English", "native_name": "English"}}', encoding="utf-8")
+    (tmp_path / "bad.json").write_text('{"meta": null}', encoding="utf-8")
+    probs = locales.check(tmp_path, code=False)
+    assert any("bad.json" in p and "meta needs" in p for p in probs)

@@ -267,3 +267,17 @@ def test_idle_looks_keep_their_pace_across_short_waits(make_game, monkeypatch):
         bot._idle_rest(60)
         game.wait(10, exact=True)
     assert len(looks) >= 6  # (one every 40 to 120 s, though no wait is that long)
+
+
+def test_donate_every_round_keeps_short_idle_wait_with_timed_collect(make_game):
+    from farmbot.botparts.wars import raid_report
+
+    cfg = donor()
+    cfg.clan.donate = True
+    cfg.clan.donate_every_min = cfg.clan.donate_every_max = 0
+    cfg.bot.collect_resources = True
+    game, _ = make_game(lambda d: None)
+    bot = Bot(game, cfg)
+    bot._collect_at = game.clock() + 5000.0
+    assert bot._idle_wait(60.0) == 60.0
+    assert raid_report([("Peak", 50, 45)]) == "Peak: 50% → 45% (-5)"

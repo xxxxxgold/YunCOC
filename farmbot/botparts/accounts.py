@@ -128,9 +128,10 @@ class AccountsMixin:
         if not tag:
             log.warning("The account's player tag couldn't be read, so it's told by its name alone")
             return self._by_name_alone(self._on_account(mask, picture, **by_name))
-        self._cards_told.add(key)
         name = self._on_account(mask, picture, tag=tag, **card)
         if name is not None:
+            if key:
+                self._cards_told.add(key)
             self._by_tag, self._tag_export = True, (name, text) if text else None
             self._tags_checked.add(name)
         return name
@@ -347,10 +348,14 @@ class AccountsMixin:
             self._war_misses = 0
             self._request_full = False
             self._games_after, self._games_memory, self._games_choose = None, clan_games.Memory(), False
-            self._games_going, self._games_quiet, self._games_kept = None, 0, False
+            self._games_going, self._games_quiet, self._games_kept, self._games_goal_said = None, 0, False, False
             self._games_save = None  # (the other account's file)
             self._walls_known, self._builder_walls_known = {}, {}
             self.village, self._said_locked, self._said_dark_full = None, set(), False
+            self._upgrade_report, self._wake_said, self._wake_read_at, self._plan_said = None, None, None, None
+            self._warned_minimums, self._full_left_out = {}, []
+            self._collect_due, self._collect_back = None, False
+            self._cart_due, self._since_cart = None, 0
             self._bb_report, self._bb_started, self._bb_sent_home, self._wake_visit = None, False, False, None
             self._recipe_done, self._recipe_tries = None, 0  # (that account's recipes)
             self._army_done, self._army_tries = None, 0  # (and army)
@@ -512,7 +517,7 @@ class AccountsMixin:
         if reason == "full" and free != float("inf"):
             # Full, with another account's builders busy only a while: waited out, then switched to.
             log.info("Switch accounts: %s is full; the next account is free at %s", first,
-                     f"{datetime.fromtimestamp(free) + wakeup.AFTER:%a %H:%M}")
+                     f"{datetime.fromtimestamp(free + wakeup.AFTER.total_seconds(), tz=self._now().tzinfo):%a %H:%M}")
             return self._leave_until(free)
         self._switch_none_at = self.game.clock()
         return False
@@ -653,6 +658,9 @@ class AccountsMixin:
             if switched:  # (only its own card is tapped: it's that account, whatever its profile is called)
                 self._full_accounts.discard(want)
                 self._busy_until.pop(want, None)
+                if self._account:
+                    self._full_accounts.discard(self._account)
+                    self._busy_until.pop(self._account, None)
         elif self.play_next[:1] == [want]:
             self.play_next.clear()
         if self._on_play_next is not None:

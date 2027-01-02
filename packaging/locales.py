@@ -228,26 +228,33 @@ def check(folder: Path = ROOT / "locales", code: bool = True) -> list[str]:
     one, and both are reported until the translation is made again. With
     ``code``, en.json must also be up to date with the code."""
     problems = []
-    english = i18n.flatten(i18n.read("en", folder))
-    if code and i18n.flatten(build(i18n.read("en", folder))) != english:
+    en_raw = i18n.read("en", folder)
+    english = i18n.flatten(en_raw)
+    if code and i18n.flatten(build(en_raw)) != english:
         problems.append("en.json: not up to date with the window's text: run python packaging/locales.py")
+    en_endings = {k: i18n.english_endings(v) for k, v in english.items()}
+    en_placeholders = {k: set(i18n.PLACEHOLDER.findall(v)) for k, v in english.items()}
     for path in sorted(folder.glob("*.json")):
         if path.stem.endswith(".extra"):
             continue
-        data = i18n.read(path.stem, folder)
-        meta = data.get("meta", {})
+        data = en_raw if path.stem == "en" else i18n.read(path.stem, folder)
+        raw_meta = data.get("meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
         if meta.get("code") != path.stem or not meta.get("name") or not meta.get("native_name"):
             problems.append(f"{path.name}: meta needs code {path.stem!r}, name and native_name")
-        texts = i18n.flatten(data)
+        texts = english if path.stem == "en" else i18n.flatten(data)
         for key, text in texts.items():
             if key not in english:
                 problems.append(f"{path.name}: {key} {GONE} (its English changed or went): "
                                 f"translate the new text, then delete this one")
-            elif not i18n.same_placeholders(english[key], text):
-                problems.append(f"{path.name}: {key} has other placeholders than the English")
-            elif path.stem != "en" and any(f"{{{name}}}" in text for name in english_endings(english[key])):
-                problems.append(f"{path.name}: {key} keeps an English plural ending (it shows as an 's'): "
-                                f"take out {', '.join(english_endings(english[key]))}")
+            else:
+                have = set(i18n.PLACEHOLDER.findall(text))
+                want, endings = en_placeholders[key], en_endings[key]
+                if not (have <= want and want - have <= endings):
+                    problems.append(f"{path.name}: {key} has other placeholders than the English")
+                elif path.stem != "en" and endings and (have & endings):
+                    problems.append(f"{path.name}: {key} keeps an English plural ending (it shows as an 's'): "
+                                    f"take out {', '.join(sorted(endings))}")
         for key, text in english.items():
             if path.stem != "en" and not texts.get(key):
                 problems.append(f"{path.name}: {key} {NEEDED}: {text!r}")

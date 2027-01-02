@@ -22,6 +22,8 @@ from farmbot.update import parse_version  # noqa: E402
 def problems(tag: str, notes: dict = whatsnew.NOTES, version: str = __version__) -> list[str]:
     """Why ``tag`` can't be released yet; empty when it can."""
     want = parse_version(tag)
+    if not want:
+        return [f"Release tag {tag!r} has no version number (expected e.g. v1.18.0)."]
     found = []
     if parse_version(version) != want:
         found.append(f"farmbot/__init__.py says {version}, but the release is {tag}: set __version__ to match.")

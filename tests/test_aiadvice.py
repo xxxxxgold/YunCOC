@@ -133,3 +133,8 @@ def test_the_model_is_asked_only_to_choose(monkeypatch):
     assert said[0][1] == ["spend", "take_break"] and "Gold is 95% full." in said[0][0]
     assert aiadvice.ask("", "", "state", two).why == "55 attacks without a break."
     assert aiadvice.ask("", "", "state", two).action == "spend"  # (not a step offered: the most pressing)
+
+
+def test_unhashable_action_raises_ai_error():
+    with pytest.raises(ai.AIError):
+        aiadvice.read_answer('{"action": ["spend"], "why": "bad"}', {"spend": "Gold is full."})

@@ -133,9 +133,10 @@ def read_answer(text: str, sensible: dict[str, str] | None = None, state: str = 
     isn't one of the steps it could pick (``sensible``; None: any). A reason
     with a number that isn't in ``state`` is made up: ours is given."""
     data = ai.json_object(text)
-    if data is None or data.get("action") not in (ACTIONS if sensible is None else sensible):
+    raw_action = data.get("action") if data is not None else None
+    if not isinstance(raw_action, str) or raw_action not in (ACTIONS if sensible is None else sensible):
         raise ai.AIError("The model's suggestion wasn't one of the steps it could pick")
-    action = str(data["action"])
+    action = raw_action
     why = " ".join(str(data.get("why") or "").split())
     if sensible is not None:
         digits = lambda said: {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,.]*", said)}  # noqa: E731
@@ -194,14 +195,13 @@ class Adviser:
         def work() -> None:
             try:
                 found = self.asker(base, model, state, sensible)
+                log.info("AI suggests: %s", found.text())
+                if self.on_suggestion is not None:
+                    self.on_suggestion(found)
             except Exception as exc:  # noqa: BLE001 - never the bot's problem (an AIError most often)
                 log.info("No suggestion from the AI: %s", exc)
-                return
             finally:
                 self.busy = False
-            log.info("AI suggests: %s", found.text())
-            if self.on_suggestion is not None:
-                self.on_suggestion(found)
 
         try:
             self.start(work)

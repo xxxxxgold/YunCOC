@@ -318,3 +318,22 @@ def test_zero_only_counts_when_something_means_it():
 def test_both_villages_need_no_model():
     assert aicommand.sure("switch between both villages automatically") == ({"bot.mode": "auto"}, True)
     assert aicommand.sure("farm both villages") == ({"bot.mode": "auto"}, True)
+
+
+def test_half_hour_breaks_play_hours_bounds_and_finite_numbers():
+    half_h, all_done = aicommand.sure("take a break every half hour")
+    assert all_done and half_h["schedule.break_play_min"] == 30 and half_h["schedule.break_play_max"] == 30
+    quarter_h, all_done = aicommand.sure("take a break every quarter hour")
+    assert all_done and quarter_h["schedule.break_play_min"] == 15 and quarter_h["schedule.break_play_max"] == 15
+    assert aicommand._play_hours("play from 9:00 to 9:30") == [9]
+    assert aicommand._play_hours("play from 10:99 to 11:00") is None
+    huge = "9" * 400
+    nums = aicommand.numbers(f"only attack bases with {huge} gold")
+    assert nums == set()
+    aicommand.schema([Setting("search.min_gold", "Gold", "amount", "5", 1)], nums)
+    # Out-of-bounds twin range must be skipped cleanly instead of raising ValueError.
+    s_min = Setting("schedule.break_minutes_min", "Min", "int", "5", 1, 600)
+    s_max = Setting("schedule.break_minutes_max", "Max", "int", "10", 1, 600)
+    prop = aicommand.Proposal({"schedule.break_minutes_min": "5"}, {"schedule.break_minutes_min": "5"})
+    aicommand.complete(prop, [s_min, s_max], "break 5 minutes, 5 to 99999 gold")
+    assert "schedule.break_minutes_max" not in prop.values

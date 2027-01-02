@@ -64,6 +64,8 @@ class RestsMixin:
         if not self._waiting_only():
             return rest
         clan_cfg = self.config.clan
+        if clan_cfg.donate and not clan_cfg.donate_every_max and self._in_clan is not False:
+            return rest
         due = [t for t in (self._donate_at if clan_cfg.donate and clan_cfg.donate_every_max else None,
                            self._collect_at if self.config.bot.collect_resources else None,
                            self._next_request if clan_cfg.request_troops else None) if t is not None]

@@ -111,11 +111,15 @@ def behind(village: townhall.Village, now: float) -> list[tuple[str, int, int, i
         if i in WALLS or name not in PICKABLE or len(copies) < 2:
             continue
         top = copies[0][0]
-        lower = [(level, n) for level, n in copies[1:] if level > 0]
+        lower = {level: n for level, n in copies[1:] if level > 0}
         # (one under way from below the top: on its way up; from the top, or still being built: never behind)
-        count = sum(n for _, n in lower) - sum(1 for level, t in village.rising.get(i, ()) if t > now and 0 < level < top)
+        for level, t in village.rising.get(i, ()):
+            if t > now and 0 < level < top and level in lower:
+                lower[level] = max(0, lower[level] - 1)
+        idle_lower = {level: n for level, n in lower.items() if n > 0}
+        count = sum(idle_lower.values())
         if count > 0:
-            out.append((name, count, min(level for level, _ in lower), top))
+            out.append((name, count, min(idle_lower), top))
     out.sort(key=lambda b: (rank(b[0]), -b[1]))
     return out
 

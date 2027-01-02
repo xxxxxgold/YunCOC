@@ -11,6 +11,23 @@ import sys
 import traceback
 
 
+def _subcommand(args: list[str]) -> str | None:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-v", "--verbose"):
+            i += 1
+        elif a in ("-c", "--config", "-s", "--serial"):
+            i += 2
+        elif a.startswith(("--config=", "--serial=")):
+            i += 1
+        elif a.startswith("-"):
+            return a
+        else:
+            return a
+    return None
+
+
 def main() -> int:
     if getattr(sys, "frozen", False):
         os.chdir(os.path.dirname(sys.executable))
@@ -22,7 +39,8 @@ def main() -> int:
         sys.stdout = sys.stdout or log
         sys.stderr = sys.stderr or log
     args = sys.argv[1:]
-    gui = not args or args[0] == "gui"
+    sub = _subcommand(args)
+    gui = sub is None or sub == "gui"
     try:
         if args == ["--self-test"]:
             return self_test()

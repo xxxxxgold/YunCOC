@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -249,9 +251,13 @@ class VillageMixin:
         path = self._obstacles_path()
         if path is None:
             return
+        temp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
-            path.write_text(json.dumps({k: v.isoformat() for k, v in ran.items()}), encoding="utf-8")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(json.dumps({k: v.isoformat() for k, v in ran.items()}), encoding="utf-8")
+            os.replace(temp, path)
         except OSError as exc:
+            temp.unlink(missing_ok=True)
             log.debug("Couldn't save %s: %s", path, exc)
 
     def know_village(self) -> None:
@@ -271,6 +277,7 @@ class VillageMixin:
             (told, text), self._tag_export = self._tag_export, None
             if told == account:
                 self._keep_village(text, now)
+                account = self._account
         if self._village_stale(account, now):
             day, tries = self._village_tries.get(account, ("", 0))
             tries = tries if day == today else 0
