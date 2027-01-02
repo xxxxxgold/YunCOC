@@ -720,3 +720,53 @@ def test_closing_the_game_wins_over_filling_first(tmp_path, monkeypatch):
     bot, stopped, _, _ = _filling(tmp_path, monkeypatch, set())
     bot.config.upgrade.pause_when_idle = True  # (both on in a file edited by hand)
     assert bot._leave_for_upgrades() and stopped
+
+
+def test_slots_left_disabled_categories_tz_aware_recent_and_centred_single_refresh(tmp_path, monkeypatch):
+    from datetime import timezone
+    from types import SimpleNamespace
+    import numpy as np
+
+    bot, _, _ = _bot(tmp_path, [])
+    u = bot.config.upgrade
+    bot.village = townhall.Village(14, {townhall.LABORATORY: (12, 1)}, timestamp=int(NOW - 60))
+    path = upgradable.path_for(tmp_path / "village.json")
+    upgradable.save(path, "buildings", bot.village, {"Cannon", "Town Hall", "Archer Queen"}, "2026-11-12")
+    both = {"builders": True, "lab": False}
+    # buildings=True, heroes=False, town_hall=False, only=[] -> only Cannon remains; once upgrading, builders=True
+    u.only, u.buildings, u.heroes, u.town_hall = [], True, False, False
+    bot.village.counts[CANNON] = 1
+    bot.village.finishing[CANNON] = (int(NOW) + 999,)
+    assert bot._slots_left(both)["builders"] is True
+    # buildings=False, heroes=True, heroes_only=["Barbarian King"] -> Archer Queen not picked -> builders=True
+    u.buildings, u.heroes, u.heroes_only, u.heroes_then_rest = False, True, ["Barbarian King"], False
+    assert bot._slots_left(both)["builders"] is True
+
+    # TZ-aware _now() must not raise TypeError in _village_recent().
+    bot._now = lambda: datetime.fromtimestamp(NOW, tz=timezone.utc)
+    assert bot._village_recent() is True
+
+    # _wake_on() respects bot.mode ("builder" with builder.upgrade=False -> False).
+    bot.config.bot.mode = "builder"
+    bot.config.upgrade.enabled = True
+    bot.config.builder.upgrade = False
+    assert bot._wake_on() is False
+
+    # _centred() takes only 1 refresh() when setting both zoom_reference and _home_view.
+    refreshes = 0
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    bot.game = SimpleNamespace(
+        zoom_reference=None,
+        zoom_out=lambda **kw: None,
+        pinch_pans=False,
+        refresh=lambda: (nonlocal_refreshes := refreshes + 1) and frame,
+    )
+    cnt = [0]
+    bot.game.refresh = lambda: (cnt.__setitem__(0, cnt[0] + 1) or frame)
+    bot._zoom_due = True
+    bot._centre_due = True
+    bot._home_fresh = True
+    bot._home_view = None
+    bot._centred_in_a_row = 0
+    bot._centred(zoom=True)
+    assert cnt[0] == 1 and bot.game.zoom_reference is not None and bot._home_view is not None

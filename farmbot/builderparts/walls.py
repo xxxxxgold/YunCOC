@@ -41,7 +41,12 @@ def _wall_buttons(game: Game) -> dict[str | None, Match]:
 def _green_button(screen: np.ndarray, region: tuple[int, int, int, int]) -> tuple[int, int] | None:
     """Centre of the biggest bright green area in ``region`` (x0, y0, x1, y1):
     the price button of the builder base upgrade window."""
+    h, w = screen.shape[:2]
     x0, y0, x1, y1 = region
+    x0, y0 = max(min(x0, w), 0), max(min(y0, h), 0)
+    x1, y1 = max(min(x1, w), 0), max(min(y1, h), 0)
+    if x1 <= x0 or y1 <= y0:
+        return None
     hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (35, 150, 170), (50, 255, 255))
     count, _, stats, centres = cv2.connectedComponentsWithStats(mask)
@@ -123,6 +128,10 @@ def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, in
         return 0, None, loot
     spare = getattr(loot, kind) - keep[kind]
     if not price:
+        if red and kind == budget[0]:
+            known.pop("price", None)
+            log.info("Builder walls: %s", "not enough to pay for one (its price shows red)")
+            return 0, None, loot
         # Unread: the price last seen. Never tap Upgrade without knowing it's
         # paid for (short of loot, the game offers to make it up in gems).
         price = known.get("price")
@@ -177,6 +186,10 @@ def _confirm_walls(game: Game, timeout: float = WINDOW_TIMEOUT) -> bool:
 
 
 def _is_green(screen: np.ndarray, match) -> bool:
-    x0, y0 = match.x - match.w // 2, match.y - match.h // 2
-    patch = cv2.cvtColor(screen[y0:y0 + match.h, x0:x0 + match.w], cv2.COLOR_BGR2HSV)
+    h, w = screen.shape[:2]
+    x0, y0 = max(match.x - match.w // 2, 0), max(match.y - match.h // 2, 0)
+    x1, y1 = min(match.x - match.w // 2 + match.w, w), min(match.y - match.h // 2 + match.h, h)
+    if x1 <= x0 or y1 <= y0:
+        return False
+    patch = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
     return float(np.median(patch[:, :, 1])) > 60 and 30 <= float(np.median(patch[:, :, 0])) <= 70

@@ -25,30 +25,62 @@ def closed_reason(config, now: datetime) -> str | None:
     return "outside active hours" + (f" (resumes {upcoming:02d}:00)" if upcoming is not None else "")
 
 
-PLAYING_STEP = timedelta(minutes=15)  # playing_time looks at the schedule this often
+_DEFAULT_CLOSED_REASON = closed_reason
+PLAYING_STEP = timedelta(minutes=15)  # kept for compatibility with callers/tests
+
+
+def _hour_open(config, dt: datetime, seed: str, day_cache: dict) -> bool:
+    if closed_reason is not _DEFAULT_CLOSED_REASON:
+        return closed_reason(config, dt) is None
+    sched = config.schedule
+    day = dt.date()
+    off = day_cache.get(day)
+    if off is None:
+        off = day_cache[day] = human.day_off(seed, day, sched.day_off_every)
+    if off:
+        return False
+    return (not sched.enabled) or (dt.hour in sched.active_hours)
 
 
 def playing_time(config, now: datetime, left: timedelta) -> timedelta:
     """How much of the time ``left`` from ``now`` on the schedule lets a farm
     play (playing hours and days off; not the daily limit)."""
-    plays = at = timedelta()
-    while at < left:
-        step = min(PLAYING_STEP, left - at)
-        if closed_reason(config, now + at) is None:
-            plays += step
-        at += step
+    if left <= timedelta():
+        return timedelta()
+    seed = str(instances.resolve(config, "farm").parent)
+    day_cache: dict = {}
+    plays = timedelta()
+    cur, end = now, now + left
+    while cur < end:
+        next_hour = cur.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        nxt = min(next_hour, end)
+        if _hour_open(config, cur, seed, day_cache):
+            plays += nxt - cur
+        cur = nxt
     return plays
 
 
 def last_hours_from(config, now: datetime, end: datetime, hours: timedelta) -> datetime:
     """From when on only ``hours`` are left to play before ``end`` (as
     :func:`playing_time` counts them), ``now`` at the earliest."""
-    plays, at = timedelta(), end
-    while plays < hours and at > now:
-        at -= PLAYING_STEP
-        if closed_reason(config, at) is None:
-            plays += PLAYING_STEP
-    return max(at, now)
+    if hours <= timedelta() or end <= now:
+        return max(end, now)
+    seed = str(instances.resolve(config, "farm").parent)
+    day_cache: dict = {}
+    need = hours
+    cur = end
+    while need > timedelta() and cur > now:
+        hour_start = cur.replace(minute=0, second=0, microsecond=0)
+        if hour_start == cur:
+            hour_start -= timedelta(hours=1)
+        prev = max(hour_start, now)
+        if _hour_open(config, prev, seed, day_cache):
+            span = cur - prev
+            if span >= need:
+                return cur - need
+            need -= span
+        cur = prev
+    return max(cur, now)
 
 
 class ScheduleMixin:

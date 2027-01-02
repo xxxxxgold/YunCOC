@@ -72,3 +72,60 @@ def test_cart_tags_clamps_offscreen_bounds_and_close_window_and_helpers_scope_re
     assert helpers.idle_bubble(helper_game, helpers.APPRENTICE) is not None
     assert len(helper_regions) == 1 and isinstance(helper_regions[0], Rect)
     assert helper_regions[0].w < 300 and helper_regions[0].h < 250
+
+
+def test_builderparts_bounds_scaled_hero_health_drag_sign_and_end_battle_guard(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+
+    from farmbot.builderparts import battle, cards, heroes, view, walls
+    from farmbot.config import BuilderConfig
+
+    # 800-high screen with default card_y=830 must not crash card_state or hero_health.
+    short = np.zeros((800, 1422, 3), dtype=np.uint8)
+    cfg = BuilderConfig()
+    assert cards.card_state(short, 200, cfg) == "empty"
+    assert cards.troop_count(short, cards.Slot(1, 20), cfg, None) == 1  # clamped x<30 no longer crashes cvtColor
+    assert cards.troop_count(short, cards.Slot(1, 20), BuilderConfig(card_y=900), None) is None
+    assert heroes.hero_health(short, cfg) is None
+
+    # Shifted phone hero_x=315: green health bar above hero_x must be detected.
+    phone = np.zeros((920, 1400, 3), dtype=np.uint8)
+    phone_cfg = BuilderConfig(hero_x=315, card_y=683)
+    phone[673:723, 285:345] = (40, 180, 200)  # non-grey card portrait
+    phone[640:648, 280:316] = (0, 240, 0)  # 36px green bar starting at bar_left=280 (half of 72)
+    hp = heroes.hero_health(phone, phone_cfg)
+    assert hp is not None and 0.4 <= hp <= 0.6
+
+    # choose_hero closes picker when _open_picker returns [].
+    closed = []
+    monkeypatch.setattr(heroes, "current_hero", lambda *a: "machine")
+    monkeypatch.setattr(heroes, "_hero_art", lambda *a: [np.zeros((10, 10), dtype=np.uint8)])
+    monkeypatch.setattr(heroes, "_open_picker", lambda *a: [])
+    monkeypatch.setattr(heroes, "_close_picker", lambda *a: closed.append(1))
+    dummy_game = SimpleNamespace(refresh=lambda: phone)
+    assert heroes.choose_hero(dummy_game, cfg, "copter") is False and closed == [1]
+
+    # _drag() with negative dx in (-80, 0) keeps every swipe >= 80px and preserves net dx.
+    swipes = []
+    drag_game = SimpleNamespace(
+        swipe=lambda x1, y1, x2, y2, ms: swipes.append((x2 - x1, y2 - y1)),
+        wait=lambda s: None,
+    )
+    view._drag(drag_game, 500, 400, -50, 0)
+    assert len(swipes) == 2 and all(np.hypot(dx, dy) >= view.VIEW_LEAST_DRAG for dx, dy in swipes)
+    assert sum(dx for dx, _ in swipes) == -50
+
+    # _green_button / _is_green survive negative or out-of-bounds slices.
+    assert walls._green_button(short, (-200, 900, 100, 1200)) is None
+    assert walls._is_green(short, SimpleNamespace(x=-50, y=-50, w=20, h=20)) is False
+
+    # end_battle guards missing T.BB_RETURN_HOME.
+    eb_game = SimpleNamespace(
+        size=(1177, 920),
+        has=lambda name: name == battle.T.END_BATTLE,
+        click=lambda *a, **kw: True,
+        wait=lambda s: None,
+        wait_for=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not wait_for missing template")),
+    )
+    assert battle.end_battle(eb_game) is False

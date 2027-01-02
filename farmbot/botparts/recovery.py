@@ -53,7 +53,9 @@ class RecoveryMixin:
         self.game.wait(STOP_APP_WAIT)
         self.ensure_game_running()
         self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        screens.settle(self.game)
+        if screens.settle(self.game) is screens.Screen.HOME:
+            self.game.zoom_out(force=True)
+            self.game.pinch_pans = False
 
     def _refocus_mends_pinch(self) -> bool:
         """The quick mend first: the game sent to the background and brought
@@ -95,6 +97,7 @@ class RecoveryMixin:
         out first, once a round (back from a battle it's zoomed in a
         little); ``zoom``: zoomed out again (the boat: the view may be as
         the last job left it)."""
+        screen: np.ndarray | None = None
         if zoom or self._zoom_due:
             self._zoom_due = False
             self.game.zoom_out()
@@ -103,11 +106,13 @@ class RecoveryMixin:
             if self._home_fresh or self.game.zoom_reference is None:
                 # The village all the way out, as the game loaded it: a later
                 # zoom-out leaving it well bigger didn't zoom (see Game._pinch_ignored).
-                self.game.zoom_reference = self.game.refresh().copy()
+                screen = self.game.refresh()
+                self.game.zoom_reference = screen.copy()
         if not (RECENTRE and self._centre_due) or self._centred_in_a_row >= RECENTRE_RETIRE:
             return
         self._centre_due = False
-        screen = self.game.refresh()
+        if screen is None:
+            screen = self.game.refresh()
         if self._home_view is None or self._home_fresh:
             self._home_view, self._home_fresh = screen.copy(), False
             return
@@ -124,6 +129,8 @@ class RecoveryMixin:
         and the display is checked again."""
         self.game.device = device
         self.game.screen = None
+        self.game.pinch_pans = False
+        self._pinch_reopens = []
         self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
         self._fresh_at = None
         self._check_display()
@@ -132,6 +139,7 @@ class RecoveryMixin:
         """Closes the game and starts it again (after a failed round)."""
         log.warning("Restarting the game after a failed round")
         self.game.device.stop_app(self.config.device.package)
+        self._left_selected = self._left_zoomed_in = False
         self.game.wait(STOP_APP_WAIT)
         self.ensure_game_running()
 
@@ -241,7 +249,10 @@ class RecoveryMixin:
         if emulator:
             log.warning("The emulator's display was off: %s. Closing the game to start it at the right one",
                         "; ".join(wrong))
-            self.game.device.stop_app(self.config.device.package)
+            try:
+                self.game.device.stop_app(self.config.device.package)
+            except DeviceError as exc:
+                log.info("Couldn't close the game: %s", exc)
             self.game.screen = None
         else:
             std = display.standard
@@ -307,7 +318,5 @@ class RecoveryMixin:
         self.status("Restarting the emulator")
         self.notifier.send("Restarting the emulator", "The game kept failing, so COCFARM is restarting the "
                            "emulator. It carries on by itself once the game is back.", "on_emulator_restart", "warn")
-        self.game.device = self._reopen_device()
-        self.game.screen = None
-        self._check_display()
+        self.use_device(self._reopen_device())
         self.ensure_game_running()

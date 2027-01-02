@@ -38,12 +38,15 @@ def card_state(screen: np.ndarray, x: int, cfg: BuilderConfig) -> str:
     the first base) = ready, green = on the field, grey = dead, anything
     else = no card."""
     y = cfg.card_y
-    patch = screen[y - 34:y - 18, max(x - 30, 0):x + 30]
+    patch = screen[max(y - 34, 0):max(y - 18, 0), max(x - 30, 0):max(x + 30, 0)]
     if patch.size == 0:
         return "empty"
     # A card shows a detailed troop picture; an empty slot is a dashed
     # outline over the map (sometimes water, the same blue as some cards).
-    picture = cv2.cvtColor(screen[y - 10:y + 30, max(x - 30, 0):x + 30], cv2.COLOR_BGR2GRAY)
+    pic_crop = screen[max(y - 10, 0):max(y + 30, 0), max(x - 30, 0):max(x + 30, 0)]
+    if pic_crop.size == 0:
+        return "empty"
+    picture = cv2.cvtColor(pic_crop, cv2.COLOR_BGR2GRAY)
     if float(picture.std()) < CARD_DETAIL:
         return "empty"
     h, s, v = (float(np.median(c)) for c in cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)))
@@ -53,7 +56,7 @@ def card_state(screen: np.ndarray, x: int, cfg: BuilderConfig) -> str:
         return "ready"  # fresh troop
     if 100 <= h <= 125 and s > 120 and v >= 60:
         return "ready"  # blue: counted ordinary troops, or carried-over troops
-    if _health_bar(screen[y - 34:y - 18, max(x - 44, 0):max(x - 24, 0)]) >= HURT_BAR:
+    if _health_bar(screen[max(y - 34, 0):max(y - 18, 0), max(x - 44, 0):max(x - 24, 0)]) >= HURT_BAR:
         return "out"  # hurt: a shorter green, yellow, orange or red bar on its dark track (half of each: grey)
     if s < 30 and v > 80:
         return "dead"
@@ -77,7 +80,9 @@ def _health_bar(patch: np.ndarray) -> int:
 
 def troop_count(screen: np.ndarray, slot: Slot, cfg: BuilderConfig, vision: Vision) -> int | None:
     """Ordinary blue cards show Nx; purple/remaining single-unit cards hold one."""
-    patch = screen[cfg.card_y - 34:cfg.card_y - 18, slot.x - 30:slot.x + 30]
+    patch = screen[max(cfg.card_y - 34, 0):max(cfg.card_y - 18, 0), max(slot.x - 30, 0):max(slot.x + 30, 0)]
+    if patch.size == 0:
+        return None
     h, _, v = np.median(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV), axis=(0, 1))
     if not (100 <= h <= 125 and v > 170):
         return 1

@@ -41,19 +41,20 @@ class UpgradesMixin:
         before, after = upgrade.around_walls(cfg.upgrade.order, upgrade.home_kinds(cfg.upgrade), cfg.walls.enabled)
         full: set[str] = set()
         if cfg.upgrade.enabled:
-            full = self.full_storages()
-            if full and self._recheck_storages("home"):
-                full = self.full_storages()  # bigger now (a storage built or upgraded): maybe not full
-            full |= self._upgrade_amounts_reached()  # (or holding the amount set to start at)
             if cfg.upgrade.wake_up or cfg.upgrade.pause_when_idle or cfg.upgrade.fill_then_pause:
                 full = {"gold", "elixir", "dark"}  # tried with the loot held: what it covers starts
+            else:
+                full = self.full_storages()
+                if full and self._recheck_storages("home"):
+                    full = self.full_storages()  # bigger now (a storage built or upgraded): maybe not full
+                full |= self._upgrade_amounts_reached()  # (or holding the amount set to start at)
             if not full:
                 self._why_no_upgrades()
                 if cfg.upgrade.equipment:  # (ore: not from the storages, so looked at with none full too)
                     self.status("Upgrading equipment")
                     self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
                                                         locked=self.locked(), kinds=["equipment"]))
-            if full and (before or not after):
+            if full and before:
                 self._home_upgrades(full, before, walls_after=cfg.walls.enabled, handed=handed)
         runs_after = bool(cfg.upgrade.enabled and full and after)  # (upgrades after the walls, this round)
         if cfg.walls.enabled:
@@ -197,7 +198,7 @@ class UpgradesMixin:
         except DeviceError as stop:
             log.info("Couldn't close the game: %s", stop)
         self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
-        self._wait_offline((back - now).total_seconds())
+        self._wait_offline(max(back.timestamp() - now.timestamp(), 0.0))
         self.checkpoint()
         self._read_village_again()  # is it done? (and the new Town Hall's level)
         return True
@@ -236,16 +237,23 @@ class UpgradesMixin:
         builders: tuple[str, ...] | None = None  # (anything in the list, walls aside)
         every_hero = tuple(gamedata.HEROES.values())
         heroes = every_hero if u.heroes_then_rest else tuple(u.heroes_only) or every_hero
-        if u.only:  # the buildings picked, and what builders go to besides
-            builders = (*u.only, *(("Town Hall",) if u.town_hall else ()),
-                        *(heroes if u.heroes and "heroes" not in self.locked() else ()))
+        active_heroes = heroes if u.heroes and "heroes" not in self.locked() else ()
+        if not u.buildings:
+            builders = active_heroes
+        elif u.only:  # the buildings picked, and what builders go to besides
+            builders = (*u.only, *(("Town Hall",) if u.town_hall else ()), *active_heroes)
         out = {}
         for slot, which, picks in (("builders", "buildings", builders),
                                    ("lab", "research", tuple(u.research_only) or None)):
-            left = upgradable.left_to_start(path, self.village, which, picks, now) if wanted[slot] else set()
-            if left is not None and picks is None:
+            if wanted[slot] and picks == ():
+                left: set[str] | None = set()
+            else:
+                left = upgradable.left_to_start(path, self.village, which, picks, now) if wanted[slot] else set()
+            if left is not None and picks is None and slot == "builders":
                 left.discard("Wall")  # (walls have settings of their own)
-                left -= set(gamedata.HEROES.values()) - set(heroes)  # (heroes not picked)
+                if not u.town_hall:
+                    left.discard("Town Hall")
+                left -= set(every_hero) - set(active_heroes)  # (heroes off or not picked)
             out[slot] = left is not None and not left
         return out
 
@@ -284,7 +292,7 @@ class UpgradesMixin:
     def _village_recent(self) -> bool:
         """The village data is from the last WAKE_REREAD (its own time)."""
         stamp = self.village.timestamp if self.village is not None else 0
-        return bool(stamp) and self._now() - datetime.fromtimestamp(stamp) < WAKE_REREAD
+        return bool(stamp) and (self._now().timestamp() - stamp) < WAKE_REREAD.total_seconds()
 
     def _fresh_village(self, now: bool = False) -> bool:
         """Read the village data again (when what's under way ends): at most
@@ -304,10 +312,11 @@ class UpgradesMixin:
 
     def _wake_on(self) -> bool:
         """Upgrades → "Close COCFARM between upgrades", "Fill, then close" or
-        "Close the game" is on, with upgrades on in either village."""
+        "Close the game" is on, with upgrades active in a farmed village."""
         u = self.config.upgrade
-        return bool((u.wake_up or u.pause_when_idle or u.fill_then_pause)
-                    and (u.enabled or self.config.builder.upgrade))
+        if not (u.wake_up or u.pause_when_idle or u.fill_then_pause):
+            return False
+        return any(self._home_slots_wanted().values()) or any(self._bb_slots_wanted().values())
 
     def _home_slots_wanted(self) -> dict[str, bool]:
         """The home village's slots its upgrades use ("builders", "lab");
@@ -321,10 +330,13 @@ class UpgradesMixin:
         """The builder base's slots its upgrades use ("bb_builders",
         "bb_lab"): only while the builder base is farmed (mode "auto" or
         "builder", unlocked, its boat found)."""
+        from farmbot import bob
+
         b, mode, locked = self.config.builder, self.config.bot.mode, self.locked()
         on = (b.upgrade and mode != "home" and "builder_base" not in locked
               and not (mode == "auto" and (self._no_boat or self._extra_off("builder"))))
-        return {"bb_builders": bool(on and (b.upgrade_buildings or (b.upgrade_heroes
+        bob_heroes = bool(b.toward_bob and (p := bob.picks(self.village)) and p.heroes)
+        return {"bb_builders": bool(on and (b.upgrade_buildings or ((b.upgrade_heroes or bob_heroes)
                                                                     and "builder_heroes" not in locked))),
                 "bb_lab": bool(on and b.upgrade_lab)}
 
@@ -483,7 +495,9 @@ class UpgradesMixin:
         if war is not None:
             at = min(at, war.timestamp())
         now = self._now()
-        back = datetime.fromtimestamp(at) + wakeup.AFTER
+        back_ts = at + wakeup.AFTER.total_seconds()
+        wait_s = max(back_ts - now.timestamp(), 0.0)
+        back = datetime.fromtimestamp(back_ts, tz=now.tzinfo)
         why = self._wake_reason(at)
         for_what = {"": "the next upgrade", BATTLE_DAY: "battle day in the clan war",
                     LAST_HOURS: "the clan war's last hours", RETRY: "another try at the clan war"}[why]
@@ -493,7 +507,7 @@ class UpgradesMixin:
             log.info("Couldn't close the game: %s", stop)
         self._left_selected = self._left_zoomed_in = False  # (the game opens afresh)
         closes = self.config.upgrade.wake_up and self._schedule_wake is not None  # (else: paused, COCFARM open)
-        if back - now >= wakeup.SOON and closes and self._schedule_wake(back):
+        if wait_s >= wakeup.SOON.total_seconds() and closes and self._schedule_wake(back):
             self.left_until, self.left_for = back, why
             log.info("Close between upgrades: every builder and laboratory is busy: closing until %s, for %s",
                      f"{back:%a %H:%M}", for_what)
@@ -502,7 +516,7 @@ class UpgradesMixin:
                                "on_stopped", "info")
             self.status(f"Closed until {back:%a %H:%M}: Windows opens COCFARM for {for_what}")
             return True
-        if back - now >= wakeup.SOON and self.config.upgrade.wake_up:
+        if wait_s >= wakeup.SOON.total_seconds() and self.config.upgrade.wake_up:
             log.info("Close between upgrades: Windows wasn't set to open COCFARM: waiting with it open")
         log.info("Pause between upgrades: every builder and laboratory is busy (or has nothing left to start): "
                  "not attacking until %s, %s", f"{back:%a %H:%M}",
@@ -513,7 +527,7 @@ class UpgradesMixin:
                                + (f"for {for_what}." if why else "once the next upgrade is done."),
                                "on_stopped", "info")
         self.status(f"Every builder busy: paused until {for_what} at {back:%a %H:%M}")
-        self._wait_offline(max((back - now).total_seconds(), 0))
+        self._wait_offline(wait_s)
         self._upgrades_busy.clear()  # (what it waited for is done: the list is opened again)
         if why:
             self._war_look_next()

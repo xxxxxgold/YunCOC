@@ -123,6 +123,8 @@ def end_battle(game: Game) -> bool:
     game.wait(SURRENDER_WAIT)
     if game.has(T.SURRENDER_OK):
         game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_TIMEOUT)
+    if not game.has(T.BB_RETURN_HOME):
+        return False
     return game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_TIMEOUT, region=_return_home_region(game)) is not None
 
 

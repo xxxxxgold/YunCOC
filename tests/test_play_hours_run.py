@@ -90,3 +90,22 @@ def test_closed_reason_needs_only_the_settings():
     assert closed_reason(cfg, datetime(2026, 1, 5, 11, 30)) == "outside active hours (resumes 14:00)"
     assert closed_reason(cfg, datetime(2026, 1, 5, 14, 59)) is None
     assert closed_reason(cfg, datetime(2026, 1, 5, 15, 0)) == "outside active hours (resumes 10:00)"
+
+
+def test_playing_time_and_last_hours_from_respect_exact_hour_boundaries():
+    from datetime import timedelta
+    from farmbot.botparts.schedule import last_hours_from, playing_time
+
+    cfg = Config()
+    cfg.schedule.enabled = True
+    cfg.schedule.active_hours = list(range(8, 22))
+    # 21:55 -> 22:05 has only 5 active minutes (21:55..22:00), not 10.
+    assert playing_time(cfg, datetime(2026, 1, 5, 21, 55), timedelta(minutes=10)) == timedelta(minutes=5)
+    # end=10:05 with active [8, 9]: 1h of active play starts at 09:00, not 09:05.
+    cfg.schedule.active_hours = [8, 9]
+    assert last_hours_from(cfg, datetime(2026, 1, 5, 7, 0), datetime(2026, 1, 5, 10, 5), timedelta(hours=1)) == \
+        datetime(2026, 1, 5, 9, 0)
+    # end=10:05 with active [10]: 3m of active play starts at 10:02.
+    cfg.schedule.active_hours = [10]
+    assert last_hours_from(cfg, datetime(2026, 1, 5, 9, 0), datetime(2026, 1, 5, 10, 5), timedelta(minutes=3)) == \
+        datetime(2026, 1, 5, 10, 2)

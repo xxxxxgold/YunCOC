@@ -21,12 +21,23 @@ def without_hero(cfg: BuilderConfig) -> BuilderConfig:
                    first_troop_x=round(cfg.first_troop_x - cfg.card_step))
 
 
+def _safe_crop(screen: np.ndarray, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
+    h, w = screen.shape[:2]
+    cy0, cy1 = max(min(y0, h), 0), max(min(y1, h), 0)
+    cx0, cx1 = max(min(x0, w), 0), max(min(x1, w), 0)
+    return screen[cy0:cy1, cx0:cx1]
+
+
+def _swap_button(cfg: BuilderConfig) -> tuple[int, int]:
+    k = cfg.card_step / BuilderConfig.card_step  # (phones draw the bar a little bigger)
+    return round(cfg.hero_x + SWAP_BUTTON[0] * k), round(cfg.card_y + SWAP_BUTTON[1] * k)
+
+
 def hero_waits(screen: np.ndarray, cfg: BuilderConfig) -> bool:
     """The hero's card has its green swap button: only while the hero is
     still to be placed (a hero that can't be swapped has none)."""
-    k = cfg.card_step / BuilderConfig.card_step  # (phones draw the bar a little bigger)
-    x, y = round(cfg.hero_x + SWAP_BUTTON[0] * k), round(cfg.card_y + SWAP_BUTTON[1] * k)
-    area = screen[max(y - 10, 0):y + 10, max(x - 20, 0):x + 22]
+    x, y = _swap_button(cfg)
+    area = _safe_crop(screen, y - 10, y + 10, x - 20, x + 22)
     if not area.size:
         return False
     h, s, v = cv2.split(cv2.cvtColor(area, cv2.COLOR_BGR2HSV))
@@ -42,7 +53,10 @@ def hero_out(screen: np.ndarray, cfg: BuilderConfig) -> bool:
     if hero_waits(screen, cfg):
         return False  # (the map shows through above the card: its reds and yellows passed for a bar)
     x, y = cfg.hero_x, cfg.card_y
-    band = cv2.cvtColor(screen[y - 66:y - 40, x - 38:x + 40], cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    crop = _safe_crop(screen, y - 66, y - 40, x - 38, x + 40)
+    if not crop.size:
+        return False
+    band = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3)
     bar = (band[:, 1] > 160) & (band[:, 2] > 190) & ((band[:, 0] <= 60) | (band[:, 0] >= 170))
     # Not out (or waiting at the second base): 0; out: 0.04 (badly hurt) to 0.26.
     return float(bar.mean()) > 0.018
@@ -60,10 +74,18 @@ def hero_health(screen: np.ndarray, cfg: BuilderConfig) -> float | None:
     """The hero's health (0-1) from the bar over its card: 0 if the card is
     greyed out (dead), ``None`` if there's no bar (not hurt yet)."""
     x, y = cfg.hero_x, cfg.card_y
-    card = cv2.cvtColor(screen[y - 10:y + 40, x - 30:x + 30], cv2.COLOR_BGR2HSV)
-    if card.size and float(np.median(card[:, :, 1])) < 30:
-        return 0.0
-    band = cv2.cvtColor(screen[y - 70:y - 18, BAR_LEFT - 6:BAR_LEFT + BAR_LENGTH + 6], cv2.COLOR_BGR2HSV)
+    card_crop = _safe_crop(screen, y - 10, y + 40, x - 30, x + 30)
+    if card_crop.size:
+        card = cv2.cvtColor(card_crop, cv2.COLOR_BGR2HSV)
+        if float(np.median(card[:, :, 1])) < 30:
+            return 0.0
+    k = cfg.card_step / BuilderConfig.card_step
+    bar_left = cfg.hero_x + round((BAR_LEFT - BuilderConfig.hero_x) * k)
+    bar_len = max(1, round(BAR_LENGTH * k))
+    band_crop = _safe_crop(screen, y - 70, y - 18, bar_left - 6, bar_left + bar_len + 6)
+    if not band_crop.size:
+        return None
+    band = cv2.cvtColor(band_crop, cv2.COLOR_BGR2HSV)
     h, s, v = band[:, :, 0].astype(int), band[:, :, 1], band[:, :, 2]
     fill = (s > 150) & (v > 140) & (((h >= 35) & (h <= 65)) | ((h >= 18) & (h < 35)) | (h >= 170) | (h <= 6))
     best = 0
@@ -81,7 +103,7 @@ def hero_health(screen: np.ndarray, cfg: BuilderConfig) -> float | None:
         best = max(best, run)
     if best < 4:
         return None
-    return min(best / BAR_LENGTH, 1.0)
+    return min(best / bar_len, 1.0)
 
 
 # The hero's ability charge: three bars over its card while it's on the
@@ -113,10 +135,13 @@ def hero_charges(screen: np.ndarray, cfg: BuilderConfig) -> int:
 
 def _picker_right_edge(screen: np.ndarray, tx: int, ty: int) -> int:
     """x of the hero picker's light right border (the screen's edge if none)."""
-    band = cv2.cvtColor(screen[ty + 10:ty + 150, tx:], cv2.COLOR_BGR2HSV)
+    crop = _safe_crop(screen, ty + 10, ty + 150, tx, screen.shape[1])
+    if not crop.size:
+        return screen.shape[1]
+    band = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     light = ((band[:, :, 2] > 170) & (band[:, :, 1] < 60)).mean(axis=0)
     columns = np.nonzero(light > 0.6)[0]
-    return tx + int(columns[0]) if len(columns) else screen.shape[1]
+    return max(tx, 0) + int(columns[0]) if len(columns) else screen.shape[1]
 
 
 def _likeness(image: np.ndarray, art: np.ndarray, sizes=np.arange(0.5, 1.25, 0.05)) -> float:
@@ -135,8 +160,7 @@ def _open_picker(game: Game, cfg: BuilderConfig) -> list[tuple[np.ndarray, tuple
     where to tap each; ``None`` if it didn't open."""
     if not game.has(T.BB_CHANGE_HEROES):
         return None
-    dx, dy = SWAP_BUTTON
-    game.tap(cfg.hero_x + dx, cfg.card_y + dy)
+    game.tap(*_swap_button(cfg))
     title = game.wait_for(T.BB_CHANGE_HEROES, timeout=PICKER_TIMEOUT)
     if title is None:
         log.info("The hero picker didn't open")
@@ -148,16 +172,18 @@ def _open_picker(game: Game, cfg: BuilderConfig) -> list[tuple[np.ndarray, tuple
         px, py = title.x + ox, title.y + oy
         if px + 40 > right:
             break  # past the picker: the battle screen behind it
-        portrait = cv2.cvtColor(screen[max(py - 50, 0):py + 55, max(px - 50, 0):px + 50], cv2.COLOR_BGR2GRAY)
-        if portrait.shape[0] < 100 or portrait.shape[1] < 100 or float(portrait[25:80, 20:80].std()) < 25:
+        crop = _safe_crop(screen, py - 50, py + 55, px - 50, px + 50)
+        if crop.shape[0] < 100 or crop.shape[1] < 100:
+            continue  # no hero in this slot
+        portrait = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        if float(portrait[25:80, 20:80].std()) < 25:
             continue  # no hero in this slot
         options.append((portrait, (px, py)))
     return options
 
 
 def _close_picker(game: Game, cfg: BuilderConfig) -> None:
-    dx, dy = SWAP_BUTTON
-    game.tap(cfg.hero_x + dx, cfg.card_y + dy)
+    game.tap(*_swap_button(cfg))
 
 
 def switch_hero(game: Game, cfg: BuilderConfig) -> bool:
@@ -166,7 +192,10 @@ def switch_hero(game: Game, cfg: BuilderConfig) -> bool:
     x, y = cfg.hero_x, cfg.card_y
     # The card shows a close-up of the hero: matched at a few sizes against
     # each picker portrait, it looks most like its own.
-    current = cv2.cvtColor(game.refresh()[y - 35:y + 40, x - 33:x + 33], cv2.COLOR_BGR2GRAY)
+    cur_crop = _safe_crop(game.refresh(), y - 35, y + 40, x - 33, x + 33)
+    if not cur_crop.size:
+        return False
+    current = cv2.cvtColor(cur_crop, cv2.COLOR_BGR2GRAY)
     options = _open_picker(game, cfg)
     if options is None:
         return False
@@ -195,7 +224,10 @@ def _hero_art(game: Game, key: str) -> list[np.ndarray]:
 def current_hero(game: Game, screen: np.ndarray, cfg: BuilderConfig) -> str | None:
     """Which hero is on the card ("machine" or "copter"), or ``None``."""
     x, y = cfg.hero_x, cfg.card_y
-    area = cv2.cvtColor(screen[y - 35:y + 50, x - 43:x + 43], cv2.COLOR_BGR2GRAY)
+    crop = _safe_crop(screen, y - 35, y + 50, x - 43, x + 43)
+    if not crop.size:
+        return None
+    area = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     sizes = np.arange(0.85, 1.16, 0.05)
     scores = {key: max((_likeness(area, art, sizes) for art in _hero_art(game, key)), default=0.0) for key in HEROES}
     key = max(scores, key=scores.get)
@@ -210,7 +242,10 @@ def choose_hero(game: Game, cfg: BuilderConfig, want: str) -> bool:
         return False
     art = _hero_art(game, want)
     options = _open_picker(game, cfg) if art else None
+    if options is None:
+        return False
     if not options:
+        _close_picker(game, cfg)
         return False
     score, point = max((max(_likeness(portrait, a) for a in art), point) for portrait, point in options)
     if score < HERO_MATCH:

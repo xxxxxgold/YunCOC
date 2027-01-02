@@ -63,7 +63,8 @@ def _drag(game: Game, cx: int, cy: int, dx: int, dy: int) -> None:
     enough to count as a tap."""
     moves = [(dx, dy)]
     if np.hypot(dx, dy) < VIEW_LEAST_DRAG:
-        moves = [(dx + VIEW_LEAST_DRAG, dy), (-VIEW_LEAST_DRAG, 0)]
+        step = VIEW_LEAST_DRAG if dx >= 0 else -VIEW_LEAST_DRAG
+        moves = [(dx + step, dy), (-step, 0)]
     for mx, my in moves:
         game.swipe(cx - mx // 2, cy - my // 2, cx + mx // 2, cy + my // 2, VIEW_MS)
         game.wait(SHORT_DRAG_SETTLE)
