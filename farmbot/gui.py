@@ -89,13 +89,13 @@ from farmbot.guiparts.cards import (_add_expanding, _fold_of, _folded_in, _hide_
 from farmbot.guiparts.checks import ChecksMixin, NO_VILLAGE
 from farmbot.guiparts.controls import ControlsMixin
 from farmbot.guiparts.dashboard import DashboardMixin
-from farmbot.guiparts.dialogs import (_review_text, ArmyDialog, BelowTitleBar, Confirm, DevicesDialog, HistoryDialog,
+from farmbot.guiparts.dialogs import (_load_unit_icon, _review_text, _UnitTile, ArmyBuilderDialog, ArmyDialog, BelowTitleBar, Confirm, DevicesDialog, HistoryDialog,
                                       MergeDialog, NameDialog, review_rows, REVIEW_TEXT_MAX, ReviewDialog, SECTION_TITLES,
-                                      ShareDialog, SuggestedDialog, VillageDialog, WhatsNewDialog, WhichAccountDialog)
+                                      SetupAssistantDialog, ShareDialog, SuggestedDialog, VillageDialog, WhatsNewDialog, WhichAccountDialog)
 from farmbot.guiparts.form_state import FormStateMixin, MOVED_PAGES, place_now
 from farmbot.guiparts.history import _battle_tip, HistoryMixin
-from farmbot.guiparts.home_village import (EQUIPMENT_HELP, FIRST_HELP, HomeVillageMixin, NO_BUILDERS, ONLY_HELP,
-                                           ORDER_HELP, RESEARCH_HELP, UPGRADE_HELP)
+from farmbot.guiparts.home_village import (EQUIPMENT_HELP, FIRST_HELP, HEROES_HELP, HomeVillageMixin, NO_BUILDERS,
+                                           ONLY_HELP, ORDER_HELP, RESEARCH_HELP, REST_HELP, UPGRADE_HELP)
 from farmbot.guiparts.how_it_plays import HowItPlaysMixin, timings_phases
 from farmbot.guiparts.log_panel import (_LogLinks, _OneLineFormatter, _QueueLogHandler, _Watcher, linked_log_line,
                                         LOG_LINES, LOG_MIN, SETTING_HREF, WATCH_HOLD_MS, WATCH_MARGIN)
@@ -1347,6 +1347,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._prebuilding = False  # the hub's: _prebuild has a turn coming
         self._build_overlay: splash.Overlay | None = None  # the hub's: shown while View builds a farm's window
         self._by_keys = False  # (from the start: the event filter reads it)
+        self._ring: FocusRing | None = None
         self._app_filter = False  # the hub's: its filter of every event in COCFARM is on
         self._stop_when_paused = False  # switched off: stops at the next safe point
         self._profile_cache: dict[int, tuple[float, ProfilesConfig]] = {}
@@ -1389,6 +1390,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._web_said: dict[int, str] = {}  # farm -> why what the page asked didn't work
         self.stop_event: threading.Event | None = None
         self.pause_event = threading.Event()  # Pause: the bot waits at its next safe point
+        self._recorder: Any = None  # active TraceRecorder for this farm while running
         self.play_next: list[str] = []  # the account the browser page's Start asked for (none, or one)
         self.reread_switch_list = threading.Event()  # Read again (Farms page): its bot reads the Switch ID list
         # Read my army from the game (Army tab), the farm playing: the profiles that asked ("": the main
@@ -1537,8 +1539,6 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         if farm == 1:  # one filter for every farm's window: each event passes through all of them
             QApplication.instance().installEventFilter(self)  # Enter presses the focused button
             self._app_filter = True
-            self._by_keys = False  # the keyboard was last used to move about, not the mouse
-            self._ring: FocusRing | None = None
             QApplication.instance().focusChanged.connect(self._show_focus)
         if self.LAZY_PAGES:
             QTimer.singleShot(1500, self._build_pages_idle)
@@ -3208,19 +3208,22 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
 
     def _pick_army(self, *_) -> None:
         """An army picked in the list: the bot makes it at its next visit home."""
-        from farmbot import army
-
         at = self.army_choice.currentIndex()
         if self._loading or not 0 <= at < len(self._army_choices):
             return
         choice = self._army_choices[at]
         self._use_army(choice)
         if choice.kind in ("army", "unsaved"):  # (the others are this account's own, or sized to it)
-            _, problems = self._army_fit(choice.army or [])
-            problems = [line for line in problems if line not in (army.NOT_READ, army.SPACE_NOT_SEEN)]
-            if problems:
-                notice(InfoBarIcon.WARNING, "This account can't take the whole army",
-                       "\n".join(_army_problem(line) for line in problems), duration=10000, parent=self)
+            self._say_army_problems(choice.army or [])
+
+    def _say_army_problems(self, entries: list) -> None:
+        from farmbot import army
+
+        _, problems = self._army_fit(entries)
+        problems = [line for line in problems if line not in (army.NOT_READ, army.SPACE_NOT_SEEN)]
+        if problems:
+            notice(InfoBarIcon.WARNING, "This account can't take the whole army",
+                   "\n".join(_army_problem(line) for line in problems), duration=10000, parent=self)
 
     def _use_army(self, choice) -> None:
         from farmbot import armylist
@@ -3422,6 +3425,48 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         entries = clean_army(read)
         if entries:
             self._add_army(armylist.DEFAULT_NAME, entries)
+
+    def _open_assistant(self) -> None:
+        """Help → Setup assistant: what it suggests is put in (the old values kept a week in History)."""
+        from farmbot import assistant
+
+        self._flush_save()
+        village = self.current_village()
+        dialog = SetupAssistantDialog(self.config, village.town_hall if village is not None else None, self.cards, self)
+        if not dialog.exec() or not dialog.changes:
+            return
+        new = assistant.changed(self.config, dialog.changes)
+        self._apply_changes("Setup assistant", new, snapshots.changes(self.config, new))
+
+    def _edit_army(self) -> None:
+        """Army → Build army: the army picked now, changed by clicking, kept in the list and picked."""
+        from farmbot import armylist, strategies
+        from farmbot.config import clean_army
+
+        attack = self.config.attack
+        before = list(strategies.army_in_use(attack))
+        dialog = ArmyBuilderDialog(before, self._army_have(), self.library().root, self)
+        if not dialog.exec():
+            return
+        chosen = clean_army(dialog.result_army)
+        if not chosen or chosen == before:
+            return
+        # (one from the game or a strategy isn't the account's or the strategy's any more)
+        name = attack.army_name if attack.army_name in self._armies()["armies"] else armylist.DEFAULT_NAME
+        was = copy.deepcopy((attack.army, attack.army_name, attack.recipe))
+        account = self.config.profiles.active
+        self._add_army(name, chosen)
+        self._say_army_problems(chosen)
+
+        def back() -> None:
+            if self.config.profiles.active == account:
+                attack_ = self.config.attack
+                attack_.army, attack_.army_name, attack_.recipe = was
+                self._set_value("attack.recipe", attack_.recipe)
+                self._show_army()
+                self._changed()
+
+        undo_notice("Army changed", back, self)
 
     def _clear_army(self) -> None:
         def give(army: list, name: str) -> None:
@@ -4174,9 +4219,15 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             device = connect()
             instances.connected.add(self.farm)
             vision = Vision(TemplateLibrary(self.config.bot.templates), self.config.bot.threshold)
+            from farmbot import trace
+
+            recorder = trace.open_recorder(self.config, farm=self.farm, device=device)
+            self._recorder = recorder
+            self.events.put(("trace_state", recorder.mode if recorder is not None else None))
             game = Game(device, vision, stop_event=stop_event, ui_scale=self.config.device.ui_scale,
                         window_scale=self.config.device.window_scale,
-                        picture_scales=self.config.device.picture_scales)
+                        picture_scales=self.config.device.picture_scales,
+                        recorder=recorder)
             bot = Bot(game, self.config,
                       on_status=lambda s: self.events.put(("status", s)),
                       on_base=lambda loot, ok: self.events.put(("base", (loot, ok, game.screen))),
@@ -4207,6 +4258,10 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                 bot.run()
             finally:
                 played = played or getattr(game, "village_seen", False)
+                self._recorder = None
+                self.events.put(("trace_state", None))
+                if recorder is not None:
+                    recorder.close()
             if bot.left_until is not None:
                 self.events.put(("left", (bot.left_until, bot.left_for)))
 
@@ -4545,6 +4600,17 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                             "farm plays it.")
                 elif kind == "left":
                     self._left_until = data
+                elif kind == "trace_state":
+                    self._update_trace_controls()
+                elif kind == "trace_saved":
+                    notice(InfoBarIcon.SUCCESS, "Snapshot saved",
+                           f"Saved to {data}. Give this folder to an AI to inspect frames, taps and logs.",
+                           duration=6000, parent=self)
+                elif kind == "trace_exported":
+                    notice(InfoBarIcon.SUCCESS, "Diagnostic bundle exported",
+                           f"Saved redacted zip to {data}.", duration=6000, parent=self)
+                elif kind == "trace_error":
+                    notice(InfoBarIcon.WARNING, "Diagnostic recording", str(data), duration=5000, parent=self)
                 elif kind == "finished":
                     self._stop_when_paused = False
                     if not self._running():  # (else started again already, maybe for another account)
@@ -4599,6 +4665,98 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                     "Every this many attacks, your Ollama suggests a next step. 0: never.", "attacks")
         self.shown_when("ai.enabled", "ai.ollama_url", "ai.model", wrong, command, "ai.suggest_every")
         self._commander_cards(ai)
+
+    def _trace_group(self, page: Page) -> None:
+        """Settings → Help: flight recorder that captures frames, actions and logs for AI analysis."""
+        group = page.add(Group("AI diagnostic recording"))
+        self.segments(group, "trace.mode", FIF.CAMERA, "Recording mode",
+                      "Saves screenshots, clicks, template matches and full debug logs so an AI can diagnose bugs. "
+                      "Blackbox keeps the last seconds in memory and writes to disk when something fails; Full trace "
+                      "records every round.",
+                      {"off": "Off", "blackbox": "Blackbox", "full": "Full trace"}, width=115)
+        self.number(group, "trace.ring_seconds", FIF.STOP_WATCH, "Blackbox window",
+                    "How many seconds of recent frames, clicks and logs Blackbox keeps in memory before dumping on an "
+                    "error or snapshot.", "s")
+        self.number(group, "trace.max_mb", FIF.SAVE, "Storage limit",
+                    "Oldest recording sessions are deleted automatically once the folder grows past this size.", "MB")
+        self.number(group, "trace.keep_days", FIF.DATE_TIME, "Keep recordings",
+                    "Recording sessions older than this many days are removed automatically when the bot starts.",
+                    "days")
+        self.segments(group, "trace.image_format", FIF.PHOTO, "Frame format",
+                      "WebP keeps files small and fast; PNG is lossless and uses more disk space.",
+                      {"webp": "WebP", "png": "PNG"}, width=95)
+        self.switch(group, "trace.capture_vision", FIF.SEARCH, "Record template matches",
+                    "Include template matching boxes, confidence scores and OCR readings in the timeline.")
+        self.switch(group, "trace.annotate_on_close", FIF.EDIT, "Render click overlays automatically",
+                    "Draw tap points, swipe paths and match boxes onto frames when a recording finishes.")
+        self.shown_when("trace.mode", "trace.max_mb", "trace.keep_days", "trace.image_format",
+                        "trace.capture_vision", "trace.annotate_on_close", when=("blackbox", "full"))
+        self.shown_when("trace.mode", "trace.ring_seconds", when="blackbox")
+
+        open_btn = PushButton(FIF.FOLDER, "Open folder")
+        open_btn.clicked.connect(self._open_recordings)
+        snap_btn = PushButton(FIF.CAMERA, "Save snapshot")
+        snap_btn.setToolTip("Dump the current blackbox buffer or bookmark the active recording")
+        snap_btn.clicked.connect(self._save_trace_snapshot)
+        self.trace_help_snapshot_button = snap_btn
+        export_btn = PushButton(FIF.SHARE, "Export for AI")
+        export_btn.setToolTip("Export the newest recording as a privacy-redacted zip bundle")
+        export_btn.clicked.connect(self._export_latest_trace)
+        self._card(group, None, FIF.DOCUMENT, "Recorded sessions",
+                   "Open the local recordings folder, trigger a snapshot while running, or export the latest session "
+                   "with personal details masked.", open_btn, snap_btn, export_btn)
+        self._update_trace_controls()
+
+    def _recordings_root(self) -> Path:
+        return instances.resolve(self.config, self.config.trace.folder or "recordings")
+
+    def _open_recordings(self) -> None:
+        folder = self._recordings_root()
+        folder.mkdir(parents=True, exist_ok=True)
+        os.startfile(str(folder.resolve()))
+
+    def _save_trace_snapshot(self) -> None:
+        rec = self._recorder
+        if rec is None:
+            self.events.put(("trace_error", "Start farming with Blackbox or Full recording on first."))
+            return
+
+        def work() -> None:
+            try:
+                saved = rec.trigger_snapshot("manual_snapshot", detail="Triggered from GUI", manual=True, wait=True)
+                if saved is not None:
+                    self.events.put(("trace_saved", str(saved)))
+                else:
+                    self.events.put(("trace_error", "Nothing buffered to save yet."))
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("trace_error", str(exc)))
+
+        threading.Thread(target=work, name="trace-snapshot", daemon=True).start()
+
+    def _export_latest_trace(self) -> None:
+        root = self._recordings_root()
+        templates = self.config.bot.templates
+        rec = self._recorder
+
+        def work() -> None:
+            try:
+                from farmbot import trace, trace_report
+
+                target_dir = None
+                if rec is not None and rec.mode == "full":
+                    target_dir = rec.trigger_snapshot("export_flush", manual=False, wait=True)
+                if target_dir is None:
+                    sessions = trace.list_sessions(root, limit=1)
+                    if not sessions:
+                        self.events.put(("trace_error", f"No recordings found in {root}."))
+                        return
+                    target_dir = sessions[0]["path"]
+                out = trace_report.export_bundle(target_dir, redact=True, templates=templates, render=True)
+                self.events.put(("trace_exported", str(out)))
+            except Exception as exc:  # noqa: BLE001
+                self.events.put(("trace_error", str(exc)))
+
+        threading.Thread(target=work, name="trace-export", daemon=True).start()
 
     def _commander_cards(self, group) -> None:
         """The attack commander (``farmbot/commander.py``)."""

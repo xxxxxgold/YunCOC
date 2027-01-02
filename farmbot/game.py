@@ -9,7 +9,7 @@ import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -137,9 +137,11 @@ class Game:
         ui_scale: float = 0.0,
         window_scale: float = 0.0,
         picture_scales: dict[str, float] | None = None,
+        recorder: Any = None,
     ):
         self.device = device
         self.vision = vision
+        self.recorder = recorder
         self.stop_event = stop_event or threading.Event()
         self._sleep = sleep
         self.rng = rng or random.Random()
@@ -198,6 +200,7 @@ class Game:
         # New buildings the upgrades put down (not free walls): the bot reads
         # the village data again, since one may unlock something (a Laboratory).
         self.built_new = 0
+        self.bb_free_look = 0.0  # the builder base's free walls: not looked for before this (clock)
         self.free_rest_until = 0.0  # free new buildings: none tried before this (clock), after one had no room
         # Build list rows (resource, price) that wouldn't upgrade (no window,
         # a locked Town Hall), and until when (clock) they're passed over.
@@ -277,9 +280,22 @@ class Game:
     def refresh(self) -> np.ndarray:
         """A new screenshot, scaled to the reference frame; earlier looks are
         forgotten."""
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
         self.raw = self.device.screenshot()
         self._has = {}
-        return self._rescale()
+        screen = self._rescale()
+        if rec is not None:
+            rec.record_frame(
+                screen,
+                self.raw,
+                scale=self.scale,
+                ui_scale=self.ui_scale,
+                window_scale=self.vision.window_scale,
+                bar_shift=self.bar_shift,
+                ms=(self.clock() - began) * 1000.0,
+            )
+        return screen
 
     def _rescale(self) -> np.ndarray:
         h = self.raw.shape[0]
@@ -425,14 +441,30 @@ class Game:
         if self._seen_on is not screen:
             self._seen_on, self._seen = screen, {}
         key = (name, threshold, region)
-        if key not in self._seen:
+        rec = self.recorder
+        cached = key in self._seen
+        began = self.clock() if rec is not None and not cached else 0.0
+        if not cached:
             found = self.vision.find_all(screen, name, threshold, region)
             if not found and name in ANY_SIZE:
                 found = self._find_any_size(screen, name, threshold, region)
             if not found and name in WINDOW_ANCHORS and self._calibrate_window(screen, name, threshold, region):
                 found = self.vision.find_all(self.screen, name, threshold, region)
             self._seen[key] = found
-        return list(self._seen[key])
+        result = list(self._seen[key])
+        if rec is not None and not cached:
+            eff_thresh = self.vision.default_threshold if threshold is None else threshold
+            rec.record_vision(
+                "find_all",
+                name,
+                threshold=eff_thresh,
+                region=region,
+                hits=[{"x": m.x, "y": m.y, "w": m.w, "h": m.h, "score": round(m.score, 4), "template": m.name}
+                      for m in result[:10]],
+                cached=False,
+                ms=(self.clock() - began) * 1000.0,
+            )
+        return result
 
     def prefetch(self, looks: list[tuple[str, Rect | None]]) -> None:
         """Look for each ``(name, region)`` on the current screenshot at
@@ -462,6 +494,8 @@ class Game:
         for a window drawn at a size its picture wasn't taken at. Slow (a
         look per size): only once the window is known to be open. The size
         found is then the picture's usual one, so the next look is quick."""
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
         found = self._find_any_size(self._current(), name, threshold, region, sizes)
         for m in found[:1]:
             size = self._any_sizes.get(m.name)
@@ -469,6 +503,17 @@ class Game:
                 self.vision.scales[m.name] = size
             if self._seen_on is self.screen:  # (the miss on this screenshot, remembered, is now a find)
                 self._seen[(name, threshold, region)] = list(found)
+        if rec is not None:
+            eff_thresh = self.vision.default_threshold if threshold is None else threshold
+            rec.record_vision(
+                "find_any_size",
+                name,
+                threshold=eff_thresh,
+                region=region,
+                hits=[{"x": m.x, "y": m.y, "w": m.w, "h": m.h, "score": round(m.score, 4), "template": m.name}
+                      for m in found[:10]],
+                ms=(self.clock() - began) * 1000.0,
+            )
         return found
 
     def _find_any_size(self, screen: np.ndarray, name: str, threshold: float | None,
@@ -503,7 +548,12 @@ class Game:
     def read_number(self, region: Rect, font: str, style: TextStyle = TextStyle()) -> int | None:
         """The number in ``region`` of the current screenshot, read in ``font``,
         or None."""
-        return self.vision.read_number(self._current(), region, font, style)
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
+        val = self.vision.read_number(self._current(), region, font, style)
+        if rec is not None:
+            rec.record_vision("read_number", font, region=region, value=val, ms=(self.clock() - began) * 1000.0)
+        return val
 
     # -- input ----------------------------------------------------------
     def check_in_front(self) -> None:
@@ -541,6 +591,9 @@ class Game:
         """Tap (x, y); ``jitter``: up to that many pixels off it, mostly
         less (a finger lands near where it aims, not on a uniform square)."""
         self.check_in_front()
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
+        ref_x, ref_y = int(round(x)), int(round(y))
         spread = self.uses("tap_spread")
         if not jitter and spread:
             jitter = human.TAP_JITTER  # a finger never lands on the same pixel twice
@@ -550,13 +603,22 @@ class Game:
             x, y = x + dx, y + dy
         x, y = round(x * self.scale), round(y * self.scale)
         press = getattr(self.device, "press", None)
+        hold_ms = 0
         if self.uses("tap_hold") and press is not None:
-            ms = human.hold_ms(self.rng)
-            press(x, y, ms)
-            self.note("tap_hold", human.hold_extra(), ms / 1000)
+            hold_ms = human.hold_ms(self.rng)
+            press(x, y, hold_ms)
+            self.note("tap_hold", human.hold_extra(), hold_ms / 1000)
         else:
             self.device.tap(x, y)
             self.note("tap_hold", human.hold_extra())
+        if rec is not None:
+            meta: dict[str, Any] = {}
+            if jitter:
+                meta["jitter"] = int(jitter)
+            if hold_ms:
+                meta["hold_ms"] = int(hold_ms)
+            rec.record_action("tap", ref=[ref_x, ref_y], dev=[int(x), int(y)],
+                              ms=(self.clock() - began) * 1000.0, meta=meta or None)
 
     def hold(self, x: int, y: int, ms: int) -> bool:
         """A finger held on (x, y) for ``ms`` (in a battle, the selected
@@ -566,8 +628,14 @@ class Game:
             return False
         self.check_stopped()
         self.check_in_front()
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
         dx, dy = self._offset(3, self.uses("tap_spread"))
-        press(round((x + dx) * self.scale), round((y + dy) * self.scale), int(ms))
+        dev_x, dev_y = round((x + dx) * self.scale), round((y + dy) * self.scale)
+        press(dev_x, dev_y, int(ms))
+        if rec is not None:
+            rec.record_action("hold", ref=[int(x), int(y)], dev=[int(dev_x), int(dev_y)],
+                              ms=(self.clock() - began) * 1000.0, meta={"duration_ms": int(ms)})
         self.screen = None
         return True
 
@@ -580,10 +648,17 @@ class Game:
             return False
         self.check_stopped()
         self.check_in_front()
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
         dx, dy = self._offset(3, self.uses("tap_spread"))
         path = human.slide_path([(x + dx, y + dy) for x, y in points], int(ms))
-        if not drag([(round(x * self.scale), round(y * self.scale)) for x, y in path], int(ms)):
+        dev_pts = [(round(x * self.scale), round(y * self.scale)) for x, y in path]
+        if not drag(dev_pts, int(ms)):
             return False
+        if rec is not None:
+            rec.record_action("slide", ref=[[int(px), int(py)] for px, py in points],
+                              dev=[[int(px), int(py)] for px, py in dev_pts],
+                              ms=(self.clock() - began) * 1000.0, meta={"duration_ms": int(ms)})
         self.screen = None
         return True
 
@@ -600,6 +675,8 @@ class Game:
         the pause after each tap)."""
         self.check_stopped()
         self.check_in_front()
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
         scaled = []
         spread = self.uses("tap_spread")
         for x, y in points:
@@ -611,12 +688,18 @@ class Game:
         burst = getattr(self.device, "tap_many", None)
         if burst is not None:
             burst(scaled, pause)
-            return
-        gaps = pause if isinstance(pause, list) else [pause] * len(scaled)
-        for point, gap in zip(scaled, gaps + [0.0] * (len(scaled) - len(gaps))):
-            self.device.tap(*point)
-            if gap:
-                self.wait(gap, exact=True)
+        else:
+            gaps = pause if isinstance(pause, list) else [pause] * len(scaled)
+            for point, gap in zip(scaled, gaps + [0.0] * (len(scaled) - len(gaps))):
+                self.device.tap(*point)
+                if gap:
+                    self.wait(gap, exact=True)
+        if rec is not None:
+            rec.record_action("tap_many",
+                              ref=[[int(px), int(py)] for px, py in points],
+                              dev=[[int(px), int(py)] for px, py in scaled],
+                              ms=(self.clock() - began) * 1000.0,
+                              meta={"count": len(scaled), "jitter": int(jitter)})
 
     def stop_fast_taps(self) -> bool:
         """Switch the device from its fast tap bursts to plain taps. True if
@@ -638,6 +721,15 @@ class Game:
         plainly zoomed, no third pinch checks that the view stopped moving
         (one the game missed is still told apart, and pinched again): a
         village back from a battle, or a builder battle's stage."""
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
+        ok = self._zoom_out_inner(force=force, quick=quick)
+        if rec is not None:
+            rec.record_action("zoom_out", ms=(self.clock() - began) * 1000.0,
+                              meta={"force": force, "quick": quick, "ok": ok, "pinch_pans": self.pinch_pans})
+        return ok
+
+    def _zoom_out_inner(self, force: bool = False, quick: bool = False) -> bool:
         pinch = getattr(self.device, "zoom_out", None)
         if pinch is None:
             return False
@@ -713,6 +805,9 @@ class Game:
             self.wait(PAN_BACK_SETTLE)
         self.pinch_pans = True
         self._zoomed_view = None
+        if self.recorder is not None:
+            self.recorder.record_error("pinch_panned", f"Zooming out moved view by {dx:+d},{dy:+d} px",
+                                       screen=self.screen)
         self.refresh()
 
     def _pinch_ignored(self, screen: np.ndarray) -> bool:
@@ -731,6 +826,9 @@ class Game:
                     "taking the two-finger pinch)", scale)
         self.pinch_pans = True
         self._zoomed_view = None
+        if self.recorder is not None:
+            self.recorder.record_error("pinch_ignored", f"Village still {scale:.2f}x zoomed-out size",
+                                       screen=screen)
         return True
 
     def _still_zoomed_out(self, screen: np.ndarray) -> bool:
@@ -794,6 +892,9 @@ class Game:
         """A swipe from (x1, y1) to (x2, y2), in reference pixels, over
         ``duration_ms``: varied and curved when those habits are on."""
         self.check_in_front()
+        rec = self.recorder
+        began_all = self.clock() if rec is not None else 0.0
+        ref_pts = [[int(round(x1)), int(round(y1))], [int(round(x2)), int(round(y2))]]
         plain = duration_ms
         x1, y1, x2, y2, duration_ms = human.swipe(self.rng, x1, y1, x2, y2, duration_ms, self.uses("swipes"))
         self.note("swipes", human.swipe_extra(plain), (duration_ms - plain) / 1000)
@@ -806,10 +907,18 @@ class Game:
             if drag(human.curve(self.rng, *start, *end, steps), duration_ms):
                 taken = self.clock() - began
                 self.note("curved_swipes", CURVE_EXTRA, max(taken - duration_ms / 1000, 0.0))
+                if rec is not None:
+                    rec.record_action("swipe", ref=ref_pts, dev=[list(start), list(end)],
+                                      ms=(self.clock() - began_all) * 1000.0,
+                                      meta={"duration_ms": int(duration_ms), "curved": True})
                 self.screen = None
                 return
         self.note("curved_swipes", CURVE_EXTRA)
         self.device.swipe(*start, *end, duration_ms)
+        if rec is not None:
+            rec.record_action("swipe", ref=ref_pts, dev=[list(start), list(end)],
+                              ms=(self.clock() - began_all) * 1000.0,
+                              meta={"duration_ms": int(duration_ms), "curved": False})
         self.screen = None
 
     def look_around(self) -> None:
@@ -877,7 +986,13 @@ class Game:
         """Send a verified payment input without a transport retry."""
         self.check_stopped()
         self.check_in_front()
-        self.device.tap_once(round(x * self.scale), round(y * self.scale))
+        rec = self.recorder
+        began = self.clock() if rec is not None else 0.0
+        dev_x, dev_y = round(x * self.scale), round(y * self.scale)
+        self.device.tap_once(dev_x, dev_y)
+        if rec is not None:
+            rec.record_action("tap_once", ref=[int(x), int(y)], dev=[int(dev_x), int(dev_y)],
+                              ms=(self.clock() - began) * 1000.0)
 
     def click(self, name: str, threshold: float | None = None, region: Rect | None = None, leftmost: bool = False) -> bool:
         """Taps the picture ``name`` if it shows (the leftmost of several with
@@ -887,7 +1002,12 @@ class Game:
             return False
         match = min(matches, key=lambda m: m.x) if leftmost else matches[0]
         log.debug("tap %s at %s (%.2f)", name, match.point, match.score)
-        self.tap_match(match)
+        if self.recorder is not None:
+            with self.recorder.action_context(template=name, score=round(match.score, 4),
+                                              match_box=[match.x, match.y, match.w, match.h]):
+                self.tap_match(match)
+        else:
+            self.tap_match(match)
         if name in (T.TRY_AGAIN, T.RELOAD):
             self.connection_drops += 1
         self.screen = None

@@ -352,6 +352,21 @@ SPELLS_HEROES_EQUIP_ZH: dict[str, str] = {
     "Starry Ore": "星辉矿石",
     "Star Jar": "星辰罐",
     "Raid Medals": "突袭奖章",
+    "Small Root": "小树根",
+    "Large Root": "大树根",
+    "Root": "树根",
+    "Small Tree": "小树",
+    "Big Tree": "大树",
+    "Tree": "树木",
+    "Grove": "树丛",
+    "Trunk": "树干",
+    "Stump": "树桩",
+    "Pond": "水塘",
+    "Overgrown Pond": "杂草水塘",
+    "Stone": "石头",
+    "Bush": "灌木",
+    "Mushroom": "蘑菇",
+    "Gem Box": "宝石箱",
 }
 
 CHALLENGES_ZH: dict[str, str] = {

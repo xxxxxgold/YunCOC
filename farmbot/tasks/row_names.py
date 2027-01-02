@@ -61,6 +61,25 @@ HOME_RESEARCH: dict[str, tuple[str, ...]] = {
                        "Flame Flinger", "Battle Drill", "Troop Launcher", "Sky Wagon"),
 }
 RESEARCHABLE = tuple(name for names in HOME_RESEARCH.values() for name in names)
+# The home village's heroes, in the order they're unlocked.
+HOME_HEROES: dict[str, tuple[str, ...]] = {
+    "Heroes": ("Barbarian King", "Archer Queen", "Minion Prince", "Grand Warden", "Royal Champion", "Dragon Duke"),
+}
+# The builder base's buildings that can be picked (walls and heroes have
+# their own switches; the Master Builder's Hut has one level).
+BUILDER_BUILDINGS: dict[str, tuple[str, ...]] = {
+    "Defenses": ("Cannon", "Double Cannon", "Archer Tower", "Hidden Tesla", "Firecrackers", "Crusher", "Guard Post",
+                 "Air Bombs", "Multi Mortar", "Roaster", "Giant Cannon", "Mega Tesla", "Lava Launcher", "X-Bow"),
+    "Traps": ("Push Trap", "Spring Trap", "Mine", "Mega Mine"),
+    "Resources": ("Gold Mine", "Elixir Collector", "Gold Storage", "Elixir Storage", "Gem Mine", "Clock Tower"),
+    "Army": ("Army Camp", "Reinforcement Camp", "Builder Barracks", "Star Laboratory", "Healing Hut"),
+    "Other": ("Builder Hall", "B.O.B Control", "O.T.T.O's Outpost"),
+}
+# The Star Laboratory's research, in the order the Builder Barracks unlocks it.
+BUILDER_RESEARCH: dict[str, tuple[str, ...]] = {
+    "Troops": ("Raged Barbarian", "Sneaky Archer", "Boxer Giant", "Beta Minion", "Bomber", "Baby Dragon",
+               "Cannon Cart", "Night Witch", "Drop Ship", "Power P.E.K.K.A", "Hog Glider", "Electrofire Wizard"),
+}
 # Every other name the game has for a building, trap or hero (and a few
 # newer ones): known too, so a look-alike is never taken for a picked building.
 OTHERS: tuple[str, ...] = ()  # (the Dragon Duke: among the heroes now)
@@ -117,7 +136,10 @@ _UNGROUPED = tuple(n for n in EQUIPMENT if n not in _GROUPED)
 HOME_EQUIPMENT: dict[str, tuple[str, ...]] = {**_BY_HERO, **({"Other": _UNGROUPED} if _UNGROUPED else {})}
 _PLAIN_FOR = {"buildings": _PLAIN, "research": {name: _plain(name) for name in RESEARCH_KNOWN},
               "equipment": {name: _plain(name) for name in EQUIPMENT}}
-PICKS = {"buildings": PICKABLE, "research": RESEARCHABLE, "equipment": EQUIPMENT}
+PICKS = {"buildings": PICKABLE, "research": RESEARCHABLE, "equipment": EQUIPMENT,
+         "home_heroes": tuple(n for names in HOME_HEROES.values() for n in names),
+         "builder_buildings": tuple(n for names in BUILDER_BUILDINGS.values() for n in names),
+         "builder_research": tuple(n for names in BUILDER_RESEARCH.values() for n in names)}
 
 
 def building(text: str, which: str = "buildings") -> str | None:
@@ -180,6 +202,55 @@ def match(found: list[Row], lines: list[tuple[int, str | None]]) -> dict[Row, st
     return out
 
 
+def _clean_row_bw(screen: np.ndarray, row: Row) -> np.ndarray | None:
+    """Extract bright white/green building-name ink onto a clean white canvas for OCR."""
+    h, w = screen.shape[:2]
+    x0 = max(w - NAMES_FROM_RIGHT, 0)
+    x1 = min(max(x0 + 1, w - ICON_COLUMN // 2), x0 + 270)
+    y0 = max(0, row.y + WALL_ROW_BAND[0] - 4)
+    y1 = min(h, row.y + WALL_ROW_BAND[1] - 4)
+    crop = screen[y0:y1, x0:x1]
+    if not crop.size:
+        return None
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    ink = (((hsv[..., 1] < 75) & (hsv[..., 2] > 160))
+           | ((hsv[..., 0] >= GREEN_HUE[0]) & (hsv[..., 0] <= GREEN_HUE[1])
+              & (hsv[..., 1] >= GREEN_MIN[0]) & (hsv[..., 2] >= GREEN_MIN[1])))
+    if not ink.any():
+        return None
+    bw = np.full(crop.shape, 255, dtype=np.uint8)
+    bw[ink] = 0
+    return cv2.copyMakeBorder(bw, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+
+def read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
+    """Fallback single-row OCR for a row skipped inside a tall dense list crop."""
+    from farmbot.redact import read_text
+
+    screen = game._current()
+    h, w = screen.shape[:2]
+    x0 = max(w - NAMES_FROM_RIGHT, 0)
+    x1 = max(x0 + 1, w - ICON_COLUMN // 2)
+    y0 = max(0, row.y + WALL_ROW_BAND[0] - 8)
+    y1 = min(h, row.y + WALL_ROW_BAND[1] + 6)
+    crop = screen[y0:y1, x0:x1]
+    if not crop.size:
+        return None
+    padded = cv2.copyMakeBorder(crop, 16, 16, 16, 16, cv2.BORDER_REPLICATE)
+    lines = read_text(padded, OCR_ZOOM) or []
+    for _, text in lines:
+        found = building(text, which)
+        if found is not None:
+            return found
+    bw = _clean_row_bw(screen, row)
+    if bw is not None:
+        for _, text in (read_text(bw, 3) or []):
+            found = building(text, which)
+            if found is not None:
+                return found
+    return None
+
+
 def names(game: Game, found: list[Row], lst: BuildList = HOME,
           which: str = "buildings") -> dict[Row, str | None] | None:
     """The building (or research) each of the rows ``found`` (on the screen
@@ -194,4 +265,9 @@ def names(game: Game, found: list[Row], lst: BuildList = HOME,
         for row, name in match(found, again).items():
             if out[row] is None and name is not None:
                 out[row] = name
+    for row, name in list(out.items()):
+        if name is None:
+            rescued = read_row(game, row, which)
+            if rescued is not None:
+                out[row] = rescued
     return out

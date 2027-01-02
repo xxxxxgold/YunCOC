@@ -34,7 +34,7 @@ from farmbot.form import BY_PATH, _parse
 log = logging.getLogger(__name__)
 
 # Settings never offered nor changed (personal, or where files and the device are).
-BLOCKED = ("notify.", "device.", "ai.", "web.", "profiles.", "bot.templates", "bot.history", "bot.error_screens",
+BLOCKED = ("notify.", "device.", "ai.", "trace.", "web.", "profiles.", "bot.templates", "bot.history", "bot.error_screens",
            "bot.theme", "bot.check_updates")
 # The kinds a sentence can set (lists of names, armies and plans are picked on their pages).
 KINDS = ("amount", "int", "float", "percent", "bool", "text", "hours", "sides", "resources")
@@ -92,6 +92,7 @@ ABOUT = {
     "bot.collect_minutes_min": "Empty the collectors every this many minutes",
     "bot.collect_minutes_max": "Empty the collectors every this many minutes",
     "bot.remove_obstacles": "Remove obstacles in the home village (the switch for all kinds)",
+    "bot.obstacles_every_hours": "Look for obstacles every this many hours",
     "bot.remove_trees": "...trees", "bot.remove_bushes": "...bushes", "bot.remove_trunks": "...trunks",
     "bot.remove_mushrooms": "...mushrooms", "bot.remove_stones": "...stones", "bot.remove_gem_boxes": "...gem boxes",
     "storage.gold": "How much gold the home storages can hold (their size)",
@@ -104,6 +105,7 @@ ABOUT = {
     "upgrade.first": "Which kind of building is upgraded first",
     "upgrade.builders": "How many builders upgrades may use (0: all but one, -1: none, else that many: as many as there are for every one)",
     "upgrade.pause_when_idle": "Close the game while every builder is busy",
+    "upgrade.fill_then_pause": "Every builder busy: farm until the storages are full, then close the game",
     "upgrade.wake_up": "Start again once an upgrade is done",
     "upgrade.start_gold": "Start upgrading once there is this much gold",
     "upgrade.start_elixir": "Start upgrading once there is this much elixir",

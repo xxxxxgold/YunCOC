@@ -248,3 +248,36 @@ def test_a_screen_drawn_on_since_the_last_look_is_looked_at_afresh():
     screen[:] = rng.integers(0, 255, screen.shape, dtype=np.uint8)
     screen[50:80, 60:110] = picture
     assert [(m.x, m.y) for m in V.match_template(screen, picture, 0.85)] == [(85, 65)]
+
+
+def test_masked_fft_matches_opencv_on_hits_and_flat_areas():
+    import cv2
+    import numpy as np
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(7)
+    screen = rng.integers(0, 255, (500, 600, 3), dtype=np.uint8)
+    screen[350:450, 350:450] = 128  # flat patch: variance is zero, must not produce NaN/inf
+    template = rng.integers(0, 255, (32, 40, 3), dtype=np.uint8)
+    mask = np.zeros((32, 40), dtype=np.uint8)
+    mask[4:28, 6:34] = 255
+    mask[4:10, 6:12] = 0  # irregular cutout
+    solid = mask > 0
+    patch = screen[120:152, 210:250]
+    patch[solid] = template[solid]  # background pixels outside mask differ
+
+    fft_scores = V._masked_scores(screen, template, mask)
+    assert fft_scores is not None and np.isfinite(fft_scores).all()
+    cv_scores = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+    cv_scores[~np.isfinite(cv_scores)] = -1.0
+    assert abs(float(fft_scores[120, 210]) - float(cv_scores[120, 210])) < 1e-3
+    assert float(fft_scores[120, 210]) > 0.999
+    assert float(fft_scores[370, 370]) == -1.0  # flat area suppressed
+
+    hits = V.match_template(screen, template, 0.95, mask=mask)
+    assert len(hits) == 1 and (hits[0].x, hits[0].y) == (230, 136)
+
+    non_binary = mask.copy()
+    non_binary[10, 10] = 128
+    assert V._masked_scores(screen, template, non_binary) is None
+    assert len(V.match_template(screen, template, 0.95, mask=non_binary)) == 1

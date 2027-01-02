@@ -1699,6 +1699,7 @@ def test_walls_spend_both_resources_when_both_have_spare(make_game, monkeypatch)
             monkeypatch.setattr(module, "_upgrade_walls", lambda g, c, l, b, k, kn, open_: paid.extend(b)
                                 or opened.append(open_) or (3, 1_000_000, l, True))
         monkeypatch.setattr(village_tasks, "free_builders", lambda g: 1)
+        monkeypatch.setattr(builder_tasks, "free_builders", lambda g: 1)
         reads = iter([loot, Loot(1_700_000, 1_700_000, 0)])  # before, and once the list is closed
         done = module.upgrade_walls(game, cfg, lambda *a: next(reads), {"gold": 1_000_000, "elixir": 1_000_000})
         if module is village_tasks:
@@ -1947,6 +1948,7 @@ def test_builder_walls_before_the_battle_are_left_selected_otherwise_dropped(mak
     monkeypatch.setattr(game, "deselect", lambda always=False: False)
     restored = []
     monkeypatch.setattr(builder_tasks, "_drop", lambda g: restored.append(True))
+    monkeypatch.setattr(builder_tasks, "free_builders", lambda g: 1)
     monkeypatch.setattr(builder_tasks, "_upgrade_walls", lambda g, l, b, k, kn: (2, 10_000, l))
     cfg = Config().builder
     cfg.walls = True

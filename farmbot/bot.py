@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from farmbot import (accounts, army, armydata, diag, display, gamedata, history, human, imagefile, instances, language, screens,
-                     searchlog, starbonus, strategies, townhall, tracker, tuner, upgradable, wakeup)  # noqa: F401
+                     searchlog, starbonus, strategies, townhall, tracker, tuner, upgradable, wakeup, wordbuttons)  # noqa: F401
 from farmbot.timings import Timings
 from farmbot.notify import Notifier
 from farmbot.config import AttackConfig, BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
@@ -86,7 +86,8 @@ APP_START_WAIT = 5  # after starting the game, before the first look
 LOAD_POLL = 1  # between looks while the game loads
 BOOT_POLL = 2  # between looks while Android boots
 STAR_BONUS_POLL = 1  # between looks for the Star Bonus window
-HOME_POLL = 1  # between looks for the village after a battle
+HOME_POLL = 0.3  # between looks for the village after a battle
+HOME_WORDS = 1.0  # s between reads of an unknown screen's words there (an event's new chest or card: "Tap!")
 HOME_CHESTS = 3  # chest rooms opened at most on the way home after a battle (each opens up to 3 chests)
 
 
@@ -447,6 +448,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log line)."""
         log.debug("Status: %s", text)
         self._doing = text  # (for a failure's log line: what the bot was at)
+        rec = getattr(self.game, "recorder", None)
+        if rec is not None:
+            rec.record_phase(text, attacks=self.attacks, mode=self.config.bot.mode)
         if self._on_status:
             self._on_status(text)
 
@@ -531,7 +535,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         """The game's "new version" window over its loading screen: Update
         pressed and installed from the Play Store (``gameupdate``). True if
         the window showed."""
-        from farmbot import gameupdate, wordbuttons
+        from farmbot import gameupdate
 
         try:
             button = gameupdate.find_button(wordbuttons.read(self.game.refresh()))
@@ -923,6 +927,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log.warning("%s failed (%s); the farm goes on [%s]", what[0].upper() + what[1:], diag.failure(exc),
                     self._diagnostics())
         diag.traceback_to_file(log, exc, what)
+        self._record_trace_error("extra_failed", f"{what}: {exc}", diag.where(exc))
         self._save_error_screen()
         if self._extra_fails[name] >= EXTRA_TRIES and name not in NEVER_LEFT:
             self._extra_fails[name] = 0
@@ -1341,7 +1346,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         that stays whatever is tapped (a window over it) is left to the next
         round, which deals with what's on screen."""
         deadline = self.game.clock() + timeout
-        chests = 0
+        chests, read_at = 0, self.game.clock()
         while True:
             self.game.refresh()
             if self.game.find(T.BATTLE):
@@ -1349,9 +1354,20 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             if chests < HOME_CHESTS and village.in_chest_room(self.game) and village.open_event_chests(self.game):
                 chests += 1
                 continue
+            if chests < HOME_CHESTS and self.game.clock() >= read_at:
+                read_at = self.game.clock() + HOME_WORDS
+                if self.game.screen is not None and wordbuttons.open_if_asked(self.game):
+                    chests += 1
+                    village._after_chest(self.game)  # (Continue until it's gone: a tap while the reward bursts in is lost)
+                    continue
             if self.game.clock() >= deadline:
                 return False
             self.game.wait(HOME_POLL, exact=True)
+
+    def _record_trace_error(self, reason: str, detail: str = "", where: str = "") -> None:
+        rec = getattr(self.game, "recorder", None)
+        if rec is not None:
+            rec.record_error(reason, detail or self._doing, where=where, screen=self.game.screen)
 
     def _save_error_screen(self) -> None:
         """Keep what the bot was looking at when a round failed, for debugging."""
@@ -1386,6 +1402,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         except Stopped:
             log.info("Stopped")
         except Exception as exc:
+            rec = getattr(self.game, "recorder", None)
+            if rec is not None:
+                rec.record_error("bot_stopped", str(exc), where=diag.where(exc), screen=self.game.screen)
             from farmbot.friendly import explain
 
             problem = explain(str(exc))
@@ -1523,6 +1542,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             except (screens.NotLoggedIn, SameAccount, GameNotInstalled,
                     builder.DeploymentCountError) as exc:  # restarting won't help
                 log.error("%s: stopping", exc)
+                self._record_trace_error(type(exc).__name__, str(exc), diag.where(exc))
                 self._save_error_screen()
                 raise
             except Exception as exc:  # keep farming through recoverable failures
@@ -1580,6 +1600,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log.error("Cycle failed (%d in a row): %s [%s]", self.errors, diag.failure(exc),
                   self._diagnostics())
         diag.traceback_to_file(log, exc, "the round")
+        self._record_trace_error("round_failed", str(exc), diag.where(exc))
         self._save_error_screen()
         self._deploy_alert()  # a battle that failed after its army was refused
         if self.errors >= MAX_CONSECUTIVE_ERRORS:

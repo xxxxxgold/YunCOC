@@ -167,11 +167,14 @@ def cmd_run(args: argparse.Namespace) -> int:
         # The farm's folder, as the window has it: the village data is kept there and read once a
         # day, not again every run (18 Nov: each run from the command line went to Data Export).
         cfg.home = Path(args.config or "farmbot.toml").resolve().parent
-    from farmbot import i18n
+        instances.mark(1)
+    from farmbot import i18n, trace
 
     i18n.use(cfg.bot.language)
     if args.max_attacks is not None:
         cfg.bot.max_attacks = args.max_attacks
+    if getattr(args, "trace", None):
+        cfg.trace.mode = args.trace
     missing = [] if cfg.search.maintain_only else catalog.missing(TemplateLibrary(cfg.bot.templates), required_only=True)
     if missing:
         print("error: pictures missing: " + ", ".join(p.name for p in missing) + " (see 'farmbot pictures')", file=sys.stderr)
@@ -182,10 +185,72 @@ def cmd_run(args: argparse.Namespace) -> int:
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     reopen = (lambda: bluestacks.restart_emulator(cfg.device)) if cfg.device.mode in EMULATORS else None
-    Bot(Game(device, _vision(cfg), stop_event=stop, ui_scale=cfg.device.ui_scale,
-             window_scale=cfg.device.window_scale,
-             picture_scales=cfg.device.picture_scales), cfg, reopen_device=reopen).run()
+    recorder = trace.open_recorder(cfg, farm=args.farm, device=device)
+    try:
+        Bot(Game(device, _vision(cfg), stop_event=stop, ui_scale=cfg.device.ui_scale,
+                 window_scale=cfg.device.window_scale,
+                 picture_scales=cfg.device.picture_scales,
+                 recorder=recorder), cfg, reopen_device=reopen).run()
+    finally:
+        if recorder is not None:
+            saved = recorder.close()
+            if saved is not None:
+                print(f"trace saved: {saved}")
     return 0
+
+
+def _resolve_session(args: argparse.Namespace, cfg: Config) -> Path:
+    from farmbot import instances
+
+    raw = Path(args.session)
+    if raw.is_dir():
+        return raw.resolve()
+    root = instances.resolve(cfg, cfg.trace.folder or "recordings")
+    candidate = root / args.session
+    if candidate.is_dir():
+        return candidate.resolve()
+    raise FileNotFoundError(f"trace session not found: {args.session} (looked in {root})")
+
+
+def cmd_trace(args: argparse.Namespace) -> int:
+    from farmbot import instances, trace, trace_report
+
+    cfg = _config(args)
+    cfg.home = Path(args.config or "farmbot.toml").resolve().parent
+    root = instances.resolve(cfg, cfg.trace.folder or "recordings")
+    action = args.trace_action
+    if action == "list":
+        sessions = trace.list_sessions(root, limit=args.limit)
+        if not sessions:
+            print(f"No trace sessions in {root}")
+            return 0
+        for s in sessions:
+            st = s["stats"]
+            mb = s["size_bytes"] / (1024 * 1024)
+            print(f"{s['session_id']}\t{s['mode']}\ttrigger={s['trigger']}\t"
+                  f"{s['duration_s']:.1f}s\tframes={st.get('frames_saved', 0)}\t"
+                  f"errors={st.get('errors', 0)}\t{mb:.1f} MB")
+        return 0
+    session_dir = _resolve_session(args, cfg)
+    if action == "render":
+        written = trace_report.render_session(session_dir, max_frames=args.max_frames)
+        trace.write_summary(session_dir)
+        print(f"rendered {len(written)} annotated frame(s) in {session_dir / 'annotated'}")
+        return 0
+    if action == "export":
+        out = Path(args.output) if args.output else None
+        redact_flag = not args.raw
+        dest = trace_report.export_bundle(session_dir, out=out, redact=redact_flag,
+                                          templates=cfg.bot.templates, render=args.render)
+        print(f"exported trace bundle: {dest}")
+        return 0
+    if action == "digest":
+        summary = session_dir / "summary.md"
+        if not summary.is_file() or args.refresh:
+            trace.write_summary(session_dir)
+        print(summary.read_text(encoding="utf-8"))
+        return 0
+    return 1
 
 
 def cmd_gui(args: argparse.Namespace) -> int:
@@ -253,7 +318,30 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="start farming without the GUI (Ctrl+C to stop)")
     p.add_argument("--max-attacks", type=int, default=None)
     p.add_argument("--farm", type=int, default=1, help="which farm's settings (the GUI's Farms page adds them)")
+    p.add_argument("--trace", choices=("off", "blackbox", "full"), default=None,
+                   help="override AI diagnostic trace recording mode for this run")
     p.set_defaults(func=cmd_run)
+
+    tp = sub.add_parser("trace", help="inspect, render, or export AI diagnostic trace sessions")
+    tsub = tp.add_subparsers(dest="trace_action", required=True)
+    tl = tsub.add_parser("list", help="list recorded trace sessions")
+    tl.add_argument("--limit", type=int, default=20)
+    tl.set_defaults(func=cmd_trace)
+    tr = tsub.add_parser("render", help="render click/swipe/match overlays for a session")
+    tr.add_argument("session", help="session folder name or path")
+    tr.add_argument("--max-frames", type=int, default=200)
+    tr.set_defaults(func=cmd_trace)
+    te = tsub.add_parser("export", help="export a redacted diagnostic zip bundle for AI sharing")
+    te.add_argument("session", help="session folder name or path")
+    te.add_argument("-o", "--output", default=None, help="output .zip path")
+    te.add_argument("--redact", action="store_true", default=True, help="redact personal details (default)")
+    te.add_argument("--raw", action="store_true", help="skip redaction (local private use only)")
+    te.add_argument("--render", action="store_true", help="include rendered annotated overlays")
+    te.set_defaults(func=cmd_trace)
+    td = tsub.add_parser("digest", help="print the AI summary.md for a session")
+    td.add_argument("session", help="session folder name or path")
+    td.add_argument("--refresh", action="store_true", help="regenerate summary.md before printing")
+    td.set_defaults(func=cmd_trace)
 
     p = sub.add_parser("devices", help="list BlueStacks instances and their ADB ports")
     p.set_defaults(func=cmd_devices)

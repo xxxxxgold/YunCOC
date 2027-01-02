@@ -30,6 +30,8 @@ class T:
     # the events (a hall with an arched window, a kitchen, ...), its Skip doesn't.
     CHEST_SKIP = "buttons/chest_skip"
     CHEST_TAP = "buttons/chest_tap"  # "Tap!" over a chest in a room without Skip (the Star Bonus chest, Nov 2026)
+    # A lit sword under the card of the January 2027 card event: three, one going dark with each tap.
+    CHEST_SWORD = "buttons/chest_sword"
     CONTINUE = "buttons/continue"  # under the chest's reward
     PICK_REWARD = "buttons/pick_reward"  # "Pick a Reward!" banner over event reward cards
     # Home village (optional)
@@ -203,7 +205,7 @@ class T:
     EXPORT_COPY = "buttons/export_copy"  # its "Copy" (looked for in that row only)
     # Clan Capital raids (Raid Weekends)
     CAPITAL_BADGE = "capital/raid_badge"  # the sword on the red badge over the capital airship: raids left
-    CAPITAL_COLLAPSE = "capital/collapse_bar"  # "<" at the end of the event buttons: folds them off the airship
+    CAPITAL_COLLAPSE = "capital/collapse_bar"  # "<" at the end of the event buttons: folds them off the airship and the boat
     CAPITAL_AIRSHIP = "capital/airship"  # the capital airship's balloons (found without its badge)
     CAPITAL_START_RAID = "capital/start_raid"  # "Start Raid", bottom right of the capital before the raid began
     CAPITAL_NEXT_RAID = "capital/next_raid"  # "Next Raid" under the last raid's summary

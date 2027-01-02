@@ -9,6 +9,8 @@ EMULATORS = ("bluestacks", "ldplayer", "mumu")  # device.mode values COCFARM fin
 
 COMMANDERS = ("off", "suggest", "plan", "full")  # ai.commander
 COMMANDER_BY = ("scorer", "ollama")  # ai.commander_by
+TRACE_MODES = ("off", "blackbox", "full")  # trace.mode: flight recorder for AI diagnostics
+TRACE_FORMATS = ("webp", "png")  # trace.image_format: trimmed OpenCV supports both natively
 
 OTHER_DEVICE = ("reload", "wait", "pause")  # bot.other_device: what to do when you play elsewhere
 

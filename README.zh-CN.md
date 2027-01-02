@@ -16,7 +16,7 @@
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-[快速开始](#-快速开始) · [YunCOC 专属增强](#-yuncoc-专属增强) · [界面预览](#-界面预览) · [分支策略与上游同步](#-分支策略与上游同步) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
+[快速开始](#-快速开始) · [YunCOC 专属增强](#-yuncoc-专属增强) · [AI 排错录制](AI_TRACE_GUIDE.md) · [界面预览](#-界面预览) · [分支策略与上游同步](#-分支策略与上游同步) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md)
 
 </div>
 
@@ -43,6 +43,7 @@
 | ⚡ **打鱼雷电法术利用率提升** | 主世界打鱼阶段自动将剩余雷电法术继续劈向下一座防空火箭（`farmbot/tasks/attack.py`），减少法术浪费。 |
 | 👸 **天女前戏天使模板回退** | 未单独截取自定义天使卡牌时，天女前戏自动回退使用内置天使模板（`farmbot/tasks/walk.py`）。 |
 | 🛠️ **实战稳定性修复** | 修复夜世界英雄升级期间仍尝试下兵（`builder_base.py`）、部落城堡已满仍反复请求增援刷屏（`clan.py`），以及释放法术后单兵误识别（`armybar.py`）等问题。 |
+| 🎥 **AI 诊断录制（黑匣子 / 全量）** | 在 **设置 → 帮助** 一键开启运行录制，或运行中点击主界面「抓取现场」，按统一时间轴保存截图、点击轨迹、模板识别、三大战斗模式阵型下兵点位与全量调试日志，支持可视化叠加图与脱敏压缩包一键导出给 AI 排错，详见 [AI 排错指南](AI_TRACE_GUIDE.md)。 |
 
 ---
 
@@ -124,15 +125,19 @@ farmbot gui
 <summary><b>常用 CLI 命令与快捷键</b></summary>
 
 ```powershell
-farmbot gui       # 启动桌面图形界面
-farmbot run       # 无窗口命令行模式运行
-farmbot devices   # 列出所有模拟器实例及其 ADB 端口
-farmbot inspect   # 实时查看识别到的资源、兵种卡片与下兵点
-farmbot pictures  # 检查模板素材完整度并列出缺失项
+farmbot gui                     # 启动桌面图形界面
+farmbot run                     # 无窗口命令行模式运行
+farmbot run --trace blackbox    # 开启黑匣子录制（出错自动落盘前 60 秒）
+farmbot trace list              # 查看已录制的 AI 诊断会话
+farmbot trace render <会话目录> # 生成点击/阵型/识别叠加标注图
+farmbot trace export <会话目录> --redact --render  # 导出脱敏诊断包
+farmbot devices                 # 列出所有模拟器实例及其 ADB 端口
+farmbot inspect                 # 实时查看识别到的资源、兵种卡片与下兵点
+farmbot pictures                # 检查模板素材完整度并列出缺失项
 ```
 
 - **快捷键：** `F5` 开始 · `Esc` 暂停 · `Ctrl+F` 搜索设置项 · `Ctrl+1` ~ `Ctrl+9` 切换页面。
-- **排障定位：** 异常时请优先查看 `logs/farmbot.log` 与 `screens/errors/` 中的现场截图。
+- **排障定位：** 异常时可开启 **设置 → 帮助 → AI 诊断录制**（详见 [AI 排错指南](AI_TRACE_GUIDE.md)），或查看 `logs/farmbot.log` 与 `screens/errors/`。
 
 </details>
 

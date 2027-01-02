@@ -1732,8 +1732,21 @@ def new_battle(game: Game, village: Any = None) -> None:
     game.commanding = False
     game.commander_battle = datetime.now().isoformat(timespec="milliseconds")
     game.commander_bar = None
+    game.commander_pre_spells = {}
     if village is not None:
         game.town_hall = getattr(village, "town_hall", None)
+
+
+def note_pre_spell(game: Game, name: str, count: int) -> None:
+    """Record spells already spent before :func:`note_bar` (e.g. airzap / darkrun
+    Lightnings) so ``army.spells`` still reflects the full starting army."""
+    if count <= 0:
+        return
+    spent = getattr(game, "commander_pre_spells", None)
+    if not isinstance(spent, dict):
+        spent = {}
+        game.commander_pre_spells = spent
+    spent[name] = spent.get(name, 0) + int(count)
 
 
 def note_bar(game: Game, cards: list, counts: dict) -> None:
@@ -1748,9 +1761,15 @@ def finish(game: Game, cfg: Config, mode: str, head: Commander | None, before: A
     isn't taken for this battle's."""
     try:
         screen, cards, counts = getattr(game, "commander_bar", None) or (None, [], {})
+        pre_spells = dict(getattr(game, "commander_pre_spells", None) or {})
         game.commander_bar = None
+        game.commander_pre_spells = {}
         kind = head.read.kind if head and head.read else None
         army = read_army(game, screen, cards, counts, cfg, kind) if screen is not None else Army()
+        for name, spent in pre_spells.items():
+            if spent > 0:
+                existing = army.spells.get(name)
+                army.spells[name] = (existing or 0) + spent
         star_plan = getattr(game, "star_plan", None) or {}
         star_plan.update(units=sorted(army.units), town_hall=getattr(game, "town_hall", None))
         if head is not None:

@@ -61,6 +61,28 @@ def test_clicks_in_other_windows_dont(seen):
     assert seen.last is None and not seen.asked  # (not an emulator's program: its tools aren't even asked)
 
 
+def test_click_on_another_window_before_focus_switches_is_ignored(seen):
+    seen.look()
+    seen.win.cursor_pid = lambda: OTHER
+    seen.win.held = {CLICK}
+    seen.look()
+    assert seen.last is None  # cursor is over another app, not the emulator
+
+    seen.win.held = set()
+    seen.look()
+    seen.win.held = {KEY_A}  # keyboard while emulator is foreground still counts
+    seen.look()
+    assert seen.last is not None
+
+    seen.clear()
+    seen.win.held = set()
+    seen.look()
+    seen.win.cursor_pid = lambda: MUMU
+    seen.win.held = {CLICK}  # click actually inside the emulator window counts
+    seen.look()
+    assert seen.last is not None
+
+
 def test_another_farms_emulator_isnt_this_ones(seen):
     seen.win.pid, seen.win.held = 8, {CLICK}
     seen.win.paths[8] = seen.win.paths[MUMU]

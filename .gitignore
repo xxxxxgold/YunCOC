@@ -5,6 +5,7 @@ __pycache__/
 .testmondata*
 .venv/
 screens/
+recordings/
 farmbot.toml
 attacks.csv
 attacks-totals.json
@@ -33,6 +34,9 @@ farmbot.log
 
 # The game's data export of an account's village (its buildings and levels): kept locally
 village.json
+rewards.json
+upgradable.json
+obstacles.json
 clan_games.json
 *.clan_games.json
 *.village.json

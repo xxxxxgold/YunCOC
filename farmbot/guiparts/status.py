@@ -93,12 +93,13 @@ class StatusMixin:
 
     def _when_builders_busy(self, group) -> None:
         """Upgrades: what it does once every builder and laboratory is busy,
-        one choice for the two settings behind it (upgrade.pause_when_idle,
-        upgrade.wake_up)."""
+        one choice for the settings behind it (upgrade.fill_then_pause,
+        upgrade.pause_when_idle, upgrade.wake_up)."""
         w = SegmentedWidget()
-        w.setFixedWidth(3 * 130)
-        busy = bind_segments(w, {"farm": "Keep farming", "pause": "Close the game", "close": "Close COCFARM"})
-        busy.set("farm")  # (neither setting on: the two below only say when they are)
+        w.setFixedWidth(4 * 124)
+        busy = bind_segments(w, {"farm": "Keep farming", "fill": "Fill, then close",
+                                 "pause": "Close the game", "close": "Close COCFARM"})
+        busy.set("farm")  # (no setting on: the three below only say when they are)
 
         def one(value: str) -> Binding:
             def set_(on: Any) -> None:
@@ -108,6 +109,7 @@ class StatusMixin:
                     busy.set("farm")
             return Binding(lambda: busy.get() == value, set_, busy.connect, [w])
 
+        self._bind("upgrade.fill_then_pause", one("fill"))
         self._bind("upgrade.pause_when_idle", one("pause"))
         self._bind("upgrade.wake_up", one("close"))
         was = {"close": False}
@@ -121,13 +123,15 @@ class StatusMixin:
         busy.connect(chosen)
         busy.after_set(chosen)  # (set by the program too, as the switch it replaces did)
         card = self._card(group, "upgrade.wake_up", FIF.PAUSE, "When every builder is busy",
-                          "Farm on, or close until the first upgrade is done. Needs the village data.", w)
-        card.setToolTip("Keep farming: it farms on. Close the game: until the first upgrade is done. Close "
-                        "COCFARM: the game, the emulator and COCFARM close, and Windows opens them again when the "
-                        f"first upgrade is done (task \"{wakeup.TASK}\"); it farms just until it can pay for the "
-                        "next one. Needs the village data. With war attacks on, both also come back when "
-                        "battle day begins, and for the war's last hours if you have attacks left.")
+                          "Farm on, or close until the first upgrade is done, at once or with full storages. Needs the village data.", w)
+        card.setToolTip("Keep farming: it farms on. Fill, then close: keeps farming until your home storages are "
+                        "full, then closes the game until the first upgrade is done. Close the game: closes until "
+                        "the first upgrade is done. Close COCFARM: the game, the emulator and COCFARM close, and "
+                        f"Windows opens them again when the first upgrade is done (task \"{wakeup.TASK}\"); it farms "
+                        "just until it can pay for the next one. Needs the village data. With war attacks on, these "
+                        "also come back when battle day begins, and for the war's last hours if you have attacks left.")
         self.cards["upgrade.pause_when_idle"] = card
+        self.cards["upgrade.fill_then_pause"] = card
 
     def _show_resume_button(self) -> None:
         """Paused: Resume to carry on, the red Stop now to end."""
@@ -234,6 +238,25 @@ class StatusMixin:
         fixing = self.status_now.state == "problem" and self.problem is not None and not running
         self.big_primary.setVisible(fixing)
         self.big_secondary.setVisible(fixing and bool(secondary))
+        self._update_trace_controls(running)
+
+    def _update_trace_controls(self, running: bool | None = None) -> None:
+        if running is None:
+            running = self._running()
+        rec = getattr(self, "_recorder", None)
+        active = bool(running and rec is not None)
+        mode = rec.mode if rec is not None else self.config.trace.mode
+        if hasattr(self, "trace_badge"):
+            if active:
+                self.trace_badge.setText(tr("● REC Full") if mode == "full" else tr("● REC Blackbox"))
+                tint(self.trace_badge, ON_ACCENT,
+                     lambda: f"background: {BAD}; border-radius: 8px; padding: 2px 10px; font-size: 12px; "
+                             "font-weight: 600;")
+            self.trace_badge.setVisible(active)
+        if hasattr(self, "trace_snapshot_button"):
+            self.trace_snapshot_button.setVisible(active)
+        if hasattr(self, "trace_help_snapshot_button"):
+            self.trace_help_snapshot_button.setEnabled(active)
 
     def _big_primary_clicked(self) -> None:
         text = self.big_primary.property("english") or self.big_primary.text()

@@ -50,6 +50,9 @@ class ReportsMixin:
         """The last battle's army wouldn't go down (attack.attack set why)."""
         why, self.game.deploy_failed = getattr(self.game, "deploy_failed", None), None
         if why:
+            rec = getattr(self.game, "recorder", None)
+            if rec is not None:
+                rec.record_error("deploy_failed", why, screen=self.game.screen)
             self.notifier.alert("deploy_failed", "Troops won't deploy", f"{why}. If this keeps happening, "
                                 "look at the emulator.", "on_deploy_failed", "warn",
                                 attacks=self.attacks)
