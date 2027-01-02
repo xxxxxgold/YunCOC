@@ -73,7 +73,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.release.outputs.tag }}
-          name: COCFARM ${{ steps.release.outputs.tag }}
+          name: YunCOC ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           make_latest: true
@@ -84,12 +84,12 @@ jobs:
             dist/COCFARM-files.json
             dist/COCFARM-part-*.zip
           body: |
-            ## Download
+            ## Download / 下载说明
 
-            1. Download **COCFARM-windows.zip** below and unzip it anywhere (for example `Documents\COCFARM`).
-            2. Install **BlueStacks 5** or **LDPlayer 9**, and Clash of Clans inside it.
-            3. Double-click **COCFARM.exe**. If Windows warns about an unknown publisher, choose **More info → Run anyway**.
+            1. Download **COCFARM-windows.zip** below and unzip it to a local folder (e.g. `D:\YunCOC`).
+            2. Install **MuMu Player 12**, **LDPlayer 9/14**, or **BlueStacks 5**, and sign in to Clash of Clans (English in-game language).
+            3. Double-click **COCFARM.exe** (if SmartScreen warns, choose **More info → Run anyway**).
 
-            Nothing else to install. See the README for the full guide.
+            See [CHANGELOG.md](https://github.com/xxxxxgold/YunCOC/blob/main/CHANGELOG.md) and [README.zh-CN.md](https://github.com/xxxxxgold/YunCOC/blob/main/README.zh-CN.md) for full details.
 
-            The other files (COCFARM-files.json, COCFARM-part-…zip) are for COCFARM's in-app updates: you don't need them.
+            *(COCFARM-files.json and COCFARM-part-\*.zip are used by in-app incremental updates.)*

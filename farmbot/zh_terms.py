@@ -663,9 +663,9 @@ def zh_dynamic(text: str) -> str:
     m = re.fullmatch(r"(.+?) · its connection port is farm (\d+)'s instance's: the two can't farm at the same time", s)
     if m:
         return f"{zh_emulator(m.group(1))} · 其连接端口与实例 {m.group(2)} 冲突：两者不能同时挂机"
-    m = re.fullmatch(r"(.+?) · its account is found when it runs", s)
+    m = re.fullmatch(r"(.+?) · its account is found when it (?:runs|first plays)", s)
     if m:
-        return f"{m.group(1)} · 启动运行后将自动识别所属账号"
+        return f"{zh_emulator(m.group(1))} · 首次挂机时自动识别绑定账号"
     if s in ("s", "sec"):
         return "秒"
     if s == "min":

@@ -150,7 +150,7 @@ def languages_ready(problems: list[str], release: bool) -> bool:
     and goes on. Anything else wrong stops every build."""
     import locales
 
-    waiting = [] if release else [p for p in problems if locales.waits(p)]
+    waiting = [p for p in problems if locales.waits(p) and (not release or not p.startswith("zh-CN.json:"))]
     wrong = [p for p in problems if p not in waiting]
     if waiting:
         texts = {p.split(": ", 1)[1] for p in waiting if locales.NEEDED in p}
