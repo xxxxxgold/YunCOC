@@ -1012,6 +1012,7 @@ class HomeVillageMixin:
         right.addWidget(StrongBodyLabel("Order"))
         right.addWidget(_muted(_wrapping(CaptionLabel(order_hint))))
         order = ListWidget()
+        order.setUniformItemSizes(True)
         order.setDragDropMode(ListWidget.InternalMove)
         right.addWidget(order)
         none_yet = _muted(_wrapping(CaptionLabel(f"{empty}." if empty else f"Nothing picked yet: any of the {what}.")))

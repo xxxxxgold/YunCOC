@@ -313,6 +313,7 @@ class FoldCard(ExpandSettingCard):
         # Without the library's style sheet, which only coloured the inside's background (drawn
         # below), but had every widget inside gone through for it.
         fluent.without_sheet(self)
+        fluent.style_setting_card(self.card)
         _mirror_margins(self.card.hBoxLayout)
         self.view.is_panel = True  # (drawn below, or by the group it's in)
         self.setFrameShape(QFrame.NoFrame)
@@ -581,6 +582,7 @@ class Card(SettingCard):
     def __init__(self, icon, title: str, help_text: str, control: QWidget | None = None, *extra: QWidget):
         self._said: tuple[str, str] | None = None  # the explanation line: as last set
         super().__init__(icon, title, help_text or " ")
+        fluent.style_setting_card(self)
         self.help_text = help_text
         self.contentLabel.setMaximumWidth(HELP_WIDTH)
         self.controls = ([control] if control else []) + list(extra)

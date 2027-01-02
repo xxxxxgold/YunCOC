@@ -13,7 +13,7 @@ from qfluentwidgets import FluentIcon as FIF, LineEdit, MenuAnimationType, Navig
 from qfluentwidgets.components.widgets.line_edit import CompleterMenu
 from shiboken6 import isValid
 
-from farmbot import motion
+from farmbot import motion, skeleton
 from farmbot.guiparts.cards import _mirror_text_margins
 from farmbot.i18n import tr
 from farmbot.look import INK
@@ -238,10 +238,10 @@ class FindSetting(NavigationWidget):
             if len(self.found) < self.MOST:
                 self.found.setdefault(label, card)
         self.model.setStringList(list(self.found) or ([tr("No setting found")] if words else []))
-        # Pages not opened yet: made one by one, their settings listed as they come.
+        # Pages not opened yet: indexed statically from skeletons.json (make_next only as fallback).
         if not words:
             self.looking = self.entered = False
-        elif not self.looking:
+        elif not self.looking and not skeleton.measured().get("search"):
             self.looking = self.window_.make_next(self._again)
 
     def _again(self) -> None:
@@ -263,7 +263,12 @@ class FindSetting(NavigationWidget):
             self._picked(next(iter(self.found)))
 
     def _picked(self, label: str) -> None:
-        card = self.found.get(label)
+        target = self.found.get(label)
         QTimer.singleShot(0, self.box, self.box.clear)  # (after the list has put its text in the box)
-        if card is not None and isValid(card):
-            self.window_.go_to_card(card)
+        if isinstance(target, skeleton.StaticSetting):
+            if target.path:
+                self.window_.go_to_setting(target.path)
+            else:
+                self.window_.go_to_card_at(target.page, target.tab or None, target.title)
+        elif target is not None and isValid(target):
+            self.window_.go_to_card(target)

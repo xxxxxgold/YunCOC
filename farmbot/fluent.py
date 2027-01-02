@@ -9,16 +9,18 @@ from __future__ import annotations
 import math
 import re
 import sys
+import weakref
 from collections import OrderedDict
 from functools import lru_cache
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QWidget
+from qfluentwidgets.common import font as _font
 from qfluentwidgets.common import icon as _icon
 from qfluentwidgets.common import style_sheet as _sheets
-from qfluentwidgets.common.config import qconfig
+from qfluentwidgets.common.config import qconfig, isDarkTheme
 
 from farmbot import look, motion
 
@@ -86,20 +88,34 @@ def _names(widget: QWidget) -> frozenset[str]:
     return frozenset(names)
 
 
+@lru_cache(maxsize=64)
+def _parse_qss(qss: str) -> tuple[tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]], ...]:
+    """Pre-parse a stylesheet once so rules_for() skips repeating regex work per button subclass."""
+    parsed = []
+    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", qss, flags=re.DOTALL)):
+        sels = tuple((s, _meant_for(s)) for raw in selectors.split(",")
+                     if (s := raw.strip()) and not _SPLIT.match(s))
+        if not sels:
+            continue
+        says = tuple((" ".join(k.split()), " ".join(v.split()))
+                     for line in body.split(";") if line.strip()
+                     for k, _, v in (line.partition(":"),))
+        parsed.append((sels, says))
+    return tuple(parsed)
+
+
 @lru_cache(maxsize=512)
 def rules_for(qss: str, names: frozenset[str]) -> str:
     """``qss`` without the rules for other kinds of button than ``names`` (or for
     the halves of a split button, by their object names: COCFARM has none), and
     without what a later rule for the same thing says again. A rule for anything
     else is kept: something inside the button may be what it's for."""
+    buttons = _kinds_of_button()
     kept: list[tuple[str, dict[str, str]]] = []
-    for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", qss, flags=re.DOTALL)):
-        own = [s.strip() for s in selectors.split(",")]
-        own = [s for s in own if not _SPLIT.match(s)
-               and (_meant_for(s) in names or _meant_for(s) not in _kinds_of_button())]
+    for sels, says in _parse_qss(qss):
+        own = [s for s, meant in sels if meant in names or meant not in buttons]
         if own:
-            says = [line.partition(":") for line in body.split(";") if line.strip()]
-            kept.append((",".join(own), {" ".join(k.split()): " ".join(v.split()) for k, _, v in says}))
+            kept.append((",".join(own), dict(says)))
     later: dict[str, set[str]] = {}
     out = []
     for selectors, says in reversed(kept):
@@ -136,11 +152,81 @@ class _FirstDrawn(QObject):
                 _dirty.discard(widget)
                 if widget in _sheets.styleSheetManager.widgets:
                     widget.setStyleSheet(_sheets.getStyleSheet(_sheets.styleSheetManager.source(widget)))
+            if widget in _dirty_cards:
+                _dirty_cards.discard(widget)
+                _apply_card_palette(widget, isDarkTheme())
         return False
 
 
 _first_drawn: _FirstDrawn | None = None
 _dirty: set[QWidget] = set()
+_setting_cards: weakref.WeakSet = weakref.WeakSet()
+_dirty_cards: weakref.WeakSet = weakref.WeakSet()
+_card_palettes_cache: dict[bool, tuple[QPalette, QPalette]] = {}
+
+
+def _card_palettes(dark: bool) -> tuple[QPalette, QPalette]:
+    pair = _card_palettes_cache.get(dark)
+    if pair is None:
+        title = QPalette()
+        content = QPalette()
+        t_col = QColor(255, 255, 255) if dark else QColor(0, 0, 0)
+        c_col = QColor(208, 208, 208) if dark else QColor(96, 96, 96)
+        dis = QColor(255, 255, 255, 92) if dark else QColor(0, 0, 0, 92)
+        for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+            title.setColor(group, QPalette.ColorRole.WindowText, t_col)
+            content.setColor(group, QPalette.ColorRole.WindowText, c_col)
+        title.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, dis)
+        content.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText, dis)
+        pair = _card_palettes_cache[dark] = (title, content)
+    return pair
+
+
+def _apply_card_palette(card: QWidget, dark: bool) -> None:
+    title_pal, content_pal = _card_palettes(dark)
+    title = getattr(card, "titleLabel", None)
+    content = getattr(card, "contentLabel", None)
+    if title is not None:
+        title.setPalette(title_pal)
+    if content is not None:
+        content.setPalette(content_pal)
+
+
+def style_setting_card(card: QWidget) -> None:
+    """Strip SETTING_CARD QSS cascade from ``card`` and color its labels via QPalette."""
+    without_sheet(card)
+    title = getattr(card, "titleLabel", None)
+    content = getattr(card, "contentLabel", None)
+    if title is not None:
+        title.setFont(_font.getFont(14))
+    if content is not None:
+        content.setFont(_font.getFont(12))
+    _apply_card_palette(card, isDarkTheme())
+    _setting_cards.add(card)
+
+
+def retheme_setting_cards() -> None:
+    """Update visible setting cards' label palettes now and defer hidden ones to first Paint."""
+    global _first_drawn
+    if _first_drawn is None:
+        _first_drawn = _FirstDrawn()
+    dark = isDarkTheme()
+    for card in list(_setting_cards):
+        try:
+            if card.isVisible() and not card.visibleRegion().isNull():
+                _dirty_cards.discard(card)
+                _apply_card_palette(card, dark)
+            elif card not in _dirty_cards:
+                _dirty_cards.add(card)
+                card.installEventFilter(_first_drawn)
+        except RuntimeError:
+            _setting_cards.discard(card)
+            _dirty_cards.discard(card)
+
+
+def is_dirty(widget: QWidget) -> bool:
+    """Whether ``widget`` is waiting to be given the new theme."""
+    return widget in _dirty
 
 
 def _register(manager, source, widget: QWidget, reset: bool = True) -> None:
@@ -163,9 +249,11 @@ def _update_styles(lazy: bool = False) -> None:
         _first_drawn = _FirstDrawn()
     for widget, source in list(manager.items()):
         try:
-            if not (lazy and widget.visibleRegion().isNull()):
+            if type(widget).__name__ == "NavigationPanel" and not widget.property("menu"):
+                continue  # docked sidebar QSS is identical across light/dark themes
+            if not (lazy and (not widget.isVisible() or widget.visibleRegion().isNull())):
                 _dirty.discard(widget)
-                _sheets.setStyleSheet(widget, source, qconfig.theme)
+                _sheets.setStyleSheet(widget, source, qconfig.theme, register=False)
             elif widget not in _dirty:
                 _dirty.add(widget)
                 widget.installEventFilter(_first_drawn)  # (again: it stays there once)
@@ -214,14 +302,8 @@ def speed_up() -> None:
     _icon.writeSvg = _write_svg
     from qfluentwidgets.components.widgets.label import FluentLabelBase
 
-    orig_apply = FluentLabelBase._applyThemeColor
-
-    def _apply_theme_color(self) -> None:
-        if self.lightColor is None and self.darkColor is None:
-            return
-        orig_apply(self)
-
-    FluentLabelBase._applyThemeColor = _apply_theme_color
+    # CustomStyleSheet already holds both light and dark label colors and is re-applied by _update_styles.
+    FluentLabelBase._applyThemeColor = lambda self: None
     read, fill = _sheets.getStyleSheetFromFile, _sheets.renderQss
     # (its sheets are built into it, so they never change; a file's own path is a str too)
     _sheets.getStyleSheetFromFile = lru_cache(maxsize=256)(

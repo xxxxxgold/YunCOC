@@ -4517,7 +4517,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                     setTheme(theme, lazy=True)  # (what's in view now; the rest as it's shown, or before: _restyle_rest)
             finally:
                 _setting_theme = self._applying_theme = False
-            QTimer.singleShot(16, self, self._restyle_rest)
+            QTimer.singleShot(60, self, self._restyle_rest)
         with self._building():
             self._theme_changed()
 
@@ -4532,11 +4532,11 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
     def _restyle_some(self) -> None:
         if self._closing or not isValid(self):
             return
-        until = time.perf_counter() + PIECE_S
+        until = time.perf_counter() + 0.005
         while self._to_restyle and time.perf_counter() < until:
             fluent.restyle(self._to_restyle.pop())
         if self._to_restyle:
-            QTimer.singleShot(4, self, self._restyle_some)
+            QTimer.singleShot(8, self, self._restyle_some)
 
     def _theme_changed(self) -> None:
         """Recolour everything coloured by hand for the theme now showing."""
@@ -4544,14 +4544,16 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.backgroundColorAni.stop()  # (at once, as the page on it: it faded after, dark round a light page)
         self.setBackgroundColor(self._normalBackgroundColor())
         fill_behind(self)
+        fluent.retheme_setting_cards()
         retint()
         if hasattr(self, "big_state"):
             self._show_status(self.status_now)
             self._verdict(self._verdict_kind)
         if hasattr(self, "picture_list") and self.picture_list.count():
-            for i in range(self.picture_list.count()):
-                item = self.picture_list.item(i)
-                item.setForeground(QColor(str(PICTURE_MARKS[item.text()[0]])))
+            if self.picture_list.isVisible():
+                self._recolor_picture_list()
+            else:
+                self._picture_list_theme_dirty = True
 
     def _poll(self) -> None:
         if splash.leaving():  # (the scan's farm list, log lines: after the card has gone, or it pauses)

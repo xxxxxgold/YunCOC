@@ -10,6 +10,7 @@ import json
 import math
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,13 +28,34 @@ FRAME_MS = 33
 TITLE = 21  # px: a heading's height
 
 
+@dataclass(frozen=True)
+class StaticSetting:
+    """A setting on a page/tab not constructed yet, indexed from skeletons.json."""
+
+    page: str
+    tab: str
+    path: str
+    title: str
+
+
 @lru_cache(maxsize=1)
 def measured() -> dict:
-    """``{"tabs": {"home_village-army": [group, ...]}, "where": {path: [page, tab]}}``; empty if it can't be read."""
+    """``{"tabs": ..., "where": ..., "search": [...]}``; empty if it can't be read."""
     try:
         return json.loads(FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"tabs": {}, "where": {}}
+        return {"tabs": {}, "where": {}, "search": []}
+
+
+@lru_cache(maxsize=1)
+def search_by_tab() -> dict[tuple[str, str], tuple[tuple[str, str, str, str, str], ...]]:
+    """Static search entries grouped by ``(page_en, tab_key)``."""
+    grouped: dict[tuple[str, str], list[tuple[str, str, str, str, str]]] = {}
+    for item in measured().get("search", []):
+        if isinstance(item, list) and len(item) == 7:
+            page_en, tab_key, tab_label_en, title_en, help_en, tip_en, path = item
+            grouped.setdefault((page_en, tab_key), []).append((tab_label_en, title_en, help_en, tip_en, path))
+    return {k: tuple(v) for k, v in grouped.items()}
 
 
 def rows_for(name: str, holds: Callable[[object, object], bool]) -> list[dict]:

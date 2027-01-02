@@ -567,3 +567,45 @@ def test_cycle52_p0_and_lifecycle(tmp_path, monkeypatch):
         window.thread = None
         if not window._closing:
             window.close()
+
+
+def test_static_search_finds_zh_cn_unbuilt_settings_without_building_all_pages(tmp_path, monkeypatch):
+    """Ctrl+F searches translated zh-CN titles/descriptions on unbuilt lazy pages via skeletons.json."""
+    pytest.importorskip("qfluentwidgets")
+    from farmbot import i18n, skeleton
+    from farmbot.config import Config, save_config
+    from farmbot.gui import FarmbotWindow, create_app
+
+    app = create_app()
+    monkeypatch.setattr(FarmbotWindow, "IDLE_BEFORE_PAGES", 1e9)
+    prev_lang = i18n.current()
+    window = None
+    try:
+        cfg_path = tmp_path / "farmbot.toml"
+        cfg = Config()
+        cfg.bot.language = "zh-CN"
+        save_config(cfg, cfg_path)
+        i18n.use("zh-CN")
+        window = FarmbotWindow(str(cfg_path))
+        assert "Home village" in window._lazy
+        window.find_setting.search("先开路")
+        app.processEvents()
+        # Searching must NOT trigger building all unbuilt lazy pages.
+        assert window.find_setting.looking is False
+        assert "Home village" in window._lazy
+        assert any(isinstance(v, skeleton.StaticSetting) and v.path == "attack.funnel"
+                   for v in window.find_setting.found.values())
+        # Picking one static match builds ONLY the target page/tab, leaving other lazy pages untouched.
+        label = next(k for k, v in window.find_setting.found.items()
+                     if isinstance(v, skeleton.StaticSetting) and v.path == "attack.funnel")
+        window.find_setting._picked(label)
+        for _ in range(80):
+            app.processEvents()
+            if not window.is_making():
+                break
+        assert "Home village" in window.pages
+        assert "Builder base" in window._lazy
+    finally:
+        if window is not None and not window._closing:
+            window.close()
+        i18n.use(prev_lang)

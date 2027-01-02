@@ -92,6 +92,7 @@ class PicturesMixin:
         body = QHBoxLayout()
         body.setSpacing(12)
         self.error_screen_list = ListWidget()
+        self.error_screen_list.setUniformItemSizes(True)
         self.error_screen_list.setFixedWidth(170)
         self.error_screen_list.setMinimumHeight(300)
         self.error_screen_list.currentRowChanged.connect(self._error_screen_selected)
@@ -228,10 +229,23 @@ class PicturesMixin:
             self.error_canvas.reset(box.editor.areas)
         return box.editor.view() if shared else None
 
+    def _recolor_picture_list(self) -> None:
+        if not hasattr(self, "picture_list") or not self.picture_list.count():
+            self._picture_list_theme_dirty = False
+            return
+        self._picture_list_theme_dirty = False
+        marks = {k: QColor(str(v)) for k, v in PICTURE_MARKS.items()}
+        for i in range(self.picture_list.count()):
+            item = self.picture_list.item(i)
+            mark = marks.get(item.text()[:1])
+            if mark is not None:
+                item.setForeground(mark)
+
     def _pictures(self, page: Page) -> Pieces:
         body = QHBoxLayout()
         body.setSpacing(16)
         self.picture_list = ListWidget()
+        self.picture_list.setUniformItemSizes(True)
         self.picture_list.setFixedWidth(240)
         self.picture_list.setMinimumHeight(480)
         self.picture_list.currentRowChanged.connect(lambda _: self._picture_selected())

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 from qfluentwidgets import InfoBadge, InfoBadgePosition
 from shiboken6 import isValid
 
-from farmbot import accounts, diag, gamedata, instances, skeleton, townhall, upgradable
+from farmbot import accounts, diag, gamedata, i18n, instances, skeleton, townhall, upgradable
 from farmbot.config import unreachable_minimums, unreachable_note
 from farmbot.form import apply_form, BY_PATH, form_values, used_minimums, validate
 from farmbot.guiparts.bindings import _busy_notes, Binding
@@ -475,23 +475,60 @@ class FormStateMixin:
         if card is None or not self.go_to_card(card):
             log.warning("No setting %s to open", path, extra=diag.FILE_ONLY)
 
-    def settings_index(self) -> list[tuple[str, str, str, QWidget]]:
-        """Every setting on the pages made so far, for the search box: (its
-        title, its page and tab, its explanation in lower case, its card)."""
+    def go_to_card_at(self, page_name: str, tab: str | None, title_en: str) -> None:
+        """Open ``page_name`` / ``tab`` and jump to the pathless card titled ``title_en``."""
+        if page_name not in self._page_order:
+            return
+        self.show_page(page_name, tab or None)
+        page = self.pages.get(page_name)
+        body = page.tab_pages.get(tab) if isinstance(page, TabbedPage) and tab else page
+        making = next((m for m in self._making if m.what is body), None)
+        if making is not None:
+            prev = making.then
+            making.then = ((lambda p=page_name, t=tab, n=title_en, prev=prev: (prev(), self.go_to_card_at(p, t, n)))
+                           if prev is not None else (lambda p=page_name, t=tab, n=title_en: self.go_to_card_at(p, t, n)))
+            return
+        if body is None:
+            return
+        wanted = {tr(title_en), title_en}
+        card = next((c for c in body.findChildren(QWidget)
+                     if isinstance(c, (Card, ListCard, FoldCard)) and not isinstance(c, MoreCard)
+                     and card_title(c) in wanted), None)
+        if card is not None:
+            self.go_to_card(card)
+
+    def settings_index(self) -> list[tuple[str, str, str, Any]]:
+        """Every setting on the pages made so far (and unbuilt pages from
+        skeletons.json), for the search box: (its title, its page and tab,
+        its explanation in lower case, its card or StaticSetting)."""
         cache_key = (len(self.pages),
                      tuple((k, len(p.unbuilt)) for k, p in self.pages.items() if isinstance(p, TabbedPage)),
-                     getattr(self, "_changed_seq", 0))
+                     getattr(self, "_changed_seq", 0), i18n.current())
         if getattr(self, "_settings_index_key", None) == cache_key:
             cached = getattr(self, "_settings_index_cache", None)
             if cached is not None:
                 return cached
+        by_tab = skeleton.search_by_tab()
         out = []
+
+        def emit_static(page_en: str, tab_key: str) -> None:
+            for tab_label_en, title_en, help_en, tip_en, path in by_tab.get((page_en, tab_key), ()):
+                place = tr(page_en) + (f" → {tr(tab_label_en)}" if tab_label_en else "")
+                more = f"{tr(help_en) if help_en else ''} {tr(tip_en) if tip_en else ''}".lower()
+                out.append((tr(title_en), place, more, skeleton.StaticSetting(page_en, tab_key, path, title_en)))
+
         for name in self._page_order:
             page = self.pages.get(name)
             if page is None:
+                for page_en, tab_key in by_tab:
+                    if page_en == name:
+                        emit_static(page_en, tab_key)
                 continue
             tabs = page.tab_pages.items() if isinstance(page, TabbedPage) else [("", page)]
             for key, body in tabs:
+                if isinstance(page, TabbedPage) and key in page.unbuilt:
+                    emit_static(name, key)
+                    continue
                 place = tr(name) + (f" → {page.tabs.items[key].text()}" if key else "").replace("&&", "&")
                 for card in body.findChildren(QWidget):
                     if not isinstance(card, (Card, ListCard, FoldCard)) or isinstance(card, MoreCard):
@@ -502,7 +539,9 @@ class FormStateMixin:
                         continue
                     title = card_title(card)
                     if title:
-                        out.append((title, place, f"{getattr(card, 'help_text', '')} {card.toolTip()}".lower(), card))
+                        help_raw = getattr(card, "help_text", "") or ""
+                        more = f"{tr(help_raw) if help_raw else ''} {card.toolTip()}".lower()
+                        out.append((title, place, more, card))
         self._settings_index_key = cache_key
         self._settings_index_cache = out
         return out

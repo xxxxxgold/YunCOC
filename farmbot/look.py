@@ -22,6 +22,18 @@ def _parse_colour(spec: str) -> QColor:
     return QColor(spec)
 
 
+_is_dark_theme = None
+
+
+def _is_dark() -> bool:
+    global _is_dark_theme
+    if _is_dark_theme is None:
+        from qfluentwidgets import isDarkTheme
+
+        _is_dark_theme = isDarkTheme
+    return bool(_is_dark_theme())
+
+
 class Tone:
     """A colour with a twin for the light theme; formats as whichever theme
     is showing. Every pair used for text keeps it at WCAG AA contrast (4.5:1)
@@ -31,9 +43,7 @@ class Tone:
         self.dark, self.light = dark, light
 
     def __str__(self) -> str:
-        from qfluentwidgets import isDarkTheme
-
-        return self.dark if isDarkTheme() else self.light
+        return self.dark if _is_dark() else self.light
 
     def __format__(self, spec: str) -> str:
         return format(str(self), spec)

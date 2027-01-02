@@ -40,6 +40,10 @@ TINTED_SWEEP = 1000  # the deleted widgets' entries are looked for each time thi
 def tint(widget: QWidget, tone: Any, extra: str = "") -> QWidget:
     """Colour ``widget``'s text (``None``: the theme's own) plus any extra
     style, and do it again whenever the theme changes."""
+    if tone is None and not extra:
+        _TINTED.pop(id(widget), None)
+        _restyle(widget, None, "")
+        return widget
     if id(widget) not in _TINTED and len(_TINTED) % TINTED_SWEEP == TINTED_SWEEP - 1:
         _let_go()
     _TINTED[id(widget)] = (widget, tone, extra)

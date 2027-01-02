@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **桌面端 `Ctrl+F` 首次搜索静态索引（`994×` 提速）与主题切换再提速**：
+  - `tools/skeletons.py`、`skeleton.py`、`guiparts/form_state.py` 与 `guiparts/side_bar.py` 将懒加载页面的设置搜索元数据（含 `Reward links` 路径映射与多语言 `tr()` 实时翻译）写入 `assets/skeletons.json`，输入搜索词不再触发全量 17 页后台建页，点击或回车仅按需构建目标单页/单标签；`tools/gui_bench.py` 实测 `first search (Ctrl+F)` 就绪耗时由 `4,971 ms` 暴降至 **`5 ms`**（较优化前 `10.0s` 提速 `2,000×`），且 23 个页面/标签首开点击全部 `<= 45 ms`。
+  - `fluent.py` 预解析 QSS 规则（`_parse_qss`）、跳过停靠侧栏 `NavigationPanel` 同色重绘、将 `FluentLabelBase._applyThemeColor` 改为无操作、剥离 `Card`/`FoldCard.card` 的 `SETTING_CARD` 整棵子控件 QSS 级联改由轻量 `QPalette` + 懒绘制管理，并修正 `isVisible()` 短路；`look.py` 缓存 `isDarkTheme` 导入，`guiparts/looks.py` 在清除错误态时回收死 `_TINTED` 项，`guiparts/{pictures,pickers,home_village}.py` 为均匀单行 `ListWidget` 启用 `setUniformItemSizes(True)`（`picture_list` 重绘由 `37.6 ms` 降至 `3.7 ms`），`gui.py` 与 `guiparts/settings_page.py` 延迟重绘隐藏图片列表并收紧分帧预算至 `5 ms`（`change the theme` 进一步降至 `86 ms`，所有延迟单控件 `<= 10.95 ms`）。
 - **英雄滑步缓存、都城编队翻页、部落战捐兵、打黑油与主/夜世界巡检全面提速**：
   - `tasks/walk.py` 为 `_there()` 增加线程锁并将缓存键由 1% 血量精度改为颜色分桶 + `shortest` 长度，单场英雄滑步消除 ~30–40 次全屏 BGR→HSV 转换并修复多开并发 `RuntimeError`。
   - `tasks/capital_army.py` 新增 `_read_unlocked_pages()` 在一次两页扫描中缓存单位坐标供 `fill()` 复用，省去无谓的 2.2 秒翻回第 1 页与 22 模板重扫；`tasks/war_donate.py` 在战前全阵捐兵间共享缩放缓存并首轮复用开窗 `read_cards()` 免除冗余刷屏与左边界空滑；`tasks/darkrun.py` 消除 `_zap()` 与 `_zap_fast()` 末轮共 2 次冗余 ADB 截屏。
@@ -118,6 +121,9 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端可见控件主题样式嵌套泄漏与中文搜索描述覆盖修复**：
+  - `fluent.py` 的 `_update_styles()` 为可见控件补传 `register=False`，修复每次切换主题在可见控件 `StyleSheetCompose` 上多包一层导致的内存与耗时累积，并新增 `is_dirty()` 同步修复 `tests/test_fluent.py` 2 项失效断言。
+  - `guiparts/form_state.py` 的 `settings_index()` 将 `i18n.current()` 纳入缓存键并对已建卡片的 `help_text` 通过 `tr()` 翻译，修复简体中文界面下搜索卡片说明文字命中不全的问题。
 - **跨进程模拟器声明、国内 Webhook 通知、可升级记录、历史缓存与异常取消保护修复**：
   - `claims.py` 修复 `played_elsewhere()` 仅匹配 `instance_{mode}_*.json` 漏检默认蓝叠声明文件 `instance_bluestacks.json` 导致跨进程误杀活跃蓝叠实例的严重缺陷，并补充 `holder_elsewhere()` 供 `ldplayer.py` 在 `clear_port()` 中拦截跨进程误关另一套雷电实例；同时修复 `ldplayer.py` 中 `start_ad_watch()` 线程竞态与 `move_off_shared_port()` 未加锁遍历 `farms.active` 的问题。
   - `notify.py` 修复企业微信/钉钉/飞书 Webhook 在 GUI 模式下丢失战利品汇总行（`extra`）且忽略 HTTP 200 响应体错误码（`errcode`/`code`/`StatusCode`）的缺陷，并修复 `_desktop()` 遇到纯空白错误输出触发 `IndexError` 崩溃的问题。

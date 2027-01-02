@@ -419,4 +419,6 @@ class SettingsPageMixin:
         page.on_show["report"] = self._refresh_error_screens
         page.tab("pictures", "Pictures", "COCFARM finds buttons by comparing the screen with small pictures of "
                  "them. Pick one, show the screen it's on, and drag a box tightly around it.", self._pictures)
+        page.on_show["pictures"] = lambda: (self._recolor_picture_list()
+                                            if getattr(self, "_picture_list_theme_dirty", False) else None)
         return page

@@ -469,6 +469,7 @@ class CastleArmies(QWidget):
         self.room = _muted(_wrapping(CaptionLabel("")))
         layout.addWidget(self.room)
         self.list = ListWidget()
+        self.list.setUniformItemSizes(True)
         self.list.setDragDropMode(ListWidget.InternalMove)
         self.list.setMaximumWidth(460)  # (each count near its unit's name)
         self.list.model().rowsMoved.connect(self._moved)

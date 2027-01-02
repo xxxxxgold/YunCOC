@@ -48,9 +48,33 @@ def measure(window) -> dict:
         return {"kind": "card", "h": max(gui.CARD_HEIGHT, round((controls.height() + 24) / 5) * 5), "title": text_width(title), "text": min(text_width(text), 560),
                 "control": [round(controls.width() / 10) * 10, round(controls.height() / 5) * 5]}
 
-    tabs, where = {}, {}
+    tabs, where, search = {}, {}, []
+    all_cards = {**window.cards, **window.fold_cards}
+    card_to_path = {id(card): path for path, card in all_cards.items()}
+
+    def record_search(page_en: str, tab_key: str, tab_label_en: str, body) -> None:
+        missing_card = getattr(body, "missing_card", None)
+        for card in body.findChildren(gui.QWidget):
+            if not isinstance(card, (gui.Card, gui.ListCard, gui.FoldCard)) or isinstance(card, gui.MoreCard):
+                continue
+            if card.isHidden() and getattr(card, "hidden_for", None) != {"switch"}:
+                continue
+            if card in (window.fix_card, window.loot_row, window.army_row, missing_card):
+                continue
+            title = gui.card_title(card)
+            if not title:
+                continue
+            help_text = str(getattr(card, "help_text", "") or "")
+            tip = str(card.toolTip() or "")
+            search.append([page_en, tab_key, tab_label_en, title, help_text, tip, card_to_path.get(id(card), "")])
+
     for name, page in window.pages.items():
         if not isinstance(page, gui.TabbedPage):
+            for path, card in all_cards.items():
+                if path not in where and page.isAncestorOf(card):
+                    where[path] = [name, None]
+            if name == "Reward links":
+                record_search(name, "", "", page)
             continue
         for key, body in page.tab_pages.items():
             groups = []
@@ -69,17 +93,19 @@ def measure(window) -> dict:
                     rows.append({**row(card), **({"if": needs} if needs else {})})
                 groups.append({"title": text_width(group.titleLabel), "rows": rows})
             tabs[body.objectName()] = groups
-            for path, card in {**window.cards, **window.fold_cards}.items():
+            for path, card in all_cards.items():
                 if body.isAncestorOf(card):
                     where[path] = [name, key]
-    return {"tabs": tabs, "where": dict(sorted(where.items()))}
+            record_search(name, key, page.tabs.items[key].text().replace("&&", "&"), body)
+    return {"tabs": tabs, "where": dict(sorted(where.items())), "search": search}
 
 
 def outline(found: dict) -> dict:
     """What must match: each tab's cards in order, and when each shows (not their sizes, which differ by PC)."""
     return {"where": found["where"],
             "tabs": {name: [[(r["kind"], json.dumps(r.get("if", []))) for r in g["rows"]] for g in groups]
-                     for name, groups in found["tabs"].items()}}
+                     for name, groups in found["tabs"].items()},
+            "search": found.get("search", [])}
 
 
 def main() -> int:
@@ -89,8 +115,10 @@ def main() -> int:
     file = ROOT / "farmbot" / "assets" / "skeletons.json"
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         os.chdir(folder)
-        from farmbot import claims, instances, onboarding
+        from farmbot import claims, i18n, instances, onboarding
         from farmbot.config import Config, save_config
+
+        i18n.use(i18n.ENGLISH)
 
         instances.emulators, instances.choices = (lambda: []), (lambda cfg=None: [])
         onboarding.start_if_new = lambda path: False

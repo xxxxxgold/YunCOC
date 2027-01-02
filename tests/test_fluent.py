@@ -68,15 +68,16 @@ def test_a_style_of_its_own_goes_on_a_button_at_once_and_follows_the_theme(theme
 
 def test_a_button_out_of_view_gets_the_new_theme_as_its_drawn(app, themed):
     from qfluentwidgets import Theme, setTheme
+    from farmbot import fluent
 
     dark = themed.styleSheet()
     setTheme(Theme.LIGHT, lazy=True)
-    assert themed.styleSheet() == dark and themed.property("dirty-qss")
+    assert themed.styleSheet() == dark and fluent.is_dirty(themed)
     themed.show()
     themed.repaint()
     app.processEvents()
     light = themed.styleSheet()
-    assert light != dark and not themed.property("dirty-qss")
+    assert light != dark and not fluent.is_dirty(themed)
     themed.hide()
     for theme, sheet in ((Theme.DARK, dark), (Theme.LIGHT, light)):  # (more than once)
         setTheme(theme, lazy=True)
@@ -115,9 +116,17 @@ def test_repeated_lazy_theme_toggles_do_not_nest_compose_or_break_deregistered(a
         setTheme(Theme.LIGHT if i % 2 == 0 else Theme.DARK, lazy=True)
     assert depth(_sheets.styleSheetManager.source(themed)) == before
 
+    # Visible widgets must also not nest StyleSheetCompose across repeated theme toggles.
+    themed.show()
+    app.processEvents()
+    for i in range(6):
+        setTheme(Theme.LIGHT if i % 2 == 0 else Theme.DARK, lazy=True)
+    assert depth(_sheets.styleSheetManager.source(themed)) == before
+    themed.hide()
+
     bare = PushButton("Bare")
-    bare.setProperty("dirty-qss", True)
+    fluent._dirty.add(bare)
     fluent.without_sheet(bare)
     fluent.restyle(bare)
-    assert bare.styleSheet() == "" and not bare.property("dirty-qss")
+    assert bare.styleSheet() == "" and not fluent.is_dirty(bare)
     bare.deleteLater()
