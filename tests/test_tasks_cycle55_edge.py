@@ -226,3 +226,55 @@ def test_ranked_open_menu_accepts_cooldown_and_clan_close_chat_reuses_frame():
 
     clan.close_chat(_ClanGame())
     assert refreshes == []
+
+
+def test_go_to_builder_base_skips_zoom_out_when_home_boat_already_clear(monkeypatch):
+    from farmbot.vision import Match
+
+    zooms: list[int] = []
+    taps: list[tuple[int, int]] = []
+    event_bar = [False]
+
+    class _SailGame:
+        screen = np.zeros((920, 1177, 3), np.uint8)
+        size = (1177, 920)
+        vision = SimpleNamespace(library=SimpleNamespace(get=lambda n: []))
+
+        def has(self, name):
+            return name in (T.BB_HOME_BOAT, T.CAPITAL_COLLAPSE)
+
+        def find(self, name, region=None):
+            if name == T.CAPITAL_COLLAPSE:
+                return Match(name, 555, 868, 0.95, 20, 20) if event_bar[0] else None
+            if name == T.BB_HOME_BOAT:
+                return Match(name, 341, 699, 0.95, 40, 40)
+            return None
+
+        def zoom_out(self):
+            zooms.append(1)
+
+        def refresh(self):
+            return self.screen
+
+        def wait(self, s):
+            pass
+
+        def tap(self, x, y):
+            taps.append((x, y))
+
+        def tap_match(self, m):
+            event_bar[0] = False
+
+        def wait_for(self, name, timeout=0, region=None):
+            return True
+
+    monkeypatch.setattr(builder, "in_builder_base", lambda g: False)
+    monkeypatch.setattr(builder, "_behind_battle", lambda g, pt: False)
+    assert builder.go_to_builder_base(_SailGame()) is True
+    assert zooms == [] and taps == [(341, 699)]
+
+    # When the event bar is open, go_to_builder_base must fall back to zoom_out + _home_boat (folding it first).
+    event_bar[0] = True
+    taps.clear()
+    assert builder.go_to_builder_base(_SailGame()) is True
+    assert len(zooms) == 1 and taps == [(341, 699)] and event_bar[0] is False

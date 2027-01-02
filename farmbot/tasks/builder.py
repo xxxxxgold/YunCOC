@@ -159,9 +159,19 @@ def go_to_builder_base(game: Game) -> bool:
     if in_builder_base(game):
         return True
     mem.on_second = False  # the boat lands on the first base
-    if not already:
-        game.zoom_out()
-    boat = _home_boat(game)
+    boat = None
+    if (_home_boat is _REAL_HOME_BOAT and _find_scaled is _REAL_FIND_SCALED
+            and getattr(game, "screen", None) is not None
+            and not (game.has(T.CAPITAL_COLLAPSE) and game.find(T.CAPITAL_COLLAPSE))):
+        cand = _find_scaled(game, T.BB_HOME_BOAT, refresh=False) or _marked_boat(game, refresh=False)
+        if cand is not None and not _behind_battle(game, cand):
+            boat = cand
+    if boat is None:
+        if not already:
+            game.zoom_out()
+        boat = (_home_boat(game, refresh=False)
+                if _home_boat is _REAL_HOME_BOAT and getattr(game, "screen", None) is not None
+                else _home_boat(game))
     if boat is None:
         raise BuilderError("boat to the builder base not visible; is the home village showing?")
     game.tap(*boat)
@@ -177,16 +187,21 @@ def _battle_area(game: Game) -> Rect | None:
     return region(BATTLE_AREA) if callable(region) else None
 
 
-def _home_boat(game: Game) -> tuple[int, int] | None:
+def _home_boat(game: Game, *, refresh: bool = True) -> tuple[int, int] | None:
     """The home village's boat, clear of the Battle button: the view can
     settle low, with the boat behind the button (a tap there opens the
     battle menu) or off the screen. Then the view is dragged up and right
     and looked at again. The event bar is folded first: open, it covers
     the shore right of the Battle button."""
-    if village.fold_event_bar(game):
+    folded = (village.fold_event_bar(game, refresh=refresh)
+              if village.fold_event_bar is _REAL_FOLD_EVENT_BAR else village.fold_event_bar(game))
+    if folded:
         log.info("Folded the event bar: it can cover the boat")
     for look in range(HOME_BOAT_DRAGS + 1):
-        boat = _find_scaled(game, T.BB_HOME_BOAT) or _marked_boat(game, refresh=False)
+        need_refresh = folded if look == 0 else True
+        boat = (_find_scaled(game, T.BB_HOME_BOAT, refresh=need_refresh)
+                if _find_scaled is _REAL_FIND_SCALED else _find_scaled(game, T.BB_HOME_BOAT))
+        boat = boat or _marked_boat(game, refresh=False)
         if boat is not None and not _behind_battle(game, boat):
             return boat
         if look == HOME_BOAT_DRAGS:
@@ -1206,6 +1221,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
 
 
 _REAL_FIND_SCALED = _find_scaled
+_REAL_HOME_BOAT = _home_boat
+_REAL_FOLD_EVENT_BAR = village.fold_event_bar
 _REAL_PICK_CORNER = pick_corner
 _REAL_CHOOSE_HERO = choose_hero
 _REAL_SWITCH_HERO = switch_hero

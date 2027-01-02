@@ -388,11 +388,12 @@ STAR_CHEST_WAIT = 4.0  # s after the Star Bonus's Claim for its chest ("Tap!") t
 EVENT_BAR_FOLDS = 1.5  # seconds: the home village's event bar slides shut
 
 
-def fold_event_bar(game: Game) -> bool:
+def fold_event_bar(game: Game, *, refresh: bool = True) -> bool:
     """Fold the home village's event bar (bottom left) if it's open: it
     covers the shore, and a tap on the boat or the airship there opens one
     of its buttons. True if it was open."""
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     fold = game.find(T.CAPITAL_COLLAPSE) if game.has(T.CAPITAL_COLLAPSE) else None
     if fold is None:
         return False

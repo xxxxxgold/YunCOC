@@ -7,6 +7,8 @@
 ## [未发布]
 
 ### 优化
+- **夜世界出航前免冗余缩屏与事件栏复用提速**：
+  - `tasks/builder.py` 的 `go_to_builder_base()` 在 `in_builder_base()` 同帧已无事件栏遮挡且检测到未被对战按钮遮挡的 `T.BB_HOME_BOAT`/标记船时，直接点击出航并跳过 `game.zoom_out()`（~5.6s）与后续重检；`_home_boat()` 与 `tasks/village.py` 的 `fold_event_bar()` 补齐 `refresh: bool = True` 复用开关，消除未收起事件栏时的二次冗余截屏。
 - **建筑列表筛选预取、最贵可买复用、降序定位早停与战宠/哥布林热路径提速**：
   - `tasks/build_list.py` 在 `_set_filter()` 启用 `game.prefetch()` 并行预取筛选按钮，在 `dearest_affordable()` 复用回滚阶段首屏 `priced()` 且目标在末页时直接返回免去冗余 `rows()` 重扫，为 `find_row()` 增加降序早停开关 `sorted_max=True`（由 `upgrade._picked()` 与 `_picked_research()` 启用，避免无目标时满扫 60 页），在 `upgrade_row()` 移除循环内无用的 `T.CLOSE`（及夜世界单模板）预取并直接向 `place(pair=...)` 透传已定位的放置按钮。
   - `tasks/upgrade.py` 在 `_pets()` 进入前先查 `tab_free(game, "pets") == 0` 跳过忙碌切页，在 `_research()` 忙碌时写入 `seen["lab_free"] = 0` 供 `upgrade()` 直接复用免去二次验窗，在 `_buildings()` 对 `SORT_COST_MIN` 跳过冗余 `_may_afford()`；`buildlistparts/counters.py` 的 `goblins()` 改为 `game.find_all()` 命中同帧缓存。
