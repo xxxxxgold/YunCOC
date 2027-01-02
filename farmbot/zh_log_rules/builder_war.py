@@ -170,6 +170,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Clock Tower boost: gems went from %d to %d; not boosting again this session", "时光钟楼提速异常：宝石从 {1} 降至 {2}，本次运行不再提速"),
     ("Collected builder base %s", "已采集夜世界资源：{1:res}"),
     ("Connection lost in the builder battle: tapping %s", "夜世界战斗中断线，正在点击 {1}"),
+    ("Connection lost in the capital raid: tapping %s", "都城突袭中断线，正在点击 {1}"),
     ("Couldn't get to the home village %s: tried again later", "未能返回主世界（{1}），稍后重试"),
     ("Elixir cart: nothing to collect (its drop scores %.2f by the dock)", "夜世界圣水车：暂无可领圣水（码头处识别分 {1}）"),
     ("Elixir cart: the bubble at %s wasn't the cart's", "夜世界圣水车：{1} 处的气泡并非圣水车"),

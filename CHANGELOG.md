@@ -7,6 +7,8 @@
 ## [未发布]
 
 ### 优化
+- **都城突袭投放点选址、矿工预判治疗与零动作截屏大幅提速**：
+  - `tasks/capital.py` 将 `drop_points()` 的 28 万像素 `argsort` + Python 双重循环 NMS 改为向量化 `np.argmax` + 曼哈顿掩码，并在 `deploy_area()` 与 `buildings()` 间共享单次全帧 HSV 与 `_base_grass()`、在 `battle()` 通过 `_drop_points_and_middle()` 消除重复的 `deploy_area()` 计算；将 `heal_ahead()` 裁剪至矿工治疗半径加边缘的局部窗口执行 `filter2D` 与网格计算；为 `lightning_spots()` 增加 `fallback_all=True` 复用同一份热力图避免 `within` 未命中时的二次全图 `buildings()` + `filter2D`；在 `battle()` / `_drop_spread()` / `_drop_somewhere()` 中改用 `game._current()` 消除开局投放期间多处零动作重复截屏。
 - **第 26 轮真机零动作削减、夜世界返航跳过冗余缩屏及搜鱼/开战热路径提速**：
   - `tasks/builder.py` 的 `go_to_home_village()` 先在当前帧复查夜世界返航船（`_find_scaled(..., refresh=False)`），已见船时直接跳过 5–6 秒冗余 `zoom_out()`；`upgrade_walls()` 在无空闲工人分支改用 `game.deselect(refresh=False)` 并移除与 `builderparts/walls.py` 重复的 1.5 秒 `COUNTERS_SETTLE` 等待；`_find_now()` 优先直接点击开战按钮仅在未命中时清弹窗；`deploy_stage()` 与 `attack()` 跨缩屏、选英雄、空技能批次与部署后复用同帧并避免重复计算 `base_centre()`；`builderparts/walls.py` 单墙升级跳过多余刷新与按钮重扫；`builderparts/collecting.py` 在 `bubbles()` 并发扇出前预热一次 `_half(screen)` 消除多线程金字塔踩踏。
   - `botparts/builder_base.py` 解耦 `_idle_bb_loot()` 与只读截屏切换（仅在真实操作前失效）并通过 `_bb_once_reader()` 供升级/刷墙首检复用，消除夜世界满库巡检期间最多 4 次冗余读库截屏。
@@ -101,6 +103,9 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **都城突袭连点漏兵、结算盲等断线、无中心点漏放骷髅与幽灵法术等待修复**：
+  - `tasks/capital.py` 修复 `_drop()` 在 OCR 读出卡面兵数并清卡（`n >= have`）时若快点丢帧仅补 1 拍就退出导致残兵滞留兵栏的缺陷（保留按余量留兵场景精确不超拍）；为 `raid_capital()` 补齐 `GameNotInstalled` 中止守卫避免缺包后继续回城清理；将 `_raid_once()` 的 230 秒盲等替换为 `_wait_for_result_map()`（校验前台、处理 `TRY_AGAIN`/`RELOAD` 断线弹窗并复用当前帧结果），并对结果页地图按钮增加 3 次校验点击。
+  - `tasks/capital.py` 修复 `battle()` 在 `middle is None` 时整张跳过骷髅法术（改仅保护随机兜底）、`_timed()` 在未读兵数的冰冻/弹跳法术放空灰化后仍排入 4–6 秒幽灵等待延误治疗时机，以及 `_pan()` 在 `_corner()` 空切片时触发 `RuntimeWarning` 的缺陷。
 - **搜鱼障碍布局漏检、夜世界掉线回主村卡死、部落战缩放灰钮及致命异常遗漏修复**：
   - `tasks/search.py` 将阵型障碍确认窗检测（`T.LAYOUT_OBSTRUCTED`）移入 `_wait_for_base()` 轮询，修复弹窗延迟超过 1 秒或在 `ARMY_RETAP` 重拍 `Attack!` 后出现导致卡死 40 秒的缺陷，并在 `too_deep()` 中透传 `Stopped` / `GameNotInFront` / `DeviceError` / `GameNotInstalled`。
   - `tasks/builder.py` 与 `builderparts/heroes.py` 修复 `_cut_off()` 仅识别夜世界按钮而未识别断线重载回主世界（`T.BATTLE` + `T.BUILD`）导致空等 4.5 分钟、`RESULT_GRACE` 90 秒盲等不检测掉线/退出、`at_end` 计数从一阶段泄漏到二阶段、`ability_batch == 0` 切片为空、码头旁点中圣水车却误记为已收集圣水、以及 `hero_charges()` 在屏幕左上边缘发生负索引切片回绕的缺陷。

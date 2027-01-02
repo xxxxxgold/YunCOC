@@ -451,7 +451,7 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
     else:
         log.info("Clan Capital: raid attacks left; opening the capital")
         game.tap(badge.x - 15, badge.y + 50)  # the airship under the badge
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     done = 0
@@ -464,7 +464,7 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
             return 0
         while done < MAX_RAIDS and _raid_once(game, cfg, history):
             done += 1
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -642,6 +642,32 @@ def _font(game: Game):
         return None
 
 
+def _wait_for_result_map(game: Game, timeout: float) -> bool:
+    """Wait for ``T.CAPITAL_RESULT_MAP`` while checking foreground status and tapping reconnect prompts."""
+    if getattr(game, "screen", None) is not None and game.find(T.CAPITAL_RESULT_MAP) is not None:
+        return True
+    deadline = game.clock() + timeout
+    check_front = getattr(game, "check_in_front", None)
+    while True:
+        if callable(check_front):
+            check_front()
+        game.refresh()
+        if game.find(T.CAPITAL_RESULT_MAP) is not None:
+            return True
+        reconnected = False
+        for button in (T.TRY_AGAIN, T.RELOAD):
+            if game.has(button) and game.click(button):
+                log.info("Connection lost in the capital raid: tapping %s", button.rsplit("/", 1)[-1])
+                game.wait(2.0, exact=True)
+                reconnected = True
+                break
+        if reconnected:
+            continue
+        if game.clock() >= deadline:
+            return False
+        game.wait(RESULT_POLL, exact=True)
+
+
 def _raid_once(game: Game, cfg, history: Path | None = None) -> bool:
     game.refresh()
     font = _font(game)
@@ -687,16 +713,23 @@ def _raid_once(game: Game, cfg, history: Path | None = None) -> bool:
     dropped = battle(game, cfg)
     # Out of heals the units may still fight on: the battle runs out its timer.
     left = BATTLE_LENGTH - (game.clock() - dropped)
-    if not game.wait_for(T.CAPITAL_RESULT_MAP, timeout=max(left, 0) + RESULT_GRACE, interval=RESULT_POLL):
+    if not _wait_for_result_map(game, max(left, 0) + RESULT_GRACE):
         log.warning("Clan Capital: no result after the raid; ending it")
         game.click(T.END_BATTLE)
         if game.has(T.SURRENDER_OK):
             game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_TIMEOUT)
-        if not game.wait_for(T.CAPITAL_RESULT_MAP, timeout=SURRENDER_RESULT_TIMEOUT, interval=RESULT_POLL):
+        if not _wait_for_result_map(game, SURRENDER_RESULT_TIMEOUT):
             log.warning("Clan Capital: %s: no result screen even after ending the raid; its gain is unknown", name)
             results.append((name, before, None))
             return False
-    game.click(T.CAPITAL_RESULT_MAP)
+    for attempt in range(3):
+        if attempt:
+            game.wait(0.5, exact=True)
+            game.refresh()
+            if game.find(T.CAPITAL_RESULT_MAP) is None:
+                break
+        if not game.click(T.CAPITAL_RESULT_MAP):
+            break
     after = _log_result(game, name, middle, font, before)
     results.append((name, before, after))
     if plan is not None and before is not None and after is not None:
@@ -885,19 +918,25 @@ def _cards(game: Game) -> dict[str, np.ndarray]:
 
 # --- the battle -------------------------------------------------------------
 
-def deploy_area(screen: np.ndarray) -> tuple[np.ndarray, tuple[int, int] | None]:
-    """The light green ground troops may be dropped on (a mask), and the
-    middle of the enemy base (its darker grass and buildings). Before the
-    battle starts the ground is lit up (it fades to nearly the base's grass
-    after), sometimes only a narrow strip, flecked with flowers."""
+def _deploy_and_hsv(screen: np.ndarray) -> tuple[np.ndarray, tuple[int, int] | None, np.ndarray, np.ndarray]:
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     zone = cv2.inRange(hsv, (40, 70, 160), (65, 125, 215)) & 1
     top, bottom = BAR_AREA
     zone[:top], zone[bottom:] = 0, 0
     zone = cv2.morphologyEx(zone, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))  # over the flowers
     zone = cv2.morphologyEx(zone, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
-    ys, xs = np.nonzero(_base_grass(hsv))
+    grass = _base_grass(hsv)
+    ys, xs = np.nonzero(grass)
     middle = (int(xs.mean()), int(ys.mean())) if len(xs) > 500 else None
+    return zone, middle, hsv, grass
+
+
+def deploy_area(screen: np.ndarray) -> tuple[np.ndarray, tuple[int, int] | None]:
+    """The light green ground troops may be dropped on (a mask), and the
+    middle of the enemy base (its darker grass and buildings). Before the
+    battle starts the ground is lit up (it fades to nearly the base's grass
+    after), sometimes only a narrow strip, flecked with flowers."""
+    zone, middle, _, _ = _deploy_and_hsv(screen)
     return zone, middle
 
 
@@ -909,14 +948,26 @@ def _base_grass(hsv: np.ndarray) -> np.ndarray:
     return cv2.morphologyEx(base, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
 
 
-def base_area(hsv: np.ndarray) -> np.ndarray:
+def base_area(hsv: np.ndarray, grass: np.ndarray | None = None) -> np.ndarray:
     """All of the enemy base (a 0/1 mask): everything within its grass's
     outline, so its water and its walled, paved middle too."""
-    points = cv2.findNonZero(cv2.morphologyEx(_base_grass(hsv), cv2.MORPH_OPEN, np.ones((15, 15), np.uint8)))
+    points = cv2.findNonZero(cv2.morphologyEx(_base_grass(hsv) if grass is None else grass,
+                                              cv2.MORPH_OPEN, np.ones((15, 15), np.uint8)))
     area = np.zeros(hsv.shape[:2], np.uint8)
     if points is not None:
         cv2.fillConvexPoly(area, cv2.convexHull(points), 1)
     return area
+
+
+def _buildings_from_hsv(hsv: np.ndarray, grass: np.ndarray | None = None) -> np.ndarray:
+    green = cv2.inRange(hsv, (30, 0, 0), (90, 255, 255))
+    water = cv2.inRange(hsv, (95, 110, 0), (118, 255, 255))
+    wall = cv2.inRange(hsv, (8, 25, 150), (30, 125, 255))
+    grey = cv2.inRange(hsv, (0, 0, 0), (255, 39, 255))
+    found = ~(green | water | wall | grey) & base_area(hsv, grass)
+    top, bottom = BAR_AREA
+    found[:top], found[bottom:] = 0, 0
+    return cv2.morphologyEx(found, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(np.float32)
 
 
 def buildings(screen: np.ndarray) -> np.ndarray:
@@ -924,15 +975,7 @@ def buildings(screen: np.ndarray) -> np.ndarray:
     grass or trees (green), water, a wall (pale stone), or rock and rubble
     (grey). Until 1.5.4 only red and gold roofs outside the walls counted:
     the houses on the outskirts, and none of the defences."""
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (30, 0, 0), (90, 255, 255))
-    water = cv2.inRange(hsv, (95, 110, 0), (118, 255, 255))
-    wall = cv2.inRange(hsv, (8, 25, 150), (30, 125, 255))
-    grey = cv2.inRange(hsv, (0, 0, 0), (255, 39, 255))
-    found = ~(green | water | wall | grey) & base_area(hsv)
-    top, bottom = BAR_AREA
-    found[:top], found[bottom:] = 0, 0
-    return cv2.morphologyEx(found, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(np.float32)
+    return _buildings_from_hsv(cv2.cvtColor(screen, cv2.COLOR_BGR2HSV))
 
 
 _scenery: MutableSequence[tuple[int, int]] = _ThreadLocalList()  # what looked like bars before this battle's drop
@@ -988,33 +1031,71 @@ def _distance(shape, point: tuple[float, float]) -> np.ndarray:
 
 
 def lightning_spots(screen: np.ndarray, n: int, by: tuple[float, float] | None = None,
-                    within: float | None = None) -> list[tuple[int, int]]:
+                    within: float | None = None, *, fallback_all: bool = False) -> list[tuple[int, int]]:
     """Where n lightning spells hit the most buildings, counted within the
     splash's reach; each next spot away from the ones before. With ``by``
     (where the troops are), a spot nearer it counts a little more: of two
     packed places, the one they get to; with ``within`` too, only spots
-    that near it."""
+    that near it (falling back to the whole base on the same heat map when
+    ``fallback_all`` is True)."""
     disk = _disk(LIGHTNING_REACH)
-    hit = cv2.filter2D(buildings(screen), -1, disk)
+    base_hit = cv2.filter2D(buildings(screen), -1, disk)
     reach_sum = disk.sum()
-    worth = hit
-    if by is not None:
-        far = _distance(hit.shape, by)
-        worth = hit * (1 - LIGHTNING_FAR * far / float(np.hypot(*hit.shape)))
-        if within is not None:
-            worth = np.where(far <= within, worth, 0).astype(worth.dtype)
-            hit = np.where(far <= within, hit, 0).astype(hit.dtype)
+    far = _distance(base_hit.shape, by) if by is not None else None
+    base_worth = (base_hit * (1 - LIGHTNING_FAR * far / float(np.hypot(*base_hit.shape)))
+                  if far is not None else base_hit)
     r = LIGHTNING_REACH
-    spots = []
-    for _ in range(n):
-        _, _, _, (x, y) = cv2.minMaxLoc(worth)
-        if hit[y, x] < reach_sum * 0.05:  # nothing much left to hit
-            break
-        spots.append((int(x), int(y)))
-        cv2.circle(worth, (x, y), 2 * r, 0, -1)
-        if worth is not hit:
-            cv2.circle(hit, (x, y), 2 * r, 0, -1)
+
+    def pick(limit: float | None) -> list[tuple[int, int]]:
+        if limit is not None and far is not None:
+            keep = far <= limit
+            worth = np.where(keep, base_worth, 0).astype(base_worth.dtype)
+            hit = np.where(keep, base_hit, 0).astype(base_hit.dtype)
+        else:
+            worth = base_worth.copy() if (fallback_all and within is not None) else base_worth
+            hit = base_hit.copy() if (worth is not base_hit and fallback_all and within is not None) else base_hit
+        spots: list[tuple[int, int]] = []
+        for _ in range(n):
+            _, _, _, (x, y) = cv2.minMaxLoc(worth)
+            if hit[y, x] < reach_sum * 0.05:  # nothing much left to hit
+                break
+            spots.append((int(x), int(y)))
+            cv2.circle(worth, (x, y), 2 * r, 0, -1)
+            if worth is not hit:
+                cv2.circle(hit, (x, y), 2 * r, 0, -1)
+        return spots
+
+    spots = pick(within)
+    if not spots and fallback_all and within is not None:
+        return pick(None)
     return spots
+
+
+def _drop_points_and_middle(screen: np.ndarray, n: int = DROP_TRIES) -> tuple[list[tuple[int, int]], tuple[int, int] | None]:
+    zone, middle, hsv, grass = _deploy_and_hsv(screen)
+    for margin in DROP_MARGINS:  # off the edge, so taps land inside: wide where the ground allows
+        ys, xs = np.nonzero(cv2.erode(zone, np.ones((margin, margin), np.uint8)))
+        if len(xs):
+            break
+    center = middle if middle is not None else (screen.shape[1] // 2, screen.shape[0] // 2)
+    near = np.hypot(xs - center[0], ys - center[1]) / screen.shape[1]
+    score = -near
+    if len(xs):
+        disk = _disk(DROP_REACH)
+        standing = cv2.filter2D(_buildings_from_hsv(hsv, grass), -1, disk / disk.sum())[ys, xs]
+        if standing.max() > 0:
+            score = standing / standing.max() - DROP_MIDDLE * near
+    points: list[tuple[int, int]] = []
+    if len(xs):
+        avail = score.astype(np.float64, copy=True)
+        for _ in range(n):
+            best_i = int(np.argmax(avail))
+            if not np.isfinite(avail[best_i]):
+                break
+            x, y = int(xs[best_i]), int(ys[best_i])
+            points.append((x, y))
+            avail[(np.abs(xs - x) + np.abs(ys - y)) < DROP_APART] = -np.inf
+    return points, middle
 
 
 def drop_points(screen: np.ndarray, n: int = DROP_TRIES) -> list[tuple[int, int]]:
@@ -1023,28 +1104,7 @@ def drop_points(screen: np.ndarray, n: int = DROP_TRIES) -> list[tuple[int, int]
     still stands within DROP_REACH (so they're at work at once), nearer its
     middle breaking near-ties; then other spots on it, each away from those
     before (in case a tap there drops nothing)."""
-    zone, middle = deploy_area(screen)
-    for margin in DROP_MARGINS:  # off the edge, so taps land inside: wide where the ground allows
-        ys, xs = np.nonzero(cv2.erode(zone, np.ones((margin, margin), np.uint8)))
-        if len(xs):
-            break
-    if middle is None:
-        middle = (screen.shape[1] // 2, screen.shape[0] // 2)
-    near = np.hypot(xs - middle[0], ys - middle[1]) / screen.shape[1]
-    score = -near
-    if len(xs):
-        disk = _disk(DROP_REACH)
-        standing = cv2.filter2D(buildings(screen), -1, disk / disk.sum())[ys, xs]
-        if standing.max() > 0:
-            score = standing / standing.max() - DROP_MIDDLE * near
-    points: list[tuple[int, int]] = []
-    for i in np.argsort(-score, kind="stable"):
-        x, y = int(xs[i]), int(ys[i])
-        if all(abs(x - px) + abs(y - py) >= DROP_APART for px, py in points):
-            points.append((x, y))
-            if len(points) >= n:
-                break
-    return points
+    return _drop_points_and_middle(screen, n)[0]
 
 
 def drop_point(screen: np.ndarray) -> tuple[int, int] | None:
@@ -1113,12 +1173,11 @@ def battle(game: Game, cfg: CapitalConfig) -> float:
     note_scenery(screen)
     log.info("Clan Capital: army %s", ", ".join(name.replace("_", " ") + (f" x{n}" if army.known(name) else "")
                                                  for name, n in army.troops + army.spells) or "not recognised")
-    found = drop_points(screen, CANDIDATES)
+    found, middle = _drop_points_and_middle(screen, CANDIDATES)
     points = found[:DROP_TRIES]
     if not points:
         log.warning("Clan Capital: found no ground to drop troops on; trying the usual places")
         points = list(GUESSES)
-    _, middle = deploy_area(screen)
     tanks, rest, held = army.waves()
     one_clump = army.style in ONE_CLUMP
     spots = points[:1] if one_clump else spread_spots(found) or points[:1]
@@ -1146,24 +1205,26 @@ def battle(game: Game, cfg: CapitalConfig) -> float:
         _drop_spread(game, army.x(name), spots, army.count(name) - kept, name, points, have=_have(army, name))
     dropped = game.clock()
     for name, _ in army.spells:
-        if name == "heal" or name in TIMED or (name == "skeleton" and middle is None):
+        if name == "heal" or name in TIMED:
             continue
         if name == "skeleton":
             # On the packed buildings still standing nearest the troops (in later raids the middle is
             # often rubble), so the skeletons hit them as the troops arrive.
             screen = game.refresh()
             near = getattr(cfg, "spells_near_drop", True)
-            spots = ((near and lightning_spots(screen, MAX_STRIKES, by=points[0], within=SKELETON_NEAR))
-                     or lightning_spots(screen, MAX_STRIKES, by=points[0])) or [
-                (middle[0] + random.randint(-40, 40), middle[1] + random.randint(-40, 40))
-                for _ in range(MAX_STRIKES)]
+            spots = (lightning_spots(screen, MAX_STRIKES, by=points[0],
+                                     within=SKELETON_NEAR if near else None, fallback_all=near)
+                     or ([
+                         (middle[0] + random.randint(-40, 40), middle[1] + random.randint(-40, 40))
+                         for _ in range(MAX_STRIKES)
+                     ] if middle is not None else []))
         else:  # lightning, and spells it has no picture of: each next on the next most packed buildings
             screen = game.refresh()  # as the view is now
             near = getattr(cfg, "lightning_near_drop", False)
-            spots = ((near and lightning_spots(screen, MAX_STRIKES, by=points[0], within=SKELETON_NEAR))
-                     or lightning_spots(screen, MAX_STRIKES, by=points[0]))
+            spots = lightning_spots(screen, MAX_STRIKES, by=points[0],
+                                    within=SKELETON_NEAR if near else None, fallback_all=near)
         for spot in spots:  # one at a time while the card lasts
-            if not slot_ready(game.refresh(), army.x(name)):
+            if not slot_ready(game._current(), army.x(name)):
                 break
             log.info("Clan Capital: %s at %s", name.replace("_", " "), spot)
             _drop(game, army.x(name), spot, 1)
@@ -1200,7 +1261,7 @@ def frost_spot(screen: np.ndarray, drop: tuple[int, int]) -> tuple[int, int] | N
     among them) nearest the fight, so they stop firing on the troops."""
     at = fight(enemy_bars(screen), drop)
     by = (int(at[0]), int(at[1])) if at is not None else drop
-    spots = lightning_spots(screen, 1, by=by, within=SKELETON_NEAR) or lightning_spots(screen, 1, by=by)
+    spots = lightning_spots(screen, 1, by=by, within=SKELETON_NEAR, fallback_all=True)
     return spots[0] if spots else None
 
 
@@ -1252,21 +1313,21 @@ def _drop_spread(game: Game, card: int | None, spots: list[tuple[int, int]], n: 
     read), so each share goes in quick taps."""
     if n >= ALL and spots:
         dropped = 0
-        while card is not None and slot_ready(game.refresh(), card):
+        while card is not None and slot_ready(game._current(), card):
             took = sum(_drop(game, card, spot, SPREAD_BATCH) for spot in spots)
             dropped += took
             if not took:
                 break
-        if card is not None and slot_ready(game.refresh(), card):
+        if card is not None and slot_ready(game._current(), card):
             dropped += _drop_somewhere(game, card, fallback, n, name)
         return dropped
     dropped = owed = 0
     for spot, share in zip(spots, shares(n, len(spots)) if spots else []):
-        if card is None or not slot_ready(game.refresh(), card):
+        if card is None or not slot_ready(game._current(), card):
             return dropped
         got = _drop(game, card, spot, share + owed, have=max(0, have - dropped) if have else 0)
         owed, dropped = share + owed - got, dropped + got
-    if dropped < n and card is not None and slot_ready(game.refresh(), card):
+    if dropped < n and card is not None and slot_ready(game._current(), card):
         dropped += _drop_somewhere(game, card, fallback, n - dropped, name)
     return dropped
 
@@ -1320,6 +1381,8 @@ def _timed(game: Game, army: Army, held: list[str], drop: tuple[int, int],
         log.info("Clan Capital: %s at %s", name, spot)
         if not _drop(game, x, spot, 1):
             continue
+        if not slot_ready(game._current(), x):
+            continue
         if name == "frost":
             frosts -= 1
             if frosts > 0:
@@ -1329,7 +1392,7 @@ def _timed(game: Game, army: Army, held: list[str], drop: tuple[int, int],
             jumps += 1
             if jumps < min(army.count("jump") or MAX_STRIKES, MAX_STRIKES):
                 events.append((after + JUMP_NEXT[0], name))  # over the next wall, while the card lasts
-            events.sort()
+                events.sort()
 
 
 def slot_ready(screen: np.ndarray, x: int | None) -> bool:
@@ -1409,7 +1472,9 @@ def _drop(game: Game, card: int | None, point: tuple[int, int], n: int, have: in
             log.info("Clan Capital: the quick taps didn't all land; dropping the rest one at a time")
             _counts.pop(card, None)
         dropped, before = quick, now
-    for _ in range(n - dropped):
+    emptying = (have > 0 and n >= have) or (known > 0 and n >= known)
+    remaining = (ALL - dropped) if emptying else (n - dropped)
+    for _ in range(max(0, remaining)):
         game.tap(point[0] + random.randint(-6, 6), point[1] + random.randint(-6, 6))
         game.wait(DROP_WAIT)
         screen = game.refresh()
@@ -1434,7 +1499,7 @@ def _drop_somewhere(game: Game, card: int | None, points: list[tuple[int, int]],
     """Drops a card's units at the first of ``points`` that takes them."""
     dropped = 0
     for point in points:
-        if card is None or dropped >= n or not slot_ready(game.refresh(), card):
+        if card is None or dropped >= n or not slot_ready(game._current(), card):
             break
         got = _drop(game, card, point, n - dropped)
         if not got:
@@ -1524,22 +1589,31 @@ def heal_ahead(screen: np.ndarray, where: tuple[float, float],
     under a building until it falls, so they stay in a heal there longest),
     yet close enough that they're in its circle now."""
     x0, y0 = where
+    h, w = screen.shape[:2]
+    top, bottom = BAR_AREA
+    sy0, sy1 = max(top, int(y0) - MINER_REACH), min(bottom, int(y0) + MINER_REACH + 1)
+    sx0, sx1 = max(0, int(x0) - MINER_REACH), min(w, int(x0) + MINER_REACH + 1)
+    if sy1 <= sy0 or sx1 <= sx0:
+        return int(x0), int(y0)
+    pad = MINER_REACH + HEAL_REACH + 2
+    ry0, ry1 = max(0, int(y0) - pad), min(h, int(y0) + pad + 1)
+    rx0, rx1 = max(0, int(x0) - pad), min(w, int(x0) + pad + 1)
     disk = _disk(HEAL_REACH)
-    density = cv2.filter2D(buildings(screen), -1, disk / disk.sum())
-    ys, xs = np.mgrid[0:density.shape[0], 0:density.shape[1]]
+    crop_b = buildings(screen)[ry0:ry1, rx0:rx1]
+    density = cv2.filter2D(crop_b, -1, disk / disk.sum())[sy0 - ry0:sy1 - ry0, sx0 - rx0:sx1 - rx0]
+    ys, xs = np.mgrid[sy0:sy1, sx0:sx1]
     dx, dy = xs - x0, ys - y0
     dist = np.hypot(dx, dy)
     score = density * (1 - 0.5 * dist / MINER_REACH)  # nearer is surer: they must get there
     score[dist > MINER_REACH] = 0
-    top, bottom = BAR_AREA
-    score[:top], score[bottom:] = 0, 0
     if heading is not None:
         n = float(np.hypot(*heading))
         if n > 0:
             score *= 1 + 0.6 * (dx * heading[0] + dy * heading[1]) / (n * np.maximum(dist, 1))
     if score.max() <= 0:
         return int(x0), int(y0)  # no buildings near: on them
-    y, x = np.unravel_index(int(np.argmax(score)), score.shape)
+    oy, ox = np.unravel_index(int(np.argmax(score)), score.shape)
+    y, x = sy0 + oy, sx0 + ox
     d = float(np.hypot(x - x0, y - y0))
     most = HEAL_REACH * 0.8  # the miners still inside the circle
     if d > most:
@@ -1577,7 +1651,9 @@ def _pan(game: Game, towards: tuple[float, float], screen: np.ndarray, cards: li
     game.wait(PAN_WAIT)
     after = game.refresh()
     for x, was in before.items():
-        if not slot_ready(after, x) or float(np.abs(_corner(after, x) - was).mean()) >= DEPLOYED:
+        now = _corner(after, x)
+        changed = was.size > 0 and now.shape == was.shape and float(np.abs(now - was).mean()) >= DEPLOYED
+        if not slot_ready(after, x) or changed:
             log.warning("Clan Capital: the card at x %d changed while dragging the view: the drag may have cast it", x)
 
 
