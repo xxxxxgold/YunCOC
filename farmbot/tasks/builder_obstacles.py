@@ -94,11 +94,25 @@ def _on_base(match: Match, outline: np.ndarray, shift: tuple[int, int]) -> bool:
     return not any(left < r.x + r.w and r.x < right and top < r.y + r.h and r.y < bottom for r in HUD)
 
 
+def _search_box(outline: np.ndarray, shift: tuple[int, int]) -> Rect:
+    """Clamped even-aligned bounding box of ``outline + shift`` inside ``SEARCH``, padded for obstacle templates."""
+    pts = outline + np.array(shift, np.int32)
+    pad = 60  # larger than half any obstacle picture (max 81x60)
+    x0 = max(SEARCH.x, (int(pts[:, 0].min()) - pad) & ~1)
+    y0 = max(SEARCH.y, (int(pts[:, 1].min()) - pad) & ~1)
+    x1 = min(SEARCH.x + SEARCH.w, int(pts[:, 0].max()) + pad)
+    y1 = min(SEARCH.y + SEARCH.h, int(pts[:, 1].max()) + pad)
+    if x1 <= x0 or y1 <= y0:
+        return SEARCH
+    return Rect(x0, y0, x1 - x0, y1 - y0)
+
+
 def on_map(game: Game, outline: np.ndarray, shift: tuple[int, int] = (0, 0)) -> list[Match]:
     """The obstacles the pictures find on the base, best first."""
     lowest = min([CONFIDENCE, *PICTURE_CONFIDENCE.values()])
+    box = _search_box(outline, shift)
     found: list[Match] = []
-    for m in sorted(game.find_all(MAP, lowest, SEARCH), key=lambda m: -m.score):
+    for m in sorted(game.find_all(MAP, lowest, box), key=lambda m: -m.score):
         if m.score >= _cutoff(m) and _on_base(m, outline, shift) and not any(
                 abs(m.x - f.x) <= SAME_SPOT and abs(m.y - f.y) <= SAME_SPOT for f in found):
             found.append(m)
@@ -160,7 +174,7 @@ def remove_one(game: Game, outline: np.ndarray, read_bank: Callable[[], Loot | N
     paid for (added to). "removed", "moved" (the view moved: put it back
     and look again) or None (nothing more here)."""
     checkpoint()
-    if not builder.in_builder_base(game):
+    if not builder.in_builder_base(game, refresh=game.screen is None):
         return None
     candidates = [m for m in on_map(game, outline, shift)
                   if not any(abs(m.x - x) <= SAME_SPOT and abs(m.y - y) <= SAME_SPOT for x, y in passed)]

@@ -455,3 +455,13 @@ def test_the_recipes_cant_be_read_without_the_window(monkeypatch):
     monkeypatch.setattr(clan, "_open_army", lambda game: None)
     assert R.read_recipes(object()) is None
 
+
+def test_recipe_slice_helpers_guard_out_of_bounds_rects():
+    screen = np.zeros((920, 1177, 3), np.uint8)
+    assert R._green_above(screen, Rect(100, 50, 40, 20), Rect(10, 60, 40, 20)) is None  # top > edit.y
+    assert R._green_rows(screen, 200, 150, 10, 50) == []
+    assert R._green_rows(screen, -50, -10, 10, 50) == []
+    assert R._x_peaks(screen, Rect(-100, -50, 40, 20), None) == []
+    assert R._super(screen, Rect(1200, 950, 40, 40), None) is None
+    assert R._count(screen, Rect(-80, -80, 40, 40), None) is None
+

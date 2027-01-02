@@ -249,7 +249,7 @@ def obstacles_on_map(game: Game, kind: str, shift: tuple[int, int] = (0, 0)) -> 
     spot another kind's picture matches better is that other kind (a
     Bush's round blob also fits inside a Tree's crown)."""
     found = []
-    for m in sorted(game.find_all(f"obstacles/map/{kind}", _lowest(kind), OBSTACLE_MAP), key=lambda m: -m.score):
+    for m in sorted(game.find_all(f"obstacles/map/{kind}", _lowest(kind, game), OBSTACLE_MAP), key=lambda m: -m.score):
         # (Each picture's matches come on their own: two pictures on one
         # obstacle are one, the better kept.)
         if _in_village(m, shift) and _passes(kind, m) and not any(
@@ -264,13 +264,19 @@ def obstacles_on_map(game: Game, kind: str, shift: tuple[int, int] = (0, 0)) -> 
         # thrown out a pine's .60.
         if not any(other_match.score > match.score and _passes(other, other_match)
                    for other in others
-                   for other_match in game.find_all(f"obstacles/map/{other}", max(match.score, _lowest(other)), around)):
+                   for other_match in game.find_all(f"obstacles/map/{other}", max(match.score, _lowest(other, game)), around)):
             kept.append(match)
     return kept
 
 
-def _lowest(kind: str) -> float:
-    return min(OBSTACLE_MAP_CONFIDENCE.get(kind, OBSTACLE_CONFIDENCE), OBSTACLE_HAZE_CONFIDENCE)
+def _lowest(kind: str, game: Game | None = None) -> float:
+    base = OBSTACLE_MAP_CONFIDENCE.get(kind, OBSTACLE_CONFIDENCE)
+    if game is not None:
+        key = f"obstacles/map/{kind}"
+        if game.has(key) and not any("haze" in name.rsplit("/", 1)[-1] for name, _ in game.vision.library.get(key)):
+            return base
+    haze = GEM_BOX_HAZE_CONFIDENCE if kind == "gem_box" else OBSTACLE_HAZE_CONFIDENCE
+    return min(base, haze)
 
 
 def _passes(kind: str, match: Match) -> bool:

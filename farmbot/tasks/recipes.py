@@ -134,11 +134,13 @@ def _green_above(screen: np.ndarray, edit: Rect, name: Rect) -> Rect | None:
     Edit's words. None if none is (the button off screen)."""
     import cv2
 
-    x0, x1 = max(edit.x - edit.w // 2, 0), edit.x + edit.w + edit.w // 2
-    top = name.y + name.h
-    column = cv2.cvtColor(screen[top:edit.y, x0:x1], cv2.COLOR_BGR2HSV)
-    if column.size == 0:
+    h, w = screen.shape[:2]
+    x0, x1 = max(edit.x - edit.w // 2, 0), min(edit.x + edit.w + edit.w // 2, w)
+    top, bot = max(name.y + name.h, 0), min(edit.y, h)
+    if x1 <= x0 or bot <= top:
         return None
+    patch = screen[top:bot, x0:x1]
+    column = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     hue, sat, val = column[..., 0], column[..., 1], column[..., 2]
     green = (hue >= GREEN_HUE[0]) & (hue <= GREEN_HUE[1]) & (sat >= GREEN_SATURATION) & (val >= GREEN_VALUE)
     rows = green.mean(axis=1) >= GREEN_SHARE
@@ -273,9 +275,13 @@ def _green_rows(screen: np.ndarray, x0: int, x1: int, y0: int, y1: int, share: f
     ``x0``..``x1`` (``share`` of each row at least)."""
     import cv2
 
-    column = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
-    if column.size == 0:
+    h, w = screen.shape[:2]
+    x0, x1 = max(x0, 0), min(x1, w)
+    y0, y1 = max(y0, 0), min(y1, h)
+    if x1 <= x0 or y1 <= y0:
         return []
+    patch = screen[y0:y1, x0:x1]
+    column = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     hue, sat, val = column[..., 0], column[..., 1], column[..., 2]
     green = (hue >= GREEN_HUE[0]) & (hue <= GREEN_HUE[1]) & (sat >= GREEN_SATURATION) & (val >= GREEN_VALUE)
     return list(green.mean(axis=1) >= share)
@@ -452,7 +458,13 @@ def _x_peaks(screen: np.ndarray, band: Rect, vision) -> list[tuple[int, int]]:
         x_glyph = next(g for t, g in _glyphs(_root(vision)) if t == "x")
     except FileNotFoundError:
         return []
-    area = cv2.cvtColor(screen[band.y:band.y + band.h, band.x:band.x + band.w], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = screen.shape[:2]
+    x0, y0 = max(band.x, 0), max(band.y, 0)
+    x1, y1 = min(band.x + band.w, w), min(band.y + band.h, h)
+    if x1 <= x0 or y1 <= y0:
+        return []
+    patch = screen[y0:y1, x0:x1]
+    area = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
     if area.shape[0] < x_glyph.shape[0] or area.shape[1] < x_glyph.shape[1] or float(area.std()) < 1.0:
         return []
     scores = cv2.matchTemplate(area, x_glyph, cv2.TM_CCOEFF_NORMED)
@@ -538,7 +550,13 @@ def _super(screen: np.ndarray, card: Rect, vision) -> int | None:
     from farmbot.tasks import army as A
 
     top, bottom, left, right = SUPER_ART
-    big = cv2.resize(screen[card.y:card.y + card.h, card.x:card.x + card.w], (A.CARD, A.CARD), interpolation=cv2.INTER_AREA)
+    h, w = screen.shape[:2]
+    x0, y0 = max(card.x, 0), max(card.y, 0)
+    x1, y1 = min(card.x + card.w, w), min(card.y + card.h, h)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    patch = screen[y0:y1, x0:x1]
+    big = cv2.resize(patch, (A.CARD, A.CARD), interpolation=cv2.INTER_AREA)
     area = big[max(int(A.CARD * top) - A.SLACK, 0):int(A.CARD * bottom) + A.SLACK,
                max(int(A.CARD * left) - A.SLACK, 0):int(A.CARD * right) + A.SLACK]
     best, score = None, A.CARD_LIKENESS
@@ -579,8 +597,13 @@ def _count(screen: np.ndarray, card: Rect, vision) -> int | None:
         glyphs = tuple((t, cv2.resize(g, (max(round(g.shape[1] * scale), 1), max(round(g.shape[0] * scale), 1))))
                        for t, g in glyphs)
     wide, high = COUNT_CORNER
-    area = cv2.cvtColor(screen[card.y:card.y + int(card.h * high) + 1, card.x:card.x + int(card.w * wide)],
-                        cv2.COLOR_BGR2GRAY).astype(np.float32)
+    sh, sw = screen.shape[:2]
+    x0, y0 = max(card.x, 0), max(card.y, 0)
+    x1, y1 = min(card.x + int(card.w * wide), sw), min(card.y + int(card.h * high) + 1, sh)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    patch = screen[y0:y1, x0:x1]
+    area = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY).astype(np.float32)
     x_glyph = next(g for t, g in glyphs if t == "x")
     score, (x, y) = _match(area, x_glyph)
     if score < X_LIKENESS:

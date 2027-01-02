@@ -424,13 +424,16 @@ def _glyph_labels(screen: np.ndarray, vision, region: Rect | None = None) -> lis
     return out
 
 
-def _with_glyph_labels(lines: list[tuple[Rect, str]], screen: np.ndarray, vision) -> list[tuple[Rect, str]]:
+def _with_glyph_labels(lines: list[tuple[Rect, str]], screen: np.ndarray, vision,
+                       glyphs: list[tuple[Rect, str]] | None = None) -> list[tuple[Rect, str]]:
     """The OCR's lines, and the labels it missed read from their digits."""
     def _overlap(a: Rect, b: Rect) -> bool:
         return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 
     read = [r for r, t in lines if LABEL.match(re.sub(r"\s+", "", str(t)))]
-    return list(lines) + [(r, t) for r, t in _glyph_labels(screen, vision) if not any(_overlap(r, o) for o in read)]
+    if glyphs is None:
+        glyphs = _glyph_labels(screen, vision)
+    return list(lines) + [(r, t) for r, t in glyphs if not any(_overlap(r, o) for o in read)]
 
 
 # ---------------------------------------------------------------------------
@@ -492,9 +495,11 @@ def _card_rows(card: np.ndarray, size_hint: int | None = None) -> tuple[int, int
             block.pop(0)
         if block[-1][1] - block[0][0] + 1 > size:
             top, size = block[0][0], block[-1][1] - block[0][0] + 1
+    if size < ROW_EDGE:
+        return 0, 0
     if size_hint and 0 < size < SIZE_SHORT * size_hint:
-        first = next(b[0][0] for b in blocks if b[-1][1] - b[0][0] + 1 >= ROW_EDGE)  # (the top card rows: its frame)
-        if first + size_hint <= card.shape[0]:
+        first = next((b[0][0] for b in blocks if b[-1][1] - b[0][0] + 1 >= ROW_EDGE), None)  # (the top card rows: its frame)
+        if first is not None and first + size_hint <= card.shape[0]:
             return first, size_hint
     return top, size
 
@@ -503,9 +508,12 @@ def _edges(area: np.ndarray, top: int, size: int) -> list[int]:
     """Where a card's left edge may be: pixel columns where, down most of
     the cards' height, the picture brightens sharply (a card's dark shadow
     and light frame, drawn over the card before it)."""
-    value = cv2.cvtColor(area[top + 4:top + size - 4], cv2.COLOR_BGR2HSV)[..., 2].astype(np.int16)
-    if value.shape[1] < 3:
+    if size <= 8:
         return []
+    strip = area[top + 4:top + size - 4]
+    if strip.size == 0 or strip.shape[1] < 3:
+        return []
+    value = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)[..., 2].astype(np.int16)
     jump = ((value[:, 1:] - value[:, :-1]) > EDGE_JUMP).mean(axis=0)
     return [i + 1 for i in range(len(jump)) if jump[i] > EDGE_SHARE
             and (i == 0 or jump[i] >= jump[i - 1]) and (i == len(jump) - 1 or jump[i] >= jump[i + 1])]
@@ -570,6 +578,8 @@ def _cards_in(screen: np.ndarray, band: Rect, size_hint: int | None = None) -> l
     if size == 0:
         return []
     columns = np.where(card[top:top + size].mean(axis=0) > CARD_COLUMN)[0]
+    if columns.size == 0:
+        return []
     first, last = int(columns[0]), int(columns[-1])
     lefts = _lefts(_edges(area, top, size), first, last, size)
     out = []
@@ -694,11 +704,14 @@ def _read_row(game: Game, screen: np.ndarray, band: Rect, row: str, lines, visio
             stuck = not _moved(screen, after, band)
             screen = after
     finally:
-        for _ in range(swipes):  # (back to its start)
-            before = game.refresh()
-            _swipe(game, band, _cards_in(before, band, size_hint), towards_end=False)
-            if not _moved(before, game.refresh(), band):
-                break
+        if swipes:
+            before = game.screen if game.screen is not None else game.refresh()
+            for _ in range(swipes):  # (back to its start)
+                _swipe(game, band, _cards_in(before, band, size_hint), towards_end=False)
+                after = game.refresh()
+                if not _moved(before, after, band):
+                    break
+                before = after
     return [{"id": unit, "count": count} for unit, count in found.items()]
 
 
@@ -746,13 +759,15 @@ def _check_row(row: str, entries: list[Entry], used: int) -> None:
             raise ArmyReadError(f"the {row} row reads {total} used, its label says {used}")
 
 
-def _glyph_counts(read: dict[str, tuple[Rect, int, int]], screen: np.ndarray, vision) -> dict[str, tuple[Rect, int, int]]:
+def _glyph_counts(read: dict[str, tuple[Rect, int, int]], screen: np.ndarray, vision,
+                  glyphs: list[tuple[Rect, str]] | None = None) -> dict[str, tuple[Rect, int, int]]:
     """The labels' n as their digits read, where they read whole: the OCR
     misreads a label's n more often than its room ("53/11" for "10/11")."""
     def _overlap(a: Rect, b: Rect) -> bool:
         return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 
-    glyphs = _glyph_labels(screen, vision)
+    if glyphs is None:
+        glyphs = _glyph_labels(screen, vision)
     out = {}
     for row, (rect, n, room) in read.items():
         for r, t in glyphs:
@@ -808,11 +823,12 @@ def _window_hero(screen: np.ndarray, column: Rect, troop: Rect, pictures) -> int
     return _best(screen[y0:y0 + int(high * troop.h), column.x:column.x + wide * column.w], pictures, ("hero",))
 
 
-def _close_select_hero(game: Game, spot: tuple[int, int], shows) -> None:
+def _close_select_hero(game: Game, spot: tuple[int, int], shows, known_open: bool | None = None) -> None:
     """Select Hero closed by the tap that opened it (on the column's
     portrait), only once it's seen open (``shows(screen)``): a tap with it
     closed would open it instead, or land on whatever the game shows now."""
-    if not shows(game.refresh()):
+    is_open = known_open if known_open is not None else shows(game.refresh())
+    if not is_open:
         log.info("My Army: no Select Hero window shows: not tapping to close it")
         return
     game.tap(*spot)
@@ -825,15 +841,20 @@ def _hero(game: Game, column: Rect, troop: Rect, pictures) -> int | None:
     portrait), the hero's card at the window's top read, the window closed
     again (the same tap, once the window is seen open)."""
     spot = (column.x + column.w // 2, int(troop.y + HERO_TAP * troop.h))
-    if not _purple_at(game.refresh(), column, spot[1]):
+    screen = game.screen if game.screen is not None else game.refresh()
+    if not _purple_at(screen, column, spot[1]):
         raise ArmyReadError("a hero's portrait isn't where its column is (not tapping)")
     game.tap(*spot)
     game.screen = None
+    known_open: bool | None = None
     try:
         game.wait(HERO_WAIT)
-        return _window_hero(game.refresh(), column, troop, pictures)
+        hero = _window_hero(game.refresh(), column, troop, pictures)
+        known_open = hero is not None
+        return hero
     finally:
-        _close_select_hero(game, spot, lambda screen: _window_hero(screen, column, troop, pictures) is not None)
+        _close_select_hero(game, spot, lambda screen: _window_hero(screen, column, troop, pictures) is not None,
+                           known_open=known_open)
 
 
 # ---------------------------------------------------------------------------
@@ -852,8 +873,9 @@ def _layout(game: Game) -> tuple[np.ndarray, list[tuple[Rect, str]], dict[str, t
         log.warning("My Army: the screen's words can't be read here (%s)", exc)
         lines = []
     vision = getattr(game, "vision", None)
-    read = _label_lines(_with_glyph_labels(lines, screen, vision), screen.shape[0])
-    read = _glyph_counts(read, screen, vision)
+    glyphs = _glyph_labels(screen, vision)
+    read = _label_lines(_with_glyph_labels(lines, screen, vision, glyphs), screen.shape[0])
+    read = _glyph_counts(read, screen, vision, glyphs)
     labels = {row: (rect, room) for row, (rect, _, room) in read.items() if row != "hero"}
     return screen, lines, read, _bands(labels, screen.shape[1])
 

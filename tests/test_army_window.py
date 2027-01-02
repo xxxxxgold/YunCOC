@@ -996,3 +996,20 @@ def test_a_row_part_built_is_filled_up_not_emptied(_ocr, _window):
     wanted = [{"id": DRAGON, "count": 5}, {"id": RAGE, "count": 1}]
     assert B.build_army(game, wanted) == (True, SPACE)
     assert game.added == ["dragon"] * 3 and game.army["troop"] == [["dragon", 5]]
+
+
+def test_card_rows_edges_and_cards_in_handle_thin_noise_artefacts():
+    # 1-2 px noise run with a truthy size_hint must return (0, 0), never StopIteration.
+    card = np.zeros((100, 200), dtype=bool)
+    card[10:12, :] = True
+    assert A._card_rows(card, size_hint=81) == (0, 0)
+
+    # _edges with size <= 8 must return [], never cv2.error.
+    area = np.zeros((40, 80, 3), np.uint8)
+    assert A._edges(area, 5, 6) == []
+    assert A._edges(area, 5, 8) == []
+
+    # _cards_in when expanded size_hint leaves no column above CARD_COLUMN must return [], never IndexError.
+    screen = np.full((200, 300, 3), A.PANEL_BGR, np.uint8)
+    screen[20:24, 10:150] = (0, 0, 0)  # 4 px tall >= ROW_EDGE, expands to 81 px -> mean < 0.35 in every col
+    assert A._cards_in(screen, Rect(0, 10, 300, 120), size_hint=81) == []

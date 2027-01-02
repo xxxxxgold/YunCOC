@@ -346,3 +346,23 @@ def test_passing_scale_deduplicates_identical_small_resizes(monkeypatch):
     scale, score = V.passing_scale(screen, tpl, [1.0, 0.94], None, 0.9, skip=(tpl,))
     assert (scale, score) == (1.0, 0.0)
     assert len(calls) == 6  # only the 6 distinct (12, 12) scales ran; all 7 identical (13, 13) scales skipped
+
+
+def test_best_scale_deduplicates_identical_small_resizes(monkeypatch):
+    import numpy as np
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(13)
+    screen = rng.integers(0, 255, (160, 160, 3), dtype=np.uint8)
+    tpl = rng.integers(0, 255, (13, 13, 3), dtype=np.uint8)
+    calls = []
+    real_full = V._full_scores
+
+    def spy_full(area, template):
+        calls.append(template.shape)
+        return real_full(area, template)
+
+    monkeypatch.setattr(V, "_full_scores", spy_full)
+    scale, score = V.best_scale(screen, tpl, [1.0, 0.94])
+    assert 0.91 <= scale <= 1.03 and score > 0
+    assert len(calls) == 7  # 6 distinct (12, 12) + 1 (13, 13) instead of all 13 scales

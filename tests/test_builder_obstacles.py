@@ -241,3 +241,18 @@ def test_a_stop_still_stops(monkeypatch):
     run.side_effect = Stopped("debit not verified")
     with pytest.raises(Stopped):
         bot._bb_obstacles_guarded(bot.config.builder)
+
+
+def test_obstacle_lowest_and_search_box_tighten_scan():
+    from types import SimpleNamespace
+    from farmbot.tasks import builder_obstacles as BO
+    from farmbot.villageparts import obstacles as HO
+
+    lib = SimpleNamespace(get=lambda key: [("bush/a", None)] if key.endswith("bush") else [("gem_box/haze-1", None)])
+    game = SimpleNamespace(has=lambda key: True, vision=SimpleNamespace(library=lib))
+    assert HO._lowest("bush", game) == HO.OBSTACLE_MAP_CONFIDENCE["bush"]  # 0.92, not 0.60
+    assert HO._lowest("gem_box", game) == HO.GEM_BOX_HAZE_CONFIDENCE  # 0.70, not 0.60
+
+    box = BO._search_box(BO.FIRST_BASE, (0, 0))
+    assert box.x % 2 == 0 and box.y % 2 == 0
+    assert box.w * box.h < BO.SEARCH.w * BO.SEARCH.h

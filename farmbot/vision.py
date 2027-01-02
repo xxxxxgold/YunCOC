@@ -840,15 +840,27 @@ def best_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], reg
     """``(scale, score)`` of the template size near one of ``sizes`` that
     matches ``screen`` best."""
     area, _, _ = _crop(screen, region)
+    unique: list[tuple[float, np.ndarray]] = []
+    for scale in _sizes_near(sizes):
+        resized = _resized(template, scale)
+        if any(resized.shape == prev.shape and np.array_equal(resized, prev) for _, prev in unique):
+            continue
+        unique.append((scale, resized))
+    if not unique:
+        return (1.0, 0.0)
+    if area.shape[0] * area.shape[1] >= FULL_WORTH and len(unique) > 1:
+        _full_level(area)  # (once, before worker threads hit _full_scores concurrently)
 
-    def score(scale: float) -> float:
-        return _score(area, _resized(template, scale))
+    def score(pair: tuple[float, np.ndarray]) -> float:
+        resized = pair[1]
+        if resized.shape[0] > area.shape[0] or resized.shape[1] > area.shape[1] or min(resized.shape[:2]) < 4:
+            return 0.0
+        return float(cv2.minMaxLoc(_full_scores(area, resized))[1])
 
-    candidates = _sizes_near(sizes)
     # matchTemplate lets go of the GIL: the sizes are tried side by side.
-    scores = list(_scale_pool().map(score, candidates)) if len(candidates) > 4 else [score(c) for c in candidates]
-    i = max(range(len(candidates)), key=lambda k: (scores[k], -k))  # the first of equal bests, as max() gives
-    return candidates[i], scores[i]
+    scores = list(_scale_pool().map(score, unique)) if len(unique) > 1 else [score(unique[0])]
+    i = max(range(len(unique)), key=lambda k: (scores[k], -k))  # the first of equal bests, as max() gives
+    return unique[i][0], scores[i]
 
 
 SCALE_THREADS = max(2, min(8, (os.cpu_count() or 2) // 2))
