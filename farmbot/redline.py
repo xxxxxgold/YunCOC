@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -49,29 +50,39 @@ class RedLine:
     rims: bool = False  # found along the rims of ground of its colour: only on ground that can be judged
 
 
-def red_mask(screen: np.ndarray, cfg: RedLineConfig, rims: bool = False, hsv: np.ndarray | None = None) -> np.ndarray:
+def red_mask(screen: np.ndarray, cfg: RedLineConfig, rims: bool = False, hsv: np.ndarray | None = None,
+             *, _line_raw: np.ndarray | None = None) -> np.ndarray:
     """Binary mask of red-line coloured pixels inside the battlefield.
     ``rims``: of the line's colour, keep the rims of thick patches (see
     :func:`thin_line_mask`)."""
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV) if hsv is None else hsv
-    mask = (_keep_field(thin_line_mask(hsv, cfg, rims), screen.shape, cfg)
+    mask = (_keep_field(thin_line_mask(hsv, cfg, rims, _line_raw=_line_raw), screen.shape, cfg)
             if cfg.line_hue else np.zeros(screen.shape[:2], np.uint8))
     if cv2.countNonZero(mask) < cfg.min_points:
         # No faint line: look for the bright red one older versions flash.
         for lo, hi in cfg.hue_ranges:
             mask |= cv2.inRange(hsv, (lo, cfg.min_saturation, cfg.min_value), (hi, 255, 255))
-    return _on_field(mask, screen.shape, cfg)
+        return _on_field(mask, screen.shape, cfg)
+    if cfg.join_px > 1:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (cfg.join_px, cfg.join_px))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    return mask
 
 
 def _keep_field(mask: np.ndarray, shape: tuple, cfg: RedLineConfig) -> np.ndarray:
     """``mask`` kept to the battlefield, less the red UI."""
     h, w = shape[:2]
     field = Rect.from_list(cfg.battlefield).resolve(w, h)
-    keep = np.zeros_like(mask)
     y0, y1 = max(field.y, 0), min(max(field.y + field.h, 0), h)
     x0, x1 = max(field.x, 0), min(max(field.x + field.w, 0), w)
-    keep[y0:y1, x0:x1] = 255
-    mask &= keep
+    if y0 > 0:
+        mask[:y0, :] = 0
+    if y1 < h:
+        mask[y1:, :] = 0
+    if x0 > 0:
+        mask[y0:y1, :x0] = 0
+    if x1 < w:
+        mask[y0:y1, x1:] = 0
     for values in cfg.ignore:
         r = Rect.from_list(values).resolve(w, h)
         iy0, iy1 = max(r.y, 0), min(max(r.y + r.h, 0), h)
@@ -134,14 +145,18 @@ def tint_mask(screen: np.ndarray, cfg: RedLineConfig) -> np.ndarray:
 RIM_PX = 2  # px of a thick patch's edge kept as its rim
 
 
-def thin_line_mask(hsv: np.ndarray, cfg: RedLineConfig, rims: bool = False) -> np.ndarray:
+def thin_line_mask(hsv: np.ndarray, cfg: RedLineConfig, rims: bool = False,
+                   *, _line_raw: np.ndarray | None = None) -> np.ndarray:
     """The faint orange boundary: pixels of its colour that form thin
     strokes running along the isometric tile grid. Thick patches of the
     same colour (dirt, desert ground, campfires) are dropped, or, with
     ``rims``, all but their edges: a line drawn along bare ground of its
     colour (a low Town Hall's base) is one with it, and is its edge."""
-    (h_lo, h_hi), (v_lo, v_hi) = cfg.line_hue, cfg.line_value
-    mask = cv2.inRange(hsv, (h_lo, cfg.line_min_saturation, v_lo), (h_hi, 255, v_hi))
+    if _line_raw is not None:
+        mask = _line_raw.copy()
+    else:
+        (h_lo, h_hi), (v_lo, v_hi) = cfg.line_hue, cfg.line_value
+        mask = cv2.inRange(hsv, (h_lo, cfg.line_min_saturation, v_lo), (h_hi, 255, v_hi))
     if rims:
         mask &= ~cv2.erode(mask, np.ones((3, 3), np.uint8), iterations=RIM_PX)
     else:
@@ -150,10 +165,12 @@ def thin_line_mask(hsv: np.ndarray, cfg: RedLineConfig, rims: bool = False) -> n
     return _strokes(mask, cfg)
 
 
-def picked(labels: np.ndarray, count: int, keep: list[int]) -> np.ndarray:
-    """1 where ``labels`` (of ``count`` connected parts) is one of ``keep``, else 0."""
+def picked(labels: np.ndarray, count: int, keep: list[int], value: int = 1) -> np.ndarray:
+    """``value`` where ``labels`` (of ``count`` connected parts) is one of ``keep``, else 0."""
+    if not keep:
+        return np.zeros(labels.shape, np.uint8)
     table = np.zeros(count, np.uint8)
-    table[keep] = 1
+    table[keep] = value
     return table.take(labels)
 
 
@@ -171,10 +188,11 @@ def _strokes(mask: np.ndarray, cfg: RedLineConfig) -> np.ndarray:
     count, labels, stats, _ = cv2.connectedComponentsWithStats(part)
     long = [i for i in range(1, count)
             if max(stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]) >= cfg.line_min_stroke]
-    part[:] = picked(labels, count, long) * 255
+    part[:] = picked(labels, count, long, 255)
     return strokes
 
 
+@lru_cache(maxsize=16)
 def _line_kernel(length: int, slope: float) -> np.ndarray:
     """A one-pixel line ``length`` wide at ``slope`` (y down), as a kernel."""
     h = round(length * abs(slope)) + 1
@@ -221,10 +239,15 @@ def detect(screen: np.ndarray, cfg: RedLineConfig) -> RedLine | None:
     patches of its colour, then as a tint over blue ground, and the try
     that shows the most sides wins (the earlier one, when as many)."""
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    best = _detect(screen, cfg, red_mask(screen, cfg, hsv=hsv))
+    if cfg.line_hue:
+        (h_lo, h_hi), (v_lo, v_hi) = cfg.line_hue, cfg.line_value
+        line_raw = cv2.inRange(hsv, (h_lo, cfg.line_min_saturation, v_lo), (h_hi, 255, v_hi))
+    else:
+        line_raw = None
+    best = _detect(screen, cfg, red_mask(screen, cfg, hsv=hsv, _line_raw=line_raw))
     if _sides(best, cfg) == len(SIDE_ANGLES) or not cfg.line_hue:
         return best
-    second = _detect(screen, cfg, red_mask(screen, cfg, rims=True, hsv=hsv))
+    second = _detect(screen, cfg, red_mask(screen, cfg, rims=True, hsv=hsv, _line_raw=line_raw))
     if _sides(second, cfg) > _sides(best, cfg):
         best = RedLine(second.center, second.sides, rims=True)
         log.debug("Red line: found along the rims of ground of its colour")

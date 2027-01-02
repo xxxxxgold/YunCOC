@@ -4682,7 +4682,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.shown_when("ai.enabled", "ai.ollama_url", "ai.model", wrong, command, "ai.suggest_every")
         self._commander_cards(ai)
 
-    def _trace_group(self, page: Page) -> None:
+    def _trace_group(self, page: Page):
         """Settings → Help: flight recorder that captures frames, actions and logs for AI analysis."""
         group = page.add(Group("AI diagnostic recording"))
         self.segments(group, "trace.mode", FIF.CAMERA, "Recording mode",
@@ -4690,24 +4690,31 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                       "Blackbox keeps the last seconds in memory and writes to disk when something fails; Full trace "
                       "records every round.",
                       {"off": "Off", "blackbox": "Blackbox", "full": "Full trace"}, width=115)
+        yield
         self.number(group, "trace.ring_seconds", FIF.STOP_WATCH, "Blackbox window",
                     "How many seconds of recent frames, clicks and logs Blackbox keeps in memory before dumping on an "
                     "error or snapshot.", "s")
+        yield
         self.number(group, "trace.max_mb", FIF.SAVE, "Storage limit",
                     "Oldest recording sessions are deleted automatically once the folder grows past this size.", "MB")
+        yield
         self.number(group, "trace.keep_days", FIF.DATE_TIME, "Keep recordings",
                     "Recording sessions older than this many days are removed automatically when the bot starts.",
                     "days")
+        yield
         self.segments(group, "trace.image_format", FIF.PHOTO, "Frame format",
                       "WebP keeps files small and fast; PNG is lossless and uses more disk space.",
                       {"webp": "WebP", "png": "PNG"}, width=95)
+        yield
         self.switch(group, "trace.capture_vision", FIF.SEARCH, "Record template matches",
                     "Include template matching boxes, confidence scores and OCR readings in the timeline.")
+        yield
         self.switch(group, "trace.annotate_on_close", FIF.EDIT, "Render click overlays automatically",
                     "Draw tap points, swipe paths and match boxes onto frames when a recording finishes.")
         self.shown_when("trace.mode", "trace.max_mb", "trace.keep_days", "trace.image_format",
                         "trace.capture_vision", "trace.annotate_on_close", when=("blackbox", "full"))
         self.shown_when("trace.mode", "trace.ring_seconds", when="blackbox")
+        yield
 
         open_btn = PushButton(FIF.FOLDER, "Open folder")
         open_btn.clicked.connect(self._open_recordings)

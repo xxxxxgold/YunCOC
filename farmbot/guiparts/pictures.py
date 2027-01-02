@@ -79,7 +79,7 @@ class PicturesMixin:
         self._show_error_count()
         self._ai_group(page)
         yield
-        self._trace_group(page)
+        yield from self._trace_group(page)
         yield
 
         page.add(_heading("Error screenshots"))
@@ -289,16 +289,46 @@ class PicturesMixin:
         right.addWidget(self.crop_info)
         body.addLayout(right, 1)
         page.layout_.addLayout(body)
-        self._refresh_pictures()
+        yield
+        yield from self._fill_pictures()
+
+    def _fill_pictures(self) -> Pieces:
+        library = self.library()
+        self.picture_list.blockSignals(True)
+        self.picture_list.clear()
+        first_missing: int | None = None
+        try:
+            for idx, picture in enumerate(catalog.PICTURES):
+                have = catalog.present(library, picture)
+                recommended = picture.feature == catalog.QUICK_EXIT
+                if first_missing is None and (picture.required or recommended) and not have:
+                    first_missing = idx
+                mark = "✓" if have else "✗" if picture.required else "!" if recommended else "○"
+                item = QListWidgetItem(f"{mark}  {picture.title}")
+                item.setData(Qt.UserRole, picture.name)
+                item.setToolTip(f"{picture.feature}{' (required)' if picture.required else ''}: "
+                                f"{'in place' if have else 'missing'}")
+                item.setForeground(QColor(str(PICTURE_MARKS[mark])))
+                self.picture_list.addItem(item)
+                if idx % 20 == 19:
+                    yield
+            self.picture_list.setCurrentRow(first_missing if first_missing is not None else 0)
+        finally:
+            self.picture_list.blockSignals(False)
+        yield
+        self._picture_selected()
 
     def _refresh_pictures(self, keep: str | None = None) -> None:
         library = self.library()
         row = self.picture_list.currentRow()
         self.picture_list.blockSignals(True)
         self.picture_list.clear()
-        for picture in catalog.PICTURES:
+        first_missing: int | None = None
+        for idx, picture in enumerate(catalog.PICTURES):
             have = catalog.present(library, picture)
             recommended = picture.feature == catalog.QUICK_EXIT
+            if first_missing is None and (picture.required or recommended) and not have:
+                first_missing = idx
             mark = "✓" if have else "✗" if picture.required else "!" if recommended else "○"
             item = QListWidgetItem(f"{mark}  {picture.title}")
             item.setData(Qt.UserRole, picture.name)
@@ -309,8 +339,7 @@ class PicturesMixin:
         if keep:
             row = next(i for i, p in enumerate(catalog.PICTURES) if p.name == keep)
         elif row < 0:  # the first picture worth adding
-            row = next((i for i, p in enumerate(catalog.PICTURES)
-                        if (p.required or p.feature == catalog.QUICK_EXIT) and not catalog.present(library, p)), 0)
+            row = first_missing if first_missing is not None else 0
         self.picture_list.blockSignals(False)
         self.picture_list.setCurrentRow(row)
         self._picture_selected()

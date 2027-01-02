@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **部署区检测、红线检测与桌面端帮助/图库页建页帧延迟提速**：
+  - `deployzone.py` 在 `building_area()`/`_grass_hull()` 与 `building_cluster()` 中先降采样至半分辨率再执行 `cv2.inRange`、`np.where` 与等比缩放 `_blank_strided()`（4× 像素减负且逐像素完全等价），在 `ground()` 原地合并掩码，并将 `open_ground()`/`texture()` 的 `cv2.blur(float32)` 改为 uint8 `cv2.boxFilter(..., CV_32F)` 省去多份 4.3MB 临时浮点图（真机帧实测 `deployzone.detect()` 由 `102.0ms` 降至 `70.8ms`，提速 `1.44×`；`basescore.reach()` 由 `109.0ms` 降至 `93.2ms`）。
+  - `redline.py` 为 `_line_kernel()` 加 `@lru_cache`、为 `picked()` 空列表短路并直接输出 `255`、将 `_keep_field()` 改为原地清零四边（免除每次 1MB 掩码拷贝），并在 `detect()` 跨普通/边缘双通道复用 `cv2.inRange` 掩码（真机帧实测 `redline.detect()` 由 `96.5ms` 降至 `82.8ms`）。
+  - `gui.py` 与 `guiparts/pictures.py` 将 `_trace_group()` 拆为逐卡 `yield` 分片构建，并将 `Settings → Pictures` 图库列表改为每 20 项分片填充与单次存在性扫描（`gui_bench.py` 实测 `Settings / Pictures` 点击响应由 `91ms` 降至 `20ms`，提速 `4.5×`；`Settings / Help` 峰值帧由 `87ms` 降至 `69ms`）。
 - **AI 指挥官与防空/都城/排位战热路径提速**：
   - `commander.py` 在 `tell_troops()` 中合并为单次 `roles.pictures(library)` 调用（消除冷启动双倍模板目录扫描，每场战斗省 ~90–120ms），并将 `spot()` 中全图 `screen.std()` 替换为步长 8 抽样 `screen[::8, ::8].std()`（`34.3ms` → `0.95ms`，提速 `36×`）。
   - `tasks/airzap.py` 在 `_check_standing()` 中合并重复 `_template_score()` 调用（每次检查省 ~11ms / 2× OpenCV 模板匹配）；`tasks/capital_army.py` 预转换灰度卡片并在 `fill()` 中跨同页单位复用 `find_cards()` 结果；`tasks/ranked.py` 在 `open_menu()` 已见匹配按钮时提前返回省去 1 秒等待，并在 `attacks()` 避免重复 `screens.settle()`。

@@ -37,20 +37,24 @@ def building_area(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None
     """
     if hsv is None:
         hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    hsv_half = np.ascontiguousarray(hsv[::CLUSTER_STEP, ::CLUSTER_STEP])
+    full_shape = hsv.shape[:2]
     for darker in (0, 10, 20):
-        hull = _grass_hull(hsv, cfg, cfg.grass_min_value - darker)
+        hull = _grass_hull(hsv_half, cfg, cfg.grass_min_value - darker, full_shape)
         if hull is not None:
             return hull
     return None
 
 
-def _grass_hull(hsv: np.ndarray, cfg: ZoneConfig, v_min: int) -> np.ndarray | None:
+def _grass_hull(hsv_half: np.ndarray, cfg: ZoneConfig, v_min: int,
+                full_shape: tuple[int, int] | None = None) -> np.ndarray | None:
     (h_lo, h_hi), s_min = cfg.grass_hue, cfg.grass_min_saturation
-    mask = cv2.inRange(hsv, (h_lo, s_min, v_min), (h_hi, 255, 255))
-    _blank(mask, cfg.exclude)
-    # At half size (every second pixel): the patches are big, and it takes
-    # a quarter of the time.
-    mask, step = mask[::CLUSTER_STEP, ::CLUSTER_STEP], CLUSTER_STEP
+    step = CLUSTER_STEP
+    if full_shape is None:
+        full_shape = hsv_half.shape[:2]
+        hsv_half = hsv_half[::step, ::step]
+    mask = cv2.inRange(hsv_half, (h_lo, s_min, v_min), (h_hi, 255, 255))
+    _blank_strided(mask, cfg.exclude, full_shape, step)
     opening, closing = max(1, round(cfg.open_px / step)), 2 * round(cfg.close_px / step / 2) + 1
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((opening, opening), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (closing, closing)))
@@ -69,22 +73,33 @@ def _blank(mask: np.ndarray, rects: list[list[int]]) -> None:
         mask[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)] = 0
 
 
+def _blank_strided(mask: np.ndarray, rects: list[list[int]], full_shape: tuple[int, int], step: int) -> None:
+    h, w = full_shape
+    for values in rects:
+        r = Rect.from_list(values).resolve(w, h)
+        y0 = (max(r.y, 0) + step - 1) // step
+        y1 = (max(r.y + r.h, 0) + step - 1) // step
+        x0 = (max(r.x, 0) + step - 1) // step
+        x1 = (max(r.x + r.w, 0) + step - 1) // step
+        mask[y0:y1, x0:x1] = 0
+
+
 def ground(screen: np.ndarray, *, hsv: np.ndarray | None = None) -> np.ndarray:
     """Grass or dirt, per pixel."""
     if hsv is None:
         hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     grass = cv2.inRange(hsv, (22, 90, 90), (58, 255, 255))
     dirt = cv2.inRange(hsv, (10, 80, 80), (21, 255, 255))
-    return (grass | dirt) > 0
+    cv2.bitwise_or(grass, dirt, dst=grass)
+    return grass > 0
 
 
 def open_ground(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None = None,
                 is_ground: np.ndarray | None = None) -> np.ndarray:
     """Share of non-ground pixels around each pixel (0 = all grass/dirt)."""
     base = ground(screen, hsv=hsv) if is_ground is None else is_ground
-    blocked = 1.0 - base.astype(np.float32)
     k = cfg.ground_window
-    return cv2.blur(blocked, (k, k))
+    return cv2.boxFilter((~base).astype(np.uint8), cv2.CV_32F, (k, k), normalize=True)
 
 
 # share of the screen not grass or dirt above which its colour can't tell ground (city, stone, snow)
@@ -110,7 +125,7 @@ def texture(screen: np.ndarray) -> np.ndarray:
     down *= down
     across += down  # the step squared: whole numbers, so compared exactly
     k = 2 * round(scaled(TEXTURE_WINDOW, screen.shape[1]) / 2) + 1
-    return cv2.blur((across > EDGE_STEP ** 2).astype(np.float32), (k, k))
+    return cv2.boxFilter((across > EDGE_STEP ** 2).astype(np.uint8), cv2.CV_32F, (k, k), normalize=True)
 
 
 CLUSTER_JOIN_PX = 22  # buildings closer than this (px on a screen 860 wide) are one cluster
@@ -133,10 +148,9 @@ def building_cluster(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | N
     by_texture = float(blocked.mean()) > GROUND_UNKNOWN
     if by_texture:  # no grass to tell buildings by (city, stone): they're what's busy with edges
         blocked = (texture(screen) if tex is None else tex) > TEXTURE_BUSY
-    blocked = blocked.astype(np.uint8) * 255
-    _blank(blocked, cfg.exclude)
     # At half size: the shapes are big, and it takes a quarter of the time.
-    blocked = blocked[::CLUSTER_STEP, ::CLUSTER_STEP]
+    blocked = np.where(blocked[::CLUSTER_STEP, ::CLUSTER_STEP], np.uint8(255), np.uint8(0))
+    _blank_strided(blocked, cfg.exclude, screen.shape[:2], CLUSTER_STEP)
     h, w = blocked.shape[:2]
     blocked = cv2.morphologyEx(blocked, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     k = 2 * round(scaled(CLUSTER_JOIN_PX, screen.shape[1]) / CLUSTER_STEP / 2) + 1
