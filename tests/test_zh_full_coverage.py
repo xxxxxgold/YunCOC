@@ -120,6 +120,13 @@ def test_all_gui_visible_logs_translated():
         assert zh_log.translate_log(
             "12:00:00  Upgrades: these heroes, first to last: Archer Queen, Barbarian King, then the rest")[0] == (
             "12:00:00  升级检查：优先指定英雄（按顺序）：弓箭女皇、野蛮人之王（其余随后继续）")
+        assert zh_log.translate_log(
+            "12:00:00  The Builder Base failed (timeout); the farm goes on [abc123]")[0] == (
+            "12:00:00  夜世界 执行失败（timeout），挂机继续运行 [abc123]")
+        assert zh_log.translate_log(
+            "12:00:00  Leaving the Builder Base alone for 2 hours: it failed 2 rounds in a row (err)")[0] == (
+            "12:00:00  已暂停挂机 夜世界（持续 2 小时）：连续失败 2 轮（err）")
+        assert zh_log.translate_log("12:00:00  Trying the Builder Base again")[0] == "12:00:00  正在重试：夜世界"
     finally:
         i18n.use(i18n.ENGLISH)
 

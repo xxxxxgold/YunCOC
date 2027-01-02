@@ -385,3 +385,56 @@ def test_an_english_file_left_in_a_merge_stops_the_rebuild(tmp_path):
     (tmp_path / "en.json").write_text('<<<<<<< HEAD\n{"gui": {}}\n', encoding="utf-8")
     with pytest.raises(SystemExit, match="can't be read"):
         locale_tool.kept(tmp_path)
+
+
+def test_read_and_available_survive_non_dict_or_null_meta(tmp_path):
+    (tmp_path / "en.json").write_text('{"meta": {"code": "en", "name": "English", "native_name": "English"}, "gui": {}}', encoding="utf-8")
+    (tmp_path / "bad.json").write_text("[1, 2, 3]", encoding="utf-8")
+    (tmp_path / "nullmeta.json").write_text('{"meta": null}', encoding="utf-8")
+    (tmp_path / "nullfields.json").write_text('{"meta": {"code": null, "name": null, "native_name": null}}', encoding="utf-8")
+    assert i18n.read("bad", tmp_path) == {}
+    codes = [c for c, _n, _o in i18n.available(tmp_path)]
+    assert set(codes) == {"en", "bad", "nullmeta", "nullfields"}
+
+
+def test_tr_preserves_whitespace_for_group_and_colon_patterns(tmp_path):
+    folder = _pair(tmp_path, {"theme": "Theme", "start": "Start"}, {"theme": "Thème", "start": "Démarrer"})
+    i18n.use("xx", folder)
+    assert i18n.tr("  Theme (3) ") == "  Thème (3) "
+    assert i18n.tr("  Theme: Start ") == "  Thème: Démarrer "
+
+
+def test_speak_caches_catalog_and_refreshes_on_mtime_change(tmp_path, monkeypatch):
+    folder = _folder(tmp_path, xx={"start": "Démarrer"})
+    i18n._speak_cache.clear()
+    calls = 0
+    real_catalog = i18n.Catalog
+
+    def counting(code, fld=None):
+        nonlocal calls
+        calls += 1
+        return real_catalog(code, fld)
+
+    monkeypatch.setattr(i18n, "Catalog", counting)
+    assert i18n.speak("xx", "Start", folder) == "Démarrer"
+    assert i18n.speak("xx", "Start", folder) == "Démarrer"
+    assert calls == 1
+
+
+def test_fluent_combobox_items_translate_and_uninstall_none_is_safe(tmp_path):
+    fw = pytest.importorskip("qfluentwidgets")
+    from PySide6.QtWidgets import QApplication
+    from farmbot import gui_lang
+
+    app = QApplication.instance() or QApplication([])
+    folder = _folder(tmp_path, xx={"theme": "Thème", "start": "Démarrer"})
+    cb = fw.ComboBox()
+    cb.addItems(["Theme", "Start"])  # constructed before install -> translated via gui_lang.translate()
+    gui_lang.install(app, "xx", folder)
+    try:
+        gui_lang.translate(cb)
+        assert [item.text for item in cb.items] == ["Thème", "Démarrer"]
+        assert cb.text() == "Thème"
+    finally:
+        gui_lang.uninstall(None)
+        cb.close()

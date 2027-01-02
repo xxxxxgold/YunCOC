@@ -63,13 +63,34 @@ def _wrap(cls: type, name: str, *at: int | str, after=None) -> None:
     _installed.append((cls, name, original))
 
 
+_EDITABLE_COMBO: type | None | object = None
+_COMBO_BASE: type | None | object = None
+_FLUENT_MOD: object = None
+
+
+def _fluent_types():
+    global _EDITABLE_COMBO, _COMBO_BASE, _FLUENT_MOD
+    if _FLUENT_MOD is None:
+        try:
+            import qfluentwidgets as fw
+            from qfluentwidgets.components.widgets.combo_box import ComboBoxBase
+
+            _FLUENT_MOD = fw
+            _EDITABLE_COMBO = fw.EditableComboBox
+            _COMBO_BASE = ComboBoxBase
+        except ImportError:  # pragma: no cover
+            _FLUENT_MOD = False
+            _EDITABLE_COMBO = False
+            _COMBO_BASE = False
+    return _FLUENT_MOD or None, _EDITABLE_COMBO or None, _COMBO_BASE or None
+
+
 def _skip(widget) -> bool:
     """A box the player types into: its items are theirs (names, models)."""
-    try:
-        from qfluentwidgets import EditableComboBox
-    except ImportError:  # pragma: no cover
-        return False
-    return isinstance(widget, EditableComboBox) or (isinstance(widget, QComboBox) and widget.isEditable())
+    _, editable_cls, _ = _fluent_types()
+    return (editable_cls is not None and isinstance(widget, editable_cls)) or (
+        isinstance(widget, QComboBox) and widget.isEditable()
+    )
 
 
 def _qt_setters() -> None:
@@ -111,22 +132,35 @@ def _wrap_after(cls: type, name: str, fix) -> None:
     _installed.append((cls, name, original))
 
 
+def _set_if_changed(current: str, setter) -> None:
+    if current:
+        translated = i18n.tr(current)
+        if translated != current:
+            setter(translated)
+
+
 def _translate_switch(sw) -> None:
-    sw.setOffText(sw.getOffText())
-    sw.setOnText(sw.getOnText())
-    sw.setText(sw.getText())
+    _set_if_changed(sw.getOffText(), sw.setOffText)
+    _set_if_changed(sw.getOnText(), sw.setOnText)
+    _set_if_changed(sw.getText(), sw.setText)
 
 
 def _translate_dialog(dlg) -> None:
     for attr in ("titleLabel", "contentLabel", "yesButton", "cancelButton"):
         child = getattr(dlg, attr, None)
-        if child is not None and callable(getattr(child, "text", None)) and child.text():
-            child.setText(child.text())
+        if child is not None and callable(getattr(child, "text", None)):
+            _set_if_changed(child.text(), child.setText)
 
 
 def _translate_menu_action(menu, action) -> None:
-    if action is not None and callable(getattr(action, "text", None)) and action.text():
-        action.setText(action.text())
+    if action is not None and callable(getattr(action, "text", None)):
+        _set_if_changed(action.text(), action.setText)
+
+
+def _translate_last_menu_action(menu) -> None:
+    actions = menu.actions()
+    if actions:
+        _translate_menu_action(menu, actions[-1])
 
 
 def _fluent_setters() -> None:
@@ -147,7 +181,7 @@ def _fluent_setters() -> None:
     _wrap_after(fw.Action, "__init__", lambda act: act.setText(act.text()) if act.text() else None)
     _wrap(fw.RoundMenu, "__init__", 0, "title")
     _wrap(fw.RoundMenu, "setTitle", 0)
-    _wrap_after(fw.RoundMenu, "addAction", lambda menu: [_translate_menu_action(menu, a) for a in menu.actions()])
+    _wrap_after(fw.RoundMenu, "addAction", _translate_last_menu_action)
     _wrap(fw.HeaderCardWidget, "setTitle", 0)
     _wrap(fw.NavigationAvatarWidget, "setName", 0)
     _wrap(fw.SwitchButton, "setOnText", 0)
@@ -202,56 +236,49 @@ def _combo_arrow() -> None:
 
 def translate(widget: QWidget) -> None:
     """``widget``'s own text, as it is now, in the language in use."""
-    tip = widget.toolTip()
-    if tip:
-        widget.setToolTip(tip)  # (the wrapped setters translate)
-    if isinstance(widget, QLabel):
-        if widget.text():
-            widget.setText(widget.text())
+    _set_if_changed(widget.toolTip(), widget.setToolTip)
+    _, _, combo_base = _fluent_types()
+    if combo_base is not None and isinstance(widget, combo_base) and not _skip(widget):
+        # Fluent's ComboBox subclasses QPushButton (QAbstractButton): translate its items first.
+        for i, item in enumerate(list(getattr(widget, "items", []))):
+            _set_if_changed(item.text, lambda text, idx=i: widget.setItemText(idx, text))
+        if callable(getattr(widget, "text", None)):
+            _set_if_changed(widget.text(), widget.setText)
+    elif isinstance(widget, QLabel):
+        _set_if_changed(widget.text(), widget.setText)
     elif isinstance(widget, QAbstractButton):
-        if widget.text():
-            widget.setText(widget.text())
+        _set_if_changed(widget.text(), widget.setText)
     elif isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit)):
-        if widget.placeholderText():
-            widget.setPlaceholderText(widget.placeholderText())
+        _set_if_changed(widget.placeholderText(), widget.setPlaceholderText)
     elif isinstance(widget, (QSpinBox, QDoubleSpinBox)):
-        if widget.suffix():
-            widget.setSuffix(widget.suffix())
-        if widget.prefix():
-            widget.setPrefix(widget.prefix())
+        _set_if_changed(widget.suffix(), widget.setSuffix)
+        _set_if_changed(widget.prefix(), widget.setPrefix)
     elif isinstance(widget, QComboBox) and not _skip(widget):
         for i in range(widget.count()):
-            widget.setItemText(i, widget.itemText(i))
+            _set_if_changed(widget.itemText(i), lambda text, idx=i: widget.setItemText(idx, text))
     else:
         _translate_fluent(widget)
-    if widget.isWindow() and widget.windowTitle():
-        widget.setWindowTitle(widget.windowTitle())
+    if widget.isWindow():
+        _set_if_changed(widget.windowTitle(), widget.setWindowTitle)
 
 
 def _translate_fluent(widget: QWidget) -> None:
     """qfluentwidgets' widgets that keep their text themselves."""
-    import qfluentwidgets as fw
-    from qfluentwidgets.components.widgets.combo_box import ComboBoxBase
-    if isinstance(widget, ComboBoxBase) and not _skip(widget):
-        for i, item in enumerate(list(getattr(widget, "items", []))):
-            if item.text:
-                widget.setItemText(i, item.text)
-    elif isinstance(widget, fw.SwitchButton):
+    fw, _, _ = _fluent_types()
+    if fw is None:
+        return
+    if isinstance(widget, fw.SwitchButton):
         _translate_switch(widget)
     elif isinstance(widget, (fw.MessageBox, fw.MessageBoxBase)):
         _translate_dialog(widget)
     elif isinstance(widget, fw.SettingCard):
-        if widget.titleLabel.text():
-            widget.titleLabel.setText(widget.titleLabel.text())
-        if widget.contentLabel.text():
-            widget.contentLabel.setText(widget.contentLabel.text())
+        _set_if_changed(widget.titleLabel.text(), widget.titleLabel.setText)
+        _set_if_changed(widget.contentLabel.text(), widget.contentLabel.setText)
     elif isinstance(widget, fw.NavigationAvatarWidget):
-        if getattr(widget, "name", ""):
-            widget.setName(widget.name)
+        _set_if_changed(getattr(widget, "name", ""), widget.setName)
     elif isinstance(widget, (fw.NavigationPushButton, fw.NavigationItemHeader)):
         text = widget.text() if callable(getattr(widget, "text", None)) else ""
-        if text:
-            widget.setText(text)
+        _set_if_changed(text, widget.setText)
 
 
 def onward(icon):
@@ -343,7 +370,7 @@ def install(app: QApplication, code: str, folder=None) -> str:
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft if i18n.right_to_left(used)
                            else Qt.LayoutDirection.LeftToRight)
     if used == i18n.ENGLISH:
-        uninstall(app)
+        uninstall(app, reset_i18n=False)
         return used
     _qt_setters()
     _fluent_setters()
@@ -355,7 +382,7 @@ def install(app: QApplication, code: str, folder=None) -> str:
     return used
 
 
-def uninstall(app: QApplication | None = None) -> None:
+def uninstall(app: QApplication | None = None, *, reset_i18n: bool = True) -> None:
     """Back to English: the setters as Qt made them, no filter."""
     global _filter
     while _installed:
@@ -363,7 +390,9 @@ def uninstall(app: QApplication | None = None) -> None:
         setattr(cls, name, original)
     if _filter is not None:
         app = app or QApplication.instance()
-        app.removeEventFilter(_filter)
-        app.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # (Arabic and Persian mirrored it)
+        if app is not None:
+            app.removeEventFilter(_filter)
+            app.setLayoutDirection(Qt.LayoutDirection.LeftToRight)  # (Arabic and Persian mirrored it)
         _filter = None
-    i18n.use(i18n.ENGLISH)
+    if reset_i18n:
+        i18n.use(i18n.ENGLISH)

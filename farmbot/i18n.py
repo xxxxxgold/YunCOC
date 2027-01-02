@@ -44,11 +44,17 @@ def flatten(tree: dict, prefix: str = "") -> dict[str, str]:
     return out
 
 
+_GRP_RE = re.compile(r"([A-Za-z][A-Za-z /&-]*?)\s*\((\d+)\)")
+_COLON_RE = re.compile(r":\s+")
+_CACHE_MAX = 4096
+
+
 def read(code: str, folder: Path | None = None) -> dict:
     """A language's file as it is ({} if it's missing or unreadable)."""
     path = (folder or LOCALES) / f"{code}.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -63,8 +69,11 @@ def available(folder: Path | None = None, first: str = "") -> list[tuple[str, st
     for path in sorted((folder or LOCALES).glob("*.json")):
         if path.stem.endswith(".extra"):
             continue
-        meta = read(path.stem, folder).get("meta", {})
-        found.append((meta.get("code", path.stem), meta.get("name", path.stem), meta.get("native_name", path.stem)))
+        raw_meta = read(path.stem, folder).get("meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        found.append((str(meta.get("code") or path.stem),
+                      str(meta.get("name") or path.stem),
+                      str(meta.get("native_name") or path.stem)))
     return sorted(found, key=lambda lang: (lang[0] != first, lang[0] != ENGLISH, lang[1]))
 
 
@@ -195,6 +204,7 @@ class Catalog:
         # The longest first: "Town Hall {level} plans" before "Town Hall {level}".
         self.shapes = [(pattern, re.compile(pattern.pattern, re.I | re.S), done)
                        for _, pattern, done in sorted(shapes, key=lambda s: -s[0])]
+        self._cache: dict[str, str] = {}
 
     def tr(self, text: str) -> str:
         done = self._tr(text)
@@ -212,6 +222,16 @@ class Catalog:
             return done
         if text in self.done:
             return text
+        cached = self._cache.get(text)
+        if cached is not None:
+            return cached
+        out = self._tr_slow(text)
+        if len(self._cache) >= _CACHE_MAX:
+            self._cache.clear()
+        self._cache[text] = out
+        return out
+
+    def _tr_slow(self, text: str) -> str:
         inner = text.strip()
         if inner != text and inner in self.texts:
             return text.replace(inner, self.texts[inner], 1)
@@ -241,17 +261,17 @@ class Catalog:
                 rest = self._tr(text[len(prefix):])
                 if rest != text[len(prefix):]:
                     return prefix + rest
-        m_grp = re.fullmatch(r"([A-Za-z][A-Za-z /&-]*?)\s*\((\d+)\)", inner)
+        m_grp = _GRP_RE.fullmatch(inner)
         if m_grp:
             head = self._tr(m_grp.group(1))
             if head != m_grp.group(1):
-                return f"{head} ({m_grp.group(2)})"
-        if not inner.startswith(("http://", "https://")) and re.search(r":\s+", inner):
-            left, right = re.split(r":\s+", inner, 1)
+                return text.replace(inner, f"{head} ({m_grp.group(2)})", 1)
+        if not inner.startswith(("http://", "https://")) and _COLON_RE.search(inner):
+            left, right = _COLON_RE.split(inner, maxsplit=1)
             t_left, t_right = self._tr(left), self._tr(right)
             if t_left != left or t_right != right:
                 sep = "：" if self.code.lower().startswith("zh") else ": "
-                return f"{t_left}{sep}{t_right}"
+                return text.replace(inner, f"{t_left}{sep}{t_right}", 1)
         if inner[:1].isupper() and inner[1:2].islower():
             lowered = inner[0].lower() + inner[1:]
             if lowered in self.texts:
@@ -267,14 +287,25 @@ class Catalog:
 
 _catalog = Catalog(ENGLISH)
 _as_is: set[str] = set()  # text already in another language: shown as written
+_speak_cache: dict[tuple[str, str, int], Catalog] = {}
+
+
+def _locale_mtime(code: str, folder: Path | None = None) -> int | None:
+    if not code or code == ENGLISH or "/" in code or "\\" in code or code.endswith(".extra"):
+        return None
+    try:
+        st = ((folder or LOCALES) / f"{code}.json").stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns
 
 
 def use(code: str, folder: Path | None = None) -> str:
     """Show the window in ``code``'s language from now on (English when it
     has no file). Returns the code in use."""
     global _catalog
-    have = {c for c, _name, _own in available(folder)}
-    _catalog = Catalog(code if code in have else ENGLISH, folder)
+    target = code if (code == ENGLISH or _locale_mtime(code, folder) is not None) else ENGLISH
+    _catalog = Catalog(target, folder)
     _as_is.clear()
     return _catalog.code
 
@@ -283,8 +314,17 @@ def speak(code: str, text: str, folder: Path | None = None) -> str:
     """``text`` (English) in ``code``'s language, not the one in use (to tell
     something in the language just picked), and kept so: the window shows it
     as written."""
-    have = {c for c, _name, _own in available(folder)}
-    done = Catalog(code, folder).tr(text) if code in have and code != ENGLISH else text
+    mtime = _locale_mtime(code, folder)
+    if code != ENGLISH and mtime is not None:
+        key = (code, str(folder or LOCALES), mtime)
+        cat = _speak_cache.get(key)
+        if cat is None:
+            if len(_speak_cache) >= 4:
+                _speak_cache.clear()
+            cat = _speak_cache[key] = Catalog(code, folder)
+        done = cat.tr(text)
+    else:
+        done = text
     _as_is.add(done)
     return done
 

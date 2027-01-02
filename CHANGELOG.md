@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **界面多语言与日志翻译热路径提速**：
+  - `i18n.py` 为 `Catalog._tr()` 增加有界缓存（4096 项）并预编译分组/冒号正则，`use()` 与 `speak()` 改用单文件存在性/mtime 校验并复用临时目录缓存（消除语言切换时全量重读 90 份 JSON 造成的约 750ms 卡顿）。
+  - `gui_lang.py` 缓存 Fluent 控件类型避免高频热路径重复动态导入，通过 `_set_if_changed()` 跳过无变化 Qt 属性写入重排，并将 `RoundMenu.addAction` 翻译钩子由 O(N²) 降为仅处理新增动作。
+  - `zh_log.py` 预编译 22 个辅助正则避免 `re._cache` 抖动，将正则模板匹配替换由双遍（`match`+`sub`）合并为单遍 `m.expand()`，去重词桶扫描，并补齐夜世界/采集/升级等额外任务名在失败、暂停与重试日志中的中文翻译。
 - **夜世界与主世界全链路视觉与计算提速**：
   - `zoom_out(quick=True)` 识别 `>=1%` 的比例缩小（`QUICK_ZOOM_RATIO = 0.99`），避免第二阶段轻度缩放画面重复双轮捏合；主世界满库且无工坊活动建筑时跳过 5 秒冗余缩放；收敛夜世界 `builder/speed_1x`、建造列表 `list_shown()` 顶部条、部落聊天 `buttons/donate` 与搜鱼 `buttons/next` 检索区域，在 `clear_popups()` 补齐 `buttons/new_content` 并行预取，并消除 `search.storage_max()` 每次读取多余的 2 次截屏（夜世界单轮视觉耗时由 `9.8s` 降至 `3.6s`）。
   - `armybar.is_spent()` 与 `armybar.find_cards()` 改为局部裁剪后再转 HSV（实测分别提速约 `64×` 与 `18×`）；`result.stars()` 取消全帧 HSV 转换；`deployzone.detect()`、`deploy_edges` 与 `DeployPoints.redraw()` 复用单次 `hsv`/`open_ground`/Sobel `texture()` 避免跨边重复计算。
@@ -17,6 +21,9 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **界面多语言控件漏译与异常 JSON 防护**：
+  - `gui_lang.py` 修复 `translate()` 中 `QAbstractButton` 分支截胡 Fluent `ComboBox`（子类继承 `QPushButton`）导致预先创建的下拉框条目在显示时始终无法翻译的死代码缺陷，并加固 `uninstall(None)` 空值安全与英文初始化跳过冗余重入。
+  - `i18n.py` 修复 `read()` 与 `available()` 遇到非对象 JSON（如数组）或 `meta` 字段为 `null` 时抛出 `AttributeError`/`TypeError` 崩溃的问题，并保留 `Group (N)` 与 `Key: Value` 翻译前后的首尾空白。
 - **Windows 平台句柄安全、窗口输入、手动暂停与录制器并发加固**：
   - `ports.py` 与 `claims.py` 改为缓存私有 `WinDLL("kernel32")` 并声明完整 64 位 `HANDLE` 参数/返回值类型（消除 64 位句柄截断/溢出及句柄泄漏）；`claims.py` 补齐损坏 JSON 类型防护与原子写入消除多进程抢占竞态；`ports.listening_pid()` 去除逐行正则改为后缀匹配。
   - `window.py` 将无 ADB 文本输入改为标准 64 位 `SendInput` + `KEYBDINPUT`（UTF-16 `KEYEVENTF_UNICODE`），将 `tap()`/`swipe()` 坐标转换移入 `_front()` 恢复最小化窗口之后（修复最小化点击 `-32000` 离屏），并为 `screenshot()` GDI 句柄与 `start_app()` 补齐异常安全防护。

@@ -48,6 +48,19 @@ _ACTION_ZH = {"start": "开始", "pause": "暂停", "resume": "继续", "stop": 
 _MODE_ZH = {"air": "空中模式", "ground": "地面模式", "walking": "地面模式", "flying": "空中模式",
             "walk": "地面模式", "fly": "空中模式", "troop": "兵种", "spell": "法术", "siege": "攻城机器",
             "hero": "英雄", "troops": "兵种", "spells": "法术", "sieges": "攻城机器", "heroes": "英雄"}
+_EXTRA_ZH = {
+    "collecting": "资源采集", "the loot cart": "战利品车", "gravestones": "墓碑清理",
+    "snacks and potions": "魔法零食与药水", "craft event orders": "工坊活动订单",
+    "the clan castle treasury": "部落城堡宝库", "reward links": "奖励链接领取",
+    "the shop's free gift": "商店免费礼包", "the clan (donations, requests)": "部落事务（捐兵与要兵）",
+    "clan capital raids": "部落都城突袭", "the clan games": "部落竞赛",
+    "troop requests": "部落要兵", "donations": "部落捐兵", "the clan check": "部落检查",
+    "closing the clan chat": "关闭部落聊天", "removing obstacles": "清理主世界障碍物",
+    "removing builder base obstacles": "清理夜世界障碍物", "upgrades": "自动升级",
+    "the builder base": "夜世界", "looking around the game": "闲置拟人浏览",
+    "ranked battles": "天梯对战", "clan war attacks": "部落战进攻",
+    "war base donations": "部落战援兵捐赠", "the army": "军队配兵", "the army recipe": "配兵配方",
+}
 
 
 _KIND_ZH = {
@@ -75,11 +88,35 @@ _TUNER_EXACT = {
 }
 
 
+_SPLIT_COMMA_RE = re.compile(r",\s+")
+_AMOUNT_RE = re.compile(r"([\d,]+)\s+(.+)")
+_TUNER_WAVES_RE = re.compile(r"troops in (\d+) waves")
+_TUNER_NO_LOOT_RE = re.compile(r"leaving after ([\d.]+) s without loot")
+_TUNER_LOOT_PCT_RE = re.compile(r"leaving once (\d+)% of the loot is taken")
+_TUNER_HERO_S_RE = re.compile(r"hero abilities after ([\d.]+) s")
+_TUNER_HERO_HP_RE = re.compile(r"hero abilities at (\d+)% health")
+_TH_KIND_RE = re.compile(r"Town Hall (\d+)")
+_RES_SPLIT_RE = re.compile(r",\s*|\s+and\s+")
+_DEPLOY_PT_RE = re.compile(r"(nw|ne|sw|se) (\d+) \(([^)]+)\)")
+_TROOP_X_RE = re.compile(r"troop x(\d+)")
+_TROOP_NAME_X_RE = re.compile(r"troop (.+?) x(\d+)")
+_TROOP_NAME_RE = re.compile(r"troop (.+)")
+_SPELL_X_RE = re.compile(r"spell x(\d+)")
+_SPELL_NAME_X_RE = re.compile(r"spell (.+?) x(\d+)")
+_SPELL_NAME_RE = re.compile(r"spell (.+)")
+_END_NO_LOOT_RE = re.compile(r"no loot gained for (\d+)s")
+_END_TIME_RE = re.compile(r"the bot's time limit for a battle \((\d+)s\) ran out")
+_END_DMG_RE = re.compile(r"damage reached (\d+)%")
+_END_STARS_RE = re.compile(r"(\d+) stars? reached")
+_END_TOOK_RE = re.compile(r"took (\d+)% of the base's loot")
+_END_TAKEN_RE = re.compile(r"(\d+)% of the base's loot taken")
+
+
 def _amounts_zh(text: str) -> str:
-    parts = [p.strip() for p in re.split(r",\s+", text) if p.strip()]
+    parts = [p.strip() for p in _SPLIT_COMMA_RE.split(text) if p.strip()]
     out = []
     for p in parts:
-        m = re.fullmatch(r"([\d,]+)\s+(.+)", p)
+        m = _AMOUNT_RE.fullmatch(p)
         if m and m.group(2).lower() in _RES_ZH:
             out.append(f"{_RES_ZH[m.group(2).lower()]} {m.group(1)}")
         else:
@@ -98,27 +135,27 @@ def _spell_stem_zh(val: str) -> str:
 def _tuner_zh(val: str) -> str:
     if val in _TUNER_EXACT:
         return _TUNER_EXACT[val]
-    if (m := re.fullmatch(r"troops in (\d+) waves", val)):
+    if (m := _TUNER_WAVES_RE.fullmatch(val)):
         return f"分 {m.group(1)} 波下兵"
-    if (m := re.fullmatch(r"leaving after ([\d.]+) s without loot", val)):
+    if (m := _TUNER_NO_LOOT_RE.fullmatch(val)):
         return f"连续 {m.group(1)} 秒无收益即撤退"
-    if (m := re.fullmatch(r"leaving once (\d+)% of the loot is taken", val)):
+    if (m := _TUNER_LOOT_PCT_RE.fullmatch(val)):
         return f"掠夺达 {m.group(1)}% 即撤退"
-    if (m := re.fullmatch(r"hero abilities after ([\d.]+) s", val)):
+    if (m := _TUNER_HERO_S_RE.fullmatch(val)):
         return f"开战 {m.group(1)} 秒后开英雄技能"
-    if (m := re.fullmatch(r"hero abilities at (\d+)% health", val)):
+    if (m := _TUNER_HERO_HP_RE.fullmatch(val)):
         return f"英雄血量降至 {m.group(1)}% 时开技能"
     return i18n.tr(val)
 
 
 def _kind_zh(val: str) -> str:
-    if (m := re.fullmatch(r"Town Hall (\d+)", val)):
+    if (m := _TH_KIND_RE.fullmatch(val)):
         return f"{m.group(1)}本"
     return _KIND_ZH.get(val.lower(), zh_terms.zh_entity(val))
 
 
 def res_list(text: str) -> str:
-    parts = [p.strip() for p in re.split(r",\s*|\s+and\s+", text) if p.strip()]
+    parts = [p.strip() for p in _RES_SPLIT_RE.split(text) if p.strip()]
     return "、".join(_RES_ZH.get(p.lower(), p) for p in parts)
 
 
@@ -158,13 +195,15 @@ def transform_val(val: str, kind: str | None) -> str:
         return _ACTION_ZH.get(val.lower(), val)
     if kind == "mode":
         return _MODE_ZH.get(val.lower(), zh_terms.zh_entity(val))
+    if kind == "extra":
+        return _EXTRA_ZH.get(val.lower(), val)
     return val
 
 
 def _deploy_pts(m: re.Match) -> str:
     items = []
     for part in m.group(1).split(", "):
-        pm = re.fullmatch(r"(nw|ne|sw|se) (\d+) \(([^)]+)\)", part.strip())
+        pm = _DEPLOY_PT_RE.fullmatch(part.strip())
         if pm:
             items.append(f"{_SIDE_ZH[pm.group(1)]} {pm.group(2)} 点（{_SRC_ZH.get(pm.group(3), pm.group(3))}）")
         else:
@@ -187,17 +226,17 @@ def _troop_bar(m: re.Match) -> str:
             out.append("兵种")
         elif p == "spell":
             out.append("法术")
-        elif (tm := re.fullmatch(r"troop x(\d+)", p)):
+        elif (tm := _TROOP_X_RE.fullmatch(p)):
             out.append(f"兵种 ×{tm.group(1)}")
-        elif (tm := re.fullmatch(r"troop (.+?) x(\d+)", p)):
+        elif (tm := _TROOP_NAME_X_RE.fullmatch(p)):
             out.append(f"{zh_terms.zh_entity(tm.group(1).title())} ×{tm.group(2)}")
-        elif (tm := re.fullmatch(r"troop (.+)", p)):
+        elif (tm := _TROOP_NAME_RE.fullmatch(p)):
             out.append(zh_terms.zh_entity(tm.group(1).title()))
-        elif (sm := re.fullmatch(r"spell x(\d+)", p)):
+        elif (sm := _SPELL_X_RE.fullmatch(p)):
             out.append(f"法术 ×{sm.group(1)}")
-        elif (sm := re.fullmatch(r"spell (.+?) x(\d+)", p)):
+        elif (sm := _SPELL_NAME_X_RE.fullmatch(p)):
             out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())} ×{sm.group(2)}")
-        elif (sm := re.fullmatch(r"spell (.+)", p)):
+        elif (sm := _SPELL_NAME_RE.fullmatch(p)):
             out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())}")
         else:
             out.append(zh_terms.zh_entity(p))
@@ -208,17 +247,17 @@ def _end_reason(m: re.Match) -> str:
     body = m.group(1)
     if body.startswith("the storages are full"):
         return f"结束战斗：资源库已满（{i18n.tr('Attacking')} → {i18n.tr('Ending the battle')} → {i18n.tr('End when storages are full')}；关闭后可继续进攻）"
-    if (nm := re.match(r"no loot gained for (\d+)s", body)):
+    if (nm := _END_NO_LOOT_RE.match(body)):
         return f"结束战斗：连续 {nm.group(1)} 秒无资源进账（{i18n.tr('Attacking')} → {i18n.tr('Ending the battle')} → {i18n.tr('Leave when the loot stops')} / {i18n.tr('No loot for')}）"
-    if (tm := re.match(r"the bot's time limit for a battle \((\d+)s\) ran out", body)):
+    if (tm := _END_TIME_RE.match(body)):
         return f"结束战斗：已达单场战斗时长上限（{tm.group(1)} 秒）"
-    if (dm := re.match(r"damage reached (\d+)%", body)):
+    if (dm := _END_DMG_RE.match(body)):
         return f"结束战斗：摧毁率已达 {dm.group(1)}%"
-    if (sm := re.match(r"(\d+) stars? reached", body)):
+    if (sm := _END_STARS_RE.match(body)):
         return f"结束战斗：已达成 {sm.group(1)} 星"
-    if (lm := re.match(r"took (\d+)% of the base's loot", body)):
+    if (lm := _END_TOOK_RE.match(body)):
         return f"结束战斗：已掠夺 {lm.group(1)}% 战利品"
-    if (lm := re.match(r"(\d+)% of the base's loot taken", body)):
+    if (lm := _END_TAKEN_RE.match(body)):
         return f"结束战斗：已掠夺 {lm.group(1)}% 战利品（达到掠夺比例上限）"
     if "no cards left" in body or "all units deployed" in body:
         return "结束战斗：所有兵力已投放完毕"
@@ -406,13 +445,16 @@ def _translate_body(body: str) -> str:
     if (hit := exact.get(body)) is not None:
         return hit
     for pat, repl in regexes:
-        if pat.match(body):
-            return pat.sub(repl, body)
+        if (m := pat.match(body)):
+            replaced = repl(m) if callable(repl) else m.expand(repl)
+            return replaced + body[m.end():]
     keys = []
     if ":" in body:
         keys.append(body.split(":", 1)[0] + ":")
     if " " in body:
-        keys.append(body.split(" ", 1)[0])
+        sp = body.split(" ", 1)[0]
+        if sp not in keys:
+            keys.append(sp)
     keys.append("")
     for key in keys:
         for _, _, pat, fn in buckets.get(key, ()):
