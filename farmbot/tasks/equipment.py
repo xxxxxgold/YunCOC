@@ -31,7 +31,7 @@ import cv2
 import numpy as np
 
 from farmbot.game import Game, T
-from farmbot.tasks.build_list import (HOME, LIST_PAGE, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_X, SLOW_SWIPE_MS,
+from farmbot.tasks.build_list import (HOME, LIST_PAGE, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_X, LIST_TOP, SLOW_SWIPE_MS,
                                       BuildList, _list_top, asks_for_gems, close_windows, green_confirm,
                                       list_ends_here, list_shown, list_still, open_tab, tab_open, to_top)
 
@@ -239,7 +239,7 @@ def _scroll(game: Game) -> bool:
     """One page down the list; False if it didn't move (the end) or the list closed."""
     w, h = game.size
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
-    before = game.refresh().copy()
+    before = (game.screen if getattr(game, "screen", None) is not None else game.refresh()).copy()
     game.swipe(x, y, x, y - LIST_PAGE, duration_ms=SLOW_SWIPE_MS)
     game.wait(SCROLL_WAIT)
     after = game.refresh()
@@ -269,10 +269,11 @@ def _upgrade(game: Game, name: str, y: int, lst: BuildList) -> str:
     """Tap the row named ``name`` (its name at height ``y``) and pay its
     window's green Confirm. "upgraded", or why not: "short" (not enough
     ore), "max" (no Confirm: as high as it goes for now), "gems", "failed"."""
-    game.refresh()
+    if getattr(game, "screen", None) is None:
+        game.refresh()
     top = _list_top(game)
     list_close = game.find(T.CLOSE, region=top) if top is not None else game.find(T.CLOSE)
-    list_y = list_close.y if list_close else 0
+    list_y = list_close.y if list_close else LIST_TOP
     w, _ = game.size
     confirm, title = None, None
     opened = False

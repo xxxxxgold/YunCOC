@@ -137,8 +137,13 @@ def name_card(card: np.ndarray, pictures: list[tuple[str, np.ndarray]]) -> str |
     or None if none looks enough alike."""
     art = cv2.cvtColor(_art(card), cv2.COLOR_BGR2GRAY)
     best, best_score = None, SAME_UNIT
+    resized: dict[tuple[int, int], np.ndarray] = {}
     for name, picture in pictures:
-        sized = cv2.resize(art, (picture.shape[1], picture.shape[0]))
+        size = (picture.shape[1], picture.shape[0])
+        sized = resized.get(size)
+        if sized is None:
+            sized = cv2.resize(art, size)
+            resized[size] = sized
         score = float(cv2.matchTemplate(sized, picture, cv2.TM_CCOEFF_NORMED)[0, 0])
         if score > best_score:
             best, best_score = name, score
@@ -690,28 +695,39 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
 
     screen = game.screen if game.screen is not None else game.refresh()
     dy = _title_on(game, screen, win)
+    first_cards: tuple[object, int, list[Card]] | None = None
     if dy is not None and to_end:
         # Straight to the row's end, unless what's wanted is in colour
         # where the window opens (a request that names it may put it first).
         here = read_cards(screen, rows, pictures, dy, win)
         if not any(c.available and c.name in main for c in here):
             screen = _flick_along(game, rows, dy, win=win)
-    elif dy is not None and not any(c.available for c in read_cards(screen, rows, pictures, dy, win)):
-        # Nothing in colour where the window opens, the cheapest units
-        # included: this kind's room is full (or there's no elixir).
-        # Paging on would find only grey cards.
-        if main or fill:
-            kind = "spell" if rows == SPELL_ROWS else "troop"
-            log.info("No %s can be given: every card is greyed out (%s)", kind,
-                     f"the request asks for no {kind}s" if asked
-                     else "the request has no room left for them, or there isn't the elixir")
-        return 0
+        else:
+            first_cards = (screen, dy, here)
+    elif dy is not None:
+        here = read_cards(screen, rows, pictures, dy, win)
+        if not any(c.available for c in here):
+            # Nothing in colour where the window opens, the cheapest units
+            # included: this kind's room is full (or there's no elixir).
+            # Paging on would find only grey cards.
+            if main or fill:
+                kind = "spell" if rows == SPELL_ROWS else "troop"
+                log.info("No %s can be given: every card is greyed out (%s)", kind,
+                         f"the request asks for no {kind}s" if asked
+                         else "the request has no room left for them, or there isn't the elixir")
+            return 0
+        first_cards = (screen, dy, here)
     while given < limit:
         screen = _uncovered(game, screen, win)
         dy = _title_on(game, screen, win)
         if dy is None:
             break  # the window closed: the request is full
-        cards = read_cards(screen, rows, pictures, dy, win)
+        if first_cards is not None and first_cards[0] is screen and first_cards[1] == dy:
+            cards = first_cards[2]
+            first_cards = None
+        else:
+            first_cards = None
+            cards = read_cards(screen, rows, pictures, dy, win)
         seen.update(c.name for c in cards)
         coloured.update(c.name for c in cards if c.available)
         card = choose(cards, wanted(), fill)
@@ -756,8 +772,8 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             after = _uncovered(game, after, win)
             now_dy = _title_on(game, after, win)
             if now_dy is None:
-                # It closed: the request filled (this tap may have been the last).
-                return given + 1 if went_through(screen, after, dy, win) else given
+                # It closed: the request filled (this tap was the last, or another clanmate closed it).
+                return given + 1
             landed = went_through(screen, after, dy, win, now_dy)
             if now_dy != dy and not landed:
                 # It moved (its request did, with a new message): read again

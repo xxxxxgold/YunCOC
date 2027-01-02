@@ -153,8 +153,9 @@ def _poll(game: Game, name: str, polls: int, region: Rect | None = None, gone: b
     return False if gone else None
 
 
-def _window_shows(game: Game) -> bool:
-    game.refresh()
+def _window_shows(game: Game, *, refresh: bool = True) -> bool:
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     return game.find(T.CASTLE_ROW) is not None
 
 
@@ -182,7 +183,7 @@ def _empty_row(game: Game, row: str, label: Rect, band: Rect, holds: bool) -> No
     """The row emptied with its bin (on its label's line, over the row's
     cards: never the Clan Castle's, under the army) and Okay. ``holds``:
     the row was read holding units (no bin then is a failure)."""
-    if not _window_shows(game):
+    if not _window_shows(game, refresh=False):
         raise BuildError("the army window isn't showing (not tapping)")
     top = max(0, int(label.y - BIN_LINE * label.h))
     found = game.find(T.ARMY_BIN, region=Rect(band.x, top, band.w, label.y + label.h - top + int(BIN_LINE * label.h)))
@@ -251,11 +252,11 @@ def _moved(before: np.ndarray, after: np.ndarray, panel: Rect) -> bool:
     return A._moved(before, after, panel)
 
 
-def _picker_shows(game: Game, panel: Rect, below: int) -> None:
+def _picker_shows(game: Game, panel: Rect, below: int, *, refresh: bool = True) -> None:
     """Raises BuildError unless the picker is still open where it opened:
     the army window's Clan Castle row hidden, the picker's dark panel there
     (a picker that closed leaves the Clan Castle row under its cards' place)."""
-    screen = game.refresh()
+    screen = game.refresh() if (refresh or getattr(game, "screen", None) is None) else game.screen
     shown = _panel(screen, below)
     if shown is None or not _overlap(shown, panel):
         raise BuildError("the picker isn't open any more (not tapping)")
@@ -269,7 +270,7 @@ def _picker_shows(game: Game, panel: Rect, below: int) -> None:
 
 
 def _swipe_picker(game: Game, panel: Rect, below: int, cards: list[_Card], towards_end: bool) -> None:
-    _picker_shows(game, panel, below)
+    _picker_shows(game, panel, below, refresh=False)
     y = cards[0].rect.y + cards[0].rect.h // 2 if cards else panel.y + panel.h // 2
     right = panel.x + int(panel.w * (0.5 + PICKER_SHARE / 2))
     left = panel.x + int(panel.w * (0.5 - PICKER_SHARE / 2))
@@ -327,7 +328,7 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
     count, the picker closed again by the window's X. A unit whose card is
     grey (locked, not boosted, or no room) or isn't in the picker is left
     out and noted in ``skipped`` (with none given, it fails the build)."""
-    if not _window_shows(game):
+    if not _window_shows(game, refresh=False):
         raise BuildError("the army window isn't showing (not tapping)")
     game.tap(band.x + band.w // 2, band.y + band.h // 2)
     game.screen = None

@@ -50,7 +50,12 @@ def test_builder_upgrade_walls_propagates_game_not_installed_and_no_refresh_dese
     closed: list[int] = []
     deselect_calls: list[bool] = []
 
-    class _Game:
+    from farmbot.game import Game
+
+    class _Game(Game):
+        def __init__(self):
+            pass
+
         def has(self, _):
             return True
 
@@ -273,8 +278,21 @@ def test_go_to_builder_base_skips_zoom_out_when_home_boat_already_clear(monkeypa
     assert builder.go_to_builder_base(_SailGame()) is True
     assert zooms == [] and taps == [(341, 699)]
 
-    # When the event bar is open, go_to_builder_base must fall back to zoom_out + _home_boat (folding it first).
+    # When the event bar is open, go_to_builder_base folds it first and STILL skips zoom_out when the boat is clear.
     event_bar[0] = True
     taps.clear()
     assert builder.go_to_builder_base(_SailGame()) is True
-    assert len(zooms) == 1 and taps == [(341, 699)] and event_bar[0] is False
+    assert zooms == [] and taps == [(341, 699)] and event_bar[0] is False
+
+    # When the boat is behind the Battle button, go_to_builder_base falls back to zoom_out + _home_boat.
+    behind = [True]
+    monkeypatch.setattr(builder, "_behind_battle", lambda g, pt: behind[0])
+
+    class _BlockedSailGame(_SailGame):
+        def zoom_out(self):
+            zooms.append(1)
+            behind[0] = False
+
+    taps.clear()
+    assert builder.go_to_builder_base(_BlockedSailGame()) is True
+    assert len(zooms) == 1 and taps == [(341, 699)]

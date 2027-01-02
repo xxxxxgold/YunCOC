@@ -428,7 +428,8 @@ class VillageMixin:
                     kinds = tuple(k for k in kinds if k not in full)
                 if kinds == ("ice",):
                     # Seasonal ice-cube event only: check the current view before spending ~5s zooming out.
-                    screen = self._idle_refresh()
+                    idle = getattr(self, "_idle_refresh", None)
+                    screen = idle() if callable(idle) else self.game.refresh()
                     if screen is not None and getattr(screen, "ndim", 0) >= 2:
                         from farmbot import bubbles
 
@@ -464,7 +465,8 @@ class VillageMixin:
         if not self.config.bot.use_snacks:
             return
         game = self.game
-        self._idle_refresh()
+        idle = getattr(self, "_idle_refresh", None)
+        idle() if callable(idle) else game.refresh()
         box = snacks._box(game)
         number = snacks.badge(game, box) if box is not None else None
         if number is None:
@@ -493,7 +495,8 @@ class VillageMixin:
         for attempt in range(SHOP_GIFTS):
             self.checkpoint()
             if attempt == 0:
-                self._idle_refresh()
+                idle = getattr(self, "_idle_refresh", None)
+                idle() if callable(idle) else self.game.refresh()
             else:
                 self.game.refresh()
             if not shop.waiting(self.game):
@@ -556,7 +559,8 @@ class VillageMixin:
         self._craft_after = now + craft.LOOK_EVERY
         if getattr(self, "_zoom_due", False):
             # Peek before spending ~5s zooming out a full-storage village when the Craft Event isn't on.
-            self._idle_refresh()
+            idle = getattr(self, "_idle_refresh", None)
+            idle() if callable(idle) else self.game.refresh()
             if craft.station(self.game) is None:
                 return
         self._idle_home = None

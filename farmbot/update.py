@@ -264,8 +264,10 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
                 updates["latest"] = asdict(_release(json.loads(body), repo))
             except (ValueError, TypeError, AttributeError) as exc:
                 log.debug("Odd answer from GitHub: %s", exc)
-            updates["etag"] = _header(answer, "ETag")
-            updates["checked"] = t
+                note = "GitHub didn't answer properly. Try again later."
+            else:
+                updates["etag"] = _header(answer, "ETag")
+                updates["checked"] = t
         elif status == 304:  # nothing new, and free
             updates["checked"] = t
         elif status in (403, 429):
@@ -349,10 +351,16 @@ def _download(url: str, size: int, sha256: str, path: Path, progress, cancel, op
         except (OSError, urllib.error.URLError) as exc:  # a dropped connection: carry on from where it stopped
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 416:
                 part.unlink(missing_ok=True)
-            if attempt == 3 or (cancel and cancel.is_set()):
+            if cancel and cancel.is_set():
+                raise UpdateError("Download cancelled.") from exc
+            if attempt == 3:
                 raise UpdateError(f"The download kept failing ({exc}). Try again later.") from exc
             log.info("Update download interrupted (%s): resuming", exc)
-            time.sleep(2 * (attempt + 1))
+            delay = 2 * (attempt + 1)
+            if cancel is not None:
+                cancel.wait(delay)
+            else:
+                time.sleep(delay)
     if cancel and cancel.is_set():
         raise UpdateError("Download cancelled.")
     if not _matches(part, size, sha256):
@@ -638,7 +646,8 @@ try {
     if (Test-Path $pictures) {
         $dstTpl = Join-Path $App "templates"
         if (Test-Path $dstTpl) {
-            Retry { Copy-Item $dstTpl (Join-Path $old "templates") -Recurse -Force }
+            $oldTpl = Join-Path $old "templates"
+            Retry { if (Test-Path $oldTpl) { Remove-Item $oldTpl -Recurse -Force }; Copy-Item $dstTpl $oldTpl -Recurse -Force }
             $tplBackedUp = $true
         } else {
             New-Item -ItemType Directory $dstTpl | Out-Null

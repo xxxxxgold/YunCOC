@@ -984,6 +984,8 @@ class Commander:
             self.placed_at[card] = now
         ended = False
         try:
+            if self.game.screen is None:
+                self.game.refresh()
             self.names = self._hero_names()
             # (the battle code tells few troops apart: with every picture, the tanks are known as the plan knew them)
             field_.found = {**tell_troops(self.game.vision.library, self.game.screen, field_.troops), **field_.found}
@@ -1605,7 +1607,7 @@ def _begin(game, cfg, mode, how, edges, center, started) -> Commander | None:
         head.read = attack.read_army_and_base(game, cfg)
     from farmbot.attackparts.bar import _bar_cards as _real_bar_cards
     cards = (attack._bar_cards(game, cfg, refresh=False)
-             if head.read is not None and attack._bar_cards is _real_bar_cards
+             if game.screen is not None and attack._bar_cards is _real_bar_cards
              else attack._bar_cards(game, cfg))
     screen = game.screen
     counts = {c: attack.read_count(game, c, cfg) for c in cards if c.kind in ("troop", "spell")}
@@ -1814,6 +1816,8 @@ def finish(game: Game, cfg: Config, mode: str, head: Commander | None, before: A
             star_plan["commander"] = vars(head.plan)
         found = getattr(game, "last_result", None)
         found = None if found is before else found
+        width = (screen.shape[1] if screen is not None
+                 else (game.screen.shape[1] if getattr(game, "screen", None) is not None else 0))
         write(cfg, {
             "what": "result", "battle": getattr(game, "commander_battle", ""), "mode": mode,
             "town_hall": getattr(game, "town_hall", None), "army": vars(army),
@@ -1821,7 +1825,7 @@ def finish(game: Game, cfg: Config, mode: str, head: Commander | None, before: A
             "done": head.done if head else [],
             "settings": {k: getattr((head.cfg if head else cfg).attack, k) for k in FOUGHT_WITH},
             "push": star_plan.get("push") or [], "base": {
-                "footprint": starlog.footprint(getattr(game, "deploy_outline", None) or [], game.size[0]),
+                "footprint": starlog.footprint(getattr(game, "deploy_outline", None) or [], width),
                 "origins": dict(getattr(game, "deploy_origins", None) or {})},
             "stars": found.stars if found else None, "damage": found.damage if found else None,
             "loot_taken": None if taken is None else round(taken, 3)})

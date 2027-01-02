@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **出航先折活动栏免缩屏、捐兵模板缩放与多任务热路径去冗余截屏提速**：
+  - `tasks/builder.py` 的 `go_to_builder_base()` 改为先在当前帧直接折叠展开的左下角活动栏（`fold_event_bar(refresh=False)`），再复用同帧定位 `T.BB_HOME_BOAT`/标记船，活动栏覆盖但画面已缩出时亦可直接跳过约 `5.5s` 的冗余 `zoom_out()`。
+  - `tasks/donate.py` 在 `name_card()` 中按模板尺寸缓存缩放图消除每卡 ~60 次重复 `cv2.resize`，在 `_give()` 中复用首屏已读 `read_cards()` 结果；`commander.py` 的 `_begin()` 在打鱼模式下只要当前帧有效即复用 `attack._bar_cards(refresh=False)`；`tasks/{army,army_build,equipment,helpers,shop,switch_account}.py` 消除多处无操作后的冗余 `game.refresh()`（真机第 28 轮已实测命中的帮手关窗帧等）。
 - **夜世界出航前免冗余缩屏与事件栏复用提速**：
   - `tasks/builder.py` 的 `go_to_builder_base()` 在 `in_builder_base()` 同帧已无事件栏遮挡且检测到未被对战按钮遮挡的 `T.BB_HOME_BOAT`/标记船时，直接点击出航并跳过 `game.zoom_out()`（~5.6s）与后续重检；`_home_boat()` 与 `tasks/village.py` 的 `fold_event_bar()` 补齐 `refresh: bool = True` 复用开关，消除未收起事件栏时的二次冗余截屏。
 - **建筑列表筛选预取、最贵可买复用、降序定位早停与战宠/哥布林热路径提速**：
@@ -111,6 +114,12 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **配兵方案/指挥官/超级兵/OCR 裁剪/自动更新与录制器并发缺陷修复**：
+  - `tasks/recipes.py` 将 `_open_tab()` 中的 `game.refresh()` 移出 `except Exception` 避免吞没 `Stopped`/`GameNotInFront`/`DeviceError`/`GameNotInstalled` 并导致 `finally` 在停机或切后台状态下误点关闭（`use_recipe` 与 `read_recipes` 同步补齐 `GameNotInstalled` 透传），并修复 `_x_peaks()` 在负坐标区域裁切后的偏移映射（改用钳位后的 `(x0, y0)`）。
+  - `commander.py` 在 `Commander.command()` 入口对 `game.screen is None` 补齐刷新防止前置清边/闪震置空帧导致指挥官直接异常退出；在 `finish()` 中直接从已有帧读取宽度，避免战后写日志期间触发意外的实机 ADB 截屏与异常吞没。
+  - `text.py` 的 `crop()` 钳位右/下边界 `x1 >= x0` / `y1 >= y0`，根治负坐标越界触发 NumPy 负切片回绕整屏的问题；`tasks/super_troops.py` 向 `_close()` 透传暗油按钮纵坐标（缺失时全窗口区间扫描宝石）防止漏关 920p 上半区宝石弹窗；`tasks/equipment.py` 的 `_upgrade()` 在顶栏 `T.CLOSE` 漏检时兜底 `LIST_TOP` 防止误关建筑列表；`tasks/donate.py` 在捐兵弹窗关闭时移除对部落聊天背景的无效 `went_through()` 跨屏比对。
+  - `update.py` 修复 HTTP 200 畸形响应仍持久化 `checked`/`etag` 导致 1 小时不重试的缺陷、修复下载重试等待忽略 `cancel` 信号并将取消误报为失败的问题，以及修复更新安装脚本 `INSTALLER` 重试备份 `templates` 时嵌套生成 `old\templates\templates` 破坏回滚的问题。
+  - `trace.py` 在 `_state_lock` 下原子同步 `trigger_snapshot()` 与 `close()` 的入队顺序（消除关闭竞态导致快照阻塞 8 秒），并将 `_ACTIVE_DIRS` 移除时机延至后台线程 `_handle_stop()` 的 `finally` 块中，防止未渲染完的会话被其他实例清理删目录。
 - **建筑列表筛选顺序与假空缓存、列表交接校验、低价复查回顶及卸载异常保护修复**：
   - `tasks/build_list.py` 将 `_set_filter()` 改为先全量关闭各组无关已亮按钮再校验并点亮目标按钮（杜绝残留英雄筛选将金币/圣水按钮置灰并错误污染 `empty_filters` 1 小时），且不再因排序按钮置灰污染资源/类型空列表缓存；`upgrade_row()` 在 `list_close` 漏检时将 `list_y` 兜底为 `LIST_TOP` 避免 `close_windows()` 误关建筑列表本身；`_still()` 对越界/空区域安全钳位并即时返回，防止 `nan < LIST_STILL` 空转；`upgradable_names()` 补齐 `GameNotInstalled` 中止透传。
   - `tasks/upgrade.py` 在 `_may_afford()` 切到 `SORT_COST_MIN` 后调用 `from_top(game)` 回顶再检查首行可买性，避免列表停在中段时误判买不起低价升级；`upgrade()` 在向刷墙交接列表（`hand_over`）前实际校验 `list_shown()` 并在关闭时尝试重开（失败则拒绝交接）；`upgrade()` 与 `upgrade_builder_base()` 补齐 `GameNotInstalled` 中止透传；`botparts/accounts.py` 在切换账号时同步清空 `sort_pages` 与 `survey_failed` 缓存。

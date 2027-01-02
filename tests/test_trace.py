@@ -428,8 +428,8 @@ def test_battle_plan_recording_summary_and_tactical_overlay(tmp_path):
 def test_real_attack_engine_records_battle_plan_and_overlays(tmp_path, template_root, monkeypatch):
     import random
     from farmbot.tasks import attack
-    from tests.conftest import FakeClock, FakeDevice
-    from tests.test_plan import CountingBattle, base_screen, battle_on
+    from conftest import FakeClock, FakeDevice
+    from test_plan import CountingBattle, base_screen, battle_on
 
     cfg = Config()
     cfg.trace.mode = "full"

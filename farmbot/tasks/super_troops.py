@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 
 from farmbot.game import Game, T
-from farmbot.tasks.build_list import asks_for_gems
+from farmbot.tasks.build_list import asks_for_gems, shows_gems
 
 log = logging.getLogger(__name__)
 
@@ -47,43 +47,54 @@ def activate_super_troops(game: Game, dark: int | None) -> int:
         if not game.wait_for(T.SUPER_BOOST_TITLE, timeout=BOOST_TIMEOUT):
             log.info("Super troops: the Boost window didn't open")
             break
-        if not _pay(game):
-            _close(game)
+        ok, pay_y = _pay(game)
+        if not ok:
+            _close(game, pay_y)
             break
         dark -= BOOST_PRICE
         done += 1
     return done
 
 
-def _pay(game: Game) -> bool:
-    """Press the Boost window's dark elixir button. True if it boosted."""
+def _pay(game: Game) -> tuple[bool, int | None]:
+    """Press the Boost window's dark elixir button. ``(boosted, pay_y)``."""
     game.wait(GROW_WAIT)
     game.refresh()
     pay = game.find(T.SUPER_BOOST_DARK)
     if pay is None:
         log.info("Super troops: no dark elixir button in the Boost window")
-        return False
+        return False, None
     if asks_for_gems(game, pay.y):
         log.warning("Super troops: the boost asks for gems; leaving it alone")
-        return False
+        return False, pay.y
     game.tap_match(pay)
     game.wait(PAY_WAIT)
     game.refresh()
     if game.find(T.SUPER_BOOST_TITLE) is not None or asks_for_gems(game, pay.y):
         # Still open, or offering gems for missing dark elixir: never paid.
         log.warning("Super troops: the boost didn't go through")
-        return False
+        return False, pay.y
     log.info("Boosted a super troop for %s dark elixir", f"{BOOST_PRICE:,}")
-    return True
+    return True, pay.y
 
 
-def _close(game: Game) -> None:
+def _shows_gem_offer(game: Game, pay_y: int | None) -> bool:
+    if not game.has(T.GEM) or game.screen is None:
+        return False
+    if pay_y is not None:
+        return asks_for_gems(game, pay_y)
+    # No dark button was located: scan below the top resource bar down to the bottom.
+    gems = game.vision.library.get(T.GEM)
+    return bool(gems) and shows_gems(game.screen, 120, game.screen.shape[0], gems[0][1])
+
+
+def _close(game: Game, pay_y: int | None = None) -> None:
     """Close what the boost left open (the Boost window, or a gem offer),
     leaving the army screen."""
-    for _ in range(2):
-        game.refresh()
-        if game.find(T.SUPER_BOOST_TITLE) is None and not (
-                game.has(T.GEM) and asks_for_gems(game, game.screen.shape[0] - 80)):
+    for i in range(2):
+        if i or game.screen is None:
+            game.refresh()
+        if game.find(T.SUPER_BOOST_TITLE) is None and not _shows_gem_offer(game, pay_y):
             return
         close = game.find_all(T.CLOSE)
         if not close:

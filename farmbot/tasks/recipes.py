@@ -179,7 +179,7 @@ def use_recipe(game: Game, name: str, using: Callable[[list], None] | None = Non
     with My Army as it is, right before Use replaces it (not if it can't be
     read: the recipe is used all the same). True once Use was pressed; False if no recipe of that name shows (none is used);
     None if it couldn't be done (the window didn't open, no OCR)."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import clan
 
@@ -212,7 +212,7 @@ def use_recipe(game: Game, name: str, using: Callable[[list], None] | None = Non
         log.warning("Army: no saved recipe called \"%s\" (Battle, Edit Army, Saved Recipes): the army is left "
                     "as it is", name)
         return False
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -237,10 +237,13 @@ def _army_now(game: Game) -> list | None:
 def _open_tab(game: Game) -> bool:
     """The army window's Saved Recipes tab tapped. False if it doesn't show
     (or the screen's words can't be read)."""
+    from farmbot import wordbuttons
+
     tab = None
     for _ in range(TAB_READS):
+        screen = game.refresh()
         try:
-            tab = _tab(_read(game))
+            tab = _tab(wordbuttons.read(screen))
         except Exception as exc:  # (no OCR on this Windows)
             log.warning("Army recipe: the screen's words can't be read here (%s)", exc)
             return False
@@ -487,7 +490,7 @@ def _x_peaks(screen: np.ndarray, band: Rect, vision) -> list[tuple[int, int]]:
     if not peaks:
         return []
     top = peaks[0][1]  # (the best one's row: the cards' top row)
-    row = sorted((band.x + x, band.y + y) for x, y in peaks if abs(y - top) <= GLYPH_SLACK + 1)
+    row = sorted((x0 + x, y0 + y) for x, y in peaks if abs(y - top) <= GLYPH_SLACK + 1)
     low, high = (CARD_PITCH - PITCH_SLACK) * FONT_CARD, (CARD_PITCH + PITCH_SLACK) * FONT_CARD
     chain = [row[0]]
     for x, y in row[1:]:
@@ -769,7 +772,7 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
     is (its name, None, True). None if the
     window or the tab didn't open, the list didn't end, or names showed
     but no panel ever did. The army window is closed after."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import army as A
     from farmbot.tasks import clan
@@ -816,7 +819,7 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
             _scroll(game, lines)
         log.warning("Saved recipes: the list didn't end after %d scrolls: not read", LIST_SCROLLS)
         return None
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:

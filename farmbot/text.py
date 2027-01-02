@@ -62,7 +62,8 @@ def crop(screen: np.ndarray, region: Rect) -> np.ndarray:
     """The part of ``screen`` inside ``region``, cut to the screen's edges."""
     h, w = screen.shape[:2]
     x0, y0 = max(region.x, 0), max(region.y, 0)
-    return screen[y0:min(region.y + region.h, h), x0:min(region.x + region.w, w)]
+    x1, y1 = max(min(region.x + region.w, w), x0), max(min(region.y + region.h, h), y0)
+    return screen[y0:y1, x0:x1]
 
 
 def segment(screen: np.ndarray, region: Rect, style: TextStyle = TextStyle()) -> list[np.ndarray]:

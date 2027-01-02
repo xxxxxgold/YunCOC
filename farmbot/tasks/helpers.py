@@ -108,23 +108,29 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE, *, refresh: bool = Tr
         return False
     done = False
     aborted = False
+    fresh = True
     try:
         rows = game.find_all(T.HELPER_ASSIGN)
         if not rows:
             log.info("%s: idle, but nothing under way to put him on", helper.name)
             return False
+        fresh = False
         game.tap_match(min(rows, key=lambda m: m.y))  # the top row: the most time left
         confirm = game.wait_for(T.HELPER_CONFIRM, WINDOW_TIMEOUT)
+        fresh = True
         if confirm is None:
             log.info("%s: the assign window didn't open", helper.name)
             return False
         box = game.find(T.HELPER_KEEP)
         if box is not None:  # (unticked: ticked, so he stays on it each time he's ready)
+            fresh = False
             game.tap_match(box)
             game.wait(TICK_WAIT)
+        fresh = False
         game.tap_match(confirm)
         game.wait(CONFIRM_WAIT)
         game.refresh()
+        fresh = True
         done = game.find(T.HELPER_CONFIRM) is None and idle_bubble(game, helper) is None
         if done:
             log.info("%s: put on what's under way with the most time left", helper.name)
@@ -138,8 +144,9 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE, *, refresh: bool = Tr
         stop = getattr(game, "stop_event", None)
         if not aborted and not (stop is not None and stop.is_set()):
             close_reg = _window_close_region(game)
-            for _ in range(2):  # his window (and the confirm one, if it stayed): not the list
-                game.refresh()
+            for i in range(2):  # his window (and the confirm one, if it stayed): not the list
+                if i or not fresh or getattr(game, "screen", None) is None:
+                    game.refresh()
                 if not game.click(T.CLOSE, region=close_reg):
                     break
                 game.wait(CLOSE_WAIT)

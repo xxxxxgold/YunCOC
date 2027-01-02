@@ -161,9 +161,12 @@ def go_to_builder_base(game: Game) -> bool:
     mem.on_second = False  # the boat lands on the first base
     boat = None
     if (_home_boat is _REAL_HOME_BOAT and _find_scaled is _REAL_FIND_SCALED
-            and getattr(game, "screen", None) is not None
-            and not (game.has(T.CAPITAL_COLLAPSE) and game.find(T.CAPITAL_COLLAPSE))):
-        cand = _find_scaled(game, T.BB_HOME_BOAT, refresh=False) or _marked_boat(game, refresh=False)
+            and getattr(game, "screen", None) is not None):
+        folded = (village.fold_event_bar(game, refresh=False)
+                  if village.fold_event_bar is _REAL_FOLD_EVENT_BAR else village.fold_event_bar(game))
+        if folded:
+            log.info("Folded the event bar: it can cover the boat")
+        cand = _find_scaled(game, T.BB_HOME_BOAT, refresh=folded) or _marked_boat(game, refresh=False)
         if cand is not None and not _behind_battle(game, cand):
             boat = cand
     if boat is None:
@@ -694,7 +697,10 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
         return 0
     if free_builders(game) == 0:
         log.info("Builder walls: no free builder")
-        if not last and game.deselect(refresh=False):
+        deselected = (game.deselect(refresh=False)
+                      if isinstance(game, Game) and "deselect" not in game.__dict__
+                      else game.deselect())
+        if not last and deselected:
             game.zoom_out()
         return 0
     # Not dropped or zoomed out first: the Build list (opened for each

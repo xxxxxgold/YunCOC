@@ -825,7 +825,10 @@ class TraceRecorder:
             })
         done = threading.Event()
         box: list[Path | None] = [None]
-        self._queue.put(("dump", reason, detail, done, box))
+        with self._state_lock:
+            if self._closed:
+                return self.last_dump or self.session_dir
+            self._queue.put(("dump", reason, detail, done, box))
         if wait:
             done.wait(timeout=8.0)
             return box[0]
@@ -837,16 +840,16 @@ class TraceRecorder:
             if self._closed:
                 return self.last_dump or self.session_dir
             self._closed = True
+            self._queue.put(("stop",))
         try:
             if self._log_handler is not None:
                 logging.getLogger().removeHandler(self._log_handler)
         except Exception:  # noqa: BLE001
             pass
         _disable_debug_capture()
-        self._queue.put(("stop",))
         if self._worker.is_alive():
             self._worker.join(timeout=10.0)
-        if self.session_dir is not None:
+        if self.session_dir is not None and not self._worker.is_alive():
             with _ACTIVE_DIRS_LOCK:
                 _ACTIVE_DIRS.discard(self.session_dir.resolve())
         return self.last_dump or self.session_dir
@@ -991,22 +994,26 @@ class TraceRecorder:
 
     def _handle_stop(self) -> None:
         if self.mode == "full" and self.session_dir is not None:
-            if self._jsonl_file is not None:
-                try:
-                    self._jsonl_file.flush()
-                    self._jsonl_file.close()
-                finally:
-                    self._jsonl_file = None
-            self._write_meta(self.session_dir, trigger="session_end")
-            write_summary(self.session_dir)
-            if self.cfg.annotate_on_close:
-                try:
-                    from farmbot import trace_report
+            try:
+                if self._jsonl_file is not None:
+                    try:
+                        self._jsonl_file.flush()
+                        self._jsonl_file.close()
+                    finally:
+                        self._jsonl_file = None
+                self._write_meta(self.session_dir, trigger="session_end")
+                write_summary(self.session_dir)
+                if self.cfg.annotate_on_close:
+                    try:
+                        from farmbot import trace_report
 
-                    trace_report.render_session(self.session_dir)
-                except Exception:  # noqa: BLE001
-                    pass
-            prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(self.session_dir,))
+                        trace_report.render_session(self.session_dir)
+                    except Exception:  # noqa: BLE001
+                        pass
+                prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(self.session_dir,))
+            finally:
+                with _ACTIVE_DIRS_LOCK:
+                    _ACTIVE_DIRS.discard(self.session_dir.resolve())
 
     def _write_meta(self, target: Path, *, trigger: str, detail: str = "",
                     frames_in_bundle: int | None = None) -> None:

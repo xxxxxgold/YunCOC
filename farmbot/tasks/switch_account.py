@@ -286,10 +286,17 @@ def _list_open(game: Game) -> bool:
 
 def close_list(game: Game) -> None:
     """The list's X, then the profile window's."""
-    game.refresh()
-    if game.click(T.SWITCH_CLOSE):
+    from farmbot.villageparts.popups import close_all_windows as _real_close_all
+
+    if getattr(game, "screen", None) is None:
+        game.refresh()
+    clicked = bool(game.click(T.SWITCH_CLOSE))
+    if clicked:
         game.wait(CLOSE_WAIT)
-    close_all_windows(game)
+    if close_all_windows is _real_close_all:
+        close_all_windows(game, refresh=clicked)
+    else:
+        close_all_windows(game)
 
 
 def read_list(game: Game) -> list[Card] | None:

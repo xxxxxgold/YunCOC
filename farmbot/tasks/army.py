@@ -958,7 +958,7 @@ def read_army(game: Game, heroes: bool = True,
         log.info("My Army: %s", army)
         return army, space
     labels = {row: (rect, room) for row, (rect, _, room) in read.items() if row != "hero"}
-    screen = game.refresh()
+    screen = game.screen if getattr(game, "screen", None) is not None else game.refresh()
     troop = labels["troop"][0]
     columns = _hero_columns(screen, troop)
     if "hero" in read:
