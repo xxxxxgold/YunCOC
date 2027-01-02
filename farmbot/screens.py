@@ -47,9 +47,9 @@ POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAI
 # and Map under a raid's result.
 CAPITAL_EXITS = (T.CAPITAL_RETURN_HOME, T.CAPITAL_LEAVE_RAID, T.CAPITAL_RESULT_MAP)
 
-# What covers a village, looked for first: anything over the village wins. (Not the chest's "Tap!" and the
-# card's swords: chest_room looks for them in their own small areas, which a look here doesn't save.)
-COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.PICK_REWARD, T.EVENT_CHEST, T.CHEST_SKIP,
+# What covers a village, looked for first: anything over the village wins. (The chest's Skip, "Tap!" and
+# card swords are prefetched in their own small regions below so chest_room hits the cache directly.)
+COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.PICK_REWARD, T.EVENT_CHEST,
           T.RETURN_HOME, T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
 
 
@@ -77,7 +77,17 @@ def _identify(game: Game, refresh: bool) -> Screen:
     if refresh:
         game.refresh()
     # Every picture of a step looked for at once (the same answers, sooner).
-    game.prefetch([(name, None) for name in COVERS])
+    from farmbot.geometry import Rect
+
+    looks: list[tuple[str, Rect | None]] = [(name, None) for name in COVERS]
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        looks.append((T.CHEST_SKIP, Rect(int(w * village.SKIP_AREA[0]), int(h * village.SKIP_AREA[1]),
+                                         w - int(w * village.SKIP_AREA[0]), h - int(h * village.SKIP_AREA[1]))))
+        looks.append((T.CHEST_TAP, Rect(int(w * village.TAP_AREA[0]), int(h * village.TAP_AREA[1]),
+                                        int(w * village.TAP_AREA[2]), int(h * village.TAP_AREA[3]))))
+    game.prefetch(looks)
     if _seen(game, T.MAINTENANCE):  # over everything
         return Screen.MAINTENANCE
     if _seen(game, T.RATE_TITLE):  # Google Play's, over the game

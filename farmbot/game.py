@@ -964,7 +964,9 @@ class Game:
             self.swipe(cx - dx // 2, cy - dy // 2, cx + dx - dx // 2, cy + dy - dy // 2, RECENTRE_DRAG_MS)
             self.wait(RECENTRE_SETTLE, exact=True)
         if first is not None:
-            # Still all the way out, only moved: the next zoom-out needn't pinch.
+            # Still all the way out, only moved: wait for swipe inertia to settle so the kept
+            # reference frame isn't caught mid-coast (which would make the next zoom-out pinch again).
+            self.wait(RECENTRE_SETTLE, exact=True)
             self._zoomed_view = self.refresh().copy()
         return first
 

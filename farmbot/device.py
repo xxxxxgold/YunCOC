@@ -196,6 +196,7 @@ class AdbDevice:
         self._fast_taps = True
         self._dd = True  # dd works in the shell (Android 14's toybox has none: tail and head stand in)
         self._size: tuple[int, int] | None = None  # screen size, from the last screenshot
+        self._pinch_pushed: tuple[tuple[int, int], TouchScreen, int] | None = None  # cached static pinch files on device
         # Shell commands and screenshots go straight to the adb server over
         # its socket: starting adb.exe for each costs ~0.5 s on Windows, more
         # than most commands take. Not with a runner standing in for adb (tests).
@@ -299,6 +300,7 @@ class AdbDevice:
         """``adb connect`` for TCP serials; a no-op for USB serials. With
         ``afresh``, the old connection is dropped first: one adb thinks is
         offline stays so ("already connected") until it's disconnected."""
+        self._pinch_pushed = None
         if ":" in self.serial:
             if afresh:
                 with contextlib.suppress(DeviceError):
@@ -359,6 +361,7 @@ class AdbDevice:
             block = len(frames) // len(points)
             self.push_bytes(frames, DRAG_FILE)
             self.push_bytes(release, RELEASE_FILE)
+            self._pinch_pushed = None  # RELEASE_FILE was overwritten by drag()
             # Writing a frame takes ~50 ms of its own: only a longer step needs a sleep.
             gap = duration_ms / 1000 / (len(points) - 1) - 0.05
             sleep = f"sleep {gap:.2f}; " if gap >= 0.02 else ""
@@ -450,14 +453,23 @@ class AdbDevice:
         w, h = self._size
         # The fingers stop well apart: closing them on one spot reads as a tap
         # and selects whatever building is there.
-        frames, release = pinch_events((w // 2, round(h * 0.45)), w // 3, w // 8, PINCH_STEPS, (w, h), touch)
-        block = len(frames) // (PINCH_STEPS + 1)
-        for name, data in ((PINCH_FILE, frames), (RELEASE_FILE, release)):
-            self.push_bytes(data, name)
+        cached = self._pinch_pushed
+        if cached is not None and cached[0] == (w, h) and cached[1] == touch:
+            block = cached[2]
+        else:
+            frames, release = pinch_events((w // 2, round(h * 0.45)), w // 3, w // 8, PINCH_STEPS, (w, h), touch)
+            block = len(frames) // (PINCH_STEPS + 1)
+            for name, data in ((PINCH_FILE, frames), (RELEASE_FILE, release)):
+                self.push_bytes(data, name)
+            self._pinch_pushed = ((w, h), touch, block)
         play = (f"i=0; while [ $i -le {PINCH_STEPS} ]; do {self._write_block(PINCH_FILE, touch.path, block)}; "
                 f"sleep 0.02; i=$((i+1)); done; "
                 f"cat {RELEASE_FILE} > {touch.path}; sleep 0.3")
-        self.shell("; ".join([play] * times))
+        try:
+            self.shell("; ".join([play] * times))
+        except DeviceError:
+            self._pinch_pushed = None
+            raise
         return True
 
     def _write_taps(self, points: list[tuple[int, int]], touch: TouchScreen, pause: float | list[float]) -> None:

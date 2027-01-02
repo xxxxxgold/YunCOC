@@ -628,8 +628,7 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
         return 0
     if free_builders(game) == 0:
         log.info("Builder walls: no free builder")
-        if not last:
-            game.deselect()
+        if not last and game.deselect():
             game.zoom_out()
         return 0
     # Not dropped or zoomed out first: the Build list (opened for each
