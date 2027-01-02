@@ -109,6 +109,8 @@ class RecoveryMixin:
                 screen = self.game.refresh()
                 self.game.zoom_reference = screen.copy()
         if not (RECENTRE and self._centre_due) or self._centred_in_a_row >= RECENTRE_RETIRE:
+            if screen is not None and (not RECENTRE or self._centred_in_a_row >= RECENTRE_RETIRE):
+                self._home_fresh = False
             return
         self._centre_due = False
         if screen is None:

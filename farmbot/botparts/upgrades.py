@@ -40,17 +40,23 @@ class UpgradesMixin:
         # builder is kept for them); those after get what the walls leave.
         before, after = upgrade.around_walls(cfg.upgrade.order, upgrade.home_kinds(cfg.upgrade), cfg.walls.enabled)
         full: set[str] = set()
+        loot: Loot | None = None
+        equip_ran = False
         if cfg.upgrade.enabled:
             if cfg.upgrade.wake_up or cfg.upgrade.pause_when_idle or cfg.upgrade.fill_then_pause:
                 full = {"gold", "elixir", "dark"}  # tried with the loot held: what it covers starts
             else:
-                full = self.full_storages()
+                if self._storage_sizes("home") or self._upgrade_start_amounts():
+                    loot = self.read_resources()
+                full = self.full_storages(loot=loot)
                 if full and self._recheck_storages("home"):
-                    full = self.full_storages()  # bigger now (a storage built or upgraded): maybe not full
-                full |= self._upgrade_amounts_reached()  # (or holding the amount set to start at)
+                    loot = self.read_resources()
+                    full = self.full_storages(loot=loot)  # bigger now (a storage built or upgraded): maybe not full
+                full |= self._upgrade_amounts_reached(loot=loot)  # (or holding the amount set to start at)
             if not full:
-                self._why_no_upgrades()
+                self._why_no_upgrades(loot=loot)
                 if cfg.upgrade.equipment:  # (ore: not from the storages, so looked at with none full too)
+                    equip_ran = True
                     self.status("Upgrading equipment")
                     self._count_started(upgrade.upgrade(self.game, cfg, self.read_resources, set(),
                                                         locked=self.locked(), kinds=["equipment"]))
@@ -60,7 +66,8 @@ class UpgradesMixin:
         if cfg.walls.enabled:
             self.status("Upgrading walls")
             # (With the list still open, the numbers beside it aren't read: the upgrades say what's left.)
-            walls_full = (self.full_storages(loot=handed.get("loot"))
+            reuse_loot = handed.get("loot") or (loot if not full and not equip_ran else None)
+            walls_full = (self.full_storages(loot=reuse_loot)
                           if cfg.walls.only_when_full or self._saving_for_builder() else None)
             # Walls leave the gold searching needs: spent below it, there'd be no more battles to earn it back.
             search_gold = 0.0 if cfg.search.maintain_only else cfg.search.min_own_gold_share
@@ -541,16 +548,16 @@ class UpgradesMixin:
         starts = {"gold": u.start_gold, "elixir": u.start_elixir, "dark": u.start_dark}
         return {k: v for k, v in starts.items() if v > 0 and not (k == "dark" and "dark" in self.locked())}
 
-    def _upgrade_amounts_reached(self) -> set[str]:
+    def _upgrade_amounts_reached(self, loot: Loot | None = None) -> set[str]:
         """The resources holding at least the amount set for upgrades to
         start at (the storages' sizes needn't be known)."""
         starts = self._upgrade_start_amounts()
         if not starts:
             return set()
-        loot = self.read_resources()
+        loot = loot if loot is not None else self.read_resources()
         return set() if loot is None else {k for k, v in starts.items() if getattr(loot, k) >= v}
 
-    def _why_no_upgrades(self) -> None:
+    def _why_no_upgrades(self, loot: Loot | None = None) -> None:
         """Say why no upgrade starts this round (they wait for a full
         storage, or the amount set): how full each is and the amounts set,
         or that the sizes aren't known yet, and when walls are what keeps
@@ -560,7 +567,7 @@ class UpgradesMixin:
         if not maxes and not starts:
             log.info("Upgrades: waiting to read how much the storages hold (from their \"Max\" box)")
             return
-        loot = self.read_resources()
+        loot = loot if loot is not None else self.read_resources()
         if loot is None:
             return
         shares = ", ".join(f"{k} {min(getattr(loot, k) / most, 1):.0%}" for k, most in maxes.items() if most)

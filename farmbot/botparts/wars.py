@@ -207,6 +207,8 @@ class WarsMixin:
             except EXTRA_HARD:
                 raise
             except Exception as exc:  # noqa: BLE001 - the battles are fought all the same
+                if who == "War" and self._war_misses < WAR_MISSES:
+                    raise
                 log.warning("%s: making its army failed (%s)", who, exc)
                 screens.settle(self.game)
             if self._army_to_make(cfg):

@@ -93,7 +93,8 @@ class ClanGamesMixin:
         # After a battle the village notes how far the challenge is ("Completed!": the board is looked at
         # then, for its points). Fighting on with no note for a few battles, it's looked at anyway.
         if self._games_after and now < self._games_after and not (
-                (self._games_fighting() or (self._games_going and self._games_going[1] == "builder"))
+                (self._games_fighting() or self._games_loot()
+                 or (self._games_going and self._games_going[1] == "builder"))
                 and self._games_quiet >= GAMES_QUIET) and not self._games_stuck():
             # A challenge done (or run out) shows "Choose" over the caravan: the next one is taken now.
             # (Not after a trade-in or a board with nothing to do: "Choose" shows then too.)

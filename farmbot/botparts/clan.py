@@ -24,7 +24,8 @@ class ClanMixin:
         look for: the job looks for itself."""
         if not self._zoom_due or not self.game.has(name):
             return True
-        self.game.refresh()
+        refresh = getattr(self, "_idle_refresh", None)
+        refresh() if callable(refresh) else self.game.refresh()
         return self.game.find(name, threshold=village.COLLECTOR_THRESHOLD) is not None
 
     def _clan_visit(self) -> None:

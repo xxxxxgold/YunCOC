@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **主/夜世界巡检同帧资源复用、升级单次读库与调参缓存提速**：
+  - `botparts/village.py` 与 `botparts/clan.py` 在 `maintain_village()` 连续只读巡检（采集器/战利品车/墓碑/工坊/商店免费礼/零食）间增加同帧复用守卫 `_idle_refresh()` / `_idle_loot()`（任一操作前立即失效），并让 `know_village()` 仅在村庄数据对象实际变更时才触发 `_on_village` 通知主界面（消除每轮无意义的全窗表单重算）。
+  - `botparts/builder_base.py` 在 `builder_cycle()` 连续无动作满库巡检（圣水车/采集/升级/满库切村/开战前基线）间通过 `_idle_bb_loot()` 复用同帧资源并向 `_builder_battle(before=...)` 透传；`botparts/upgrades.py` 在 `_upgrades()` 中合并原先非满库回合最多 4 次连续 `read_resources()` 为单次读库；`tuner.py` 为 `load()` 增加基于 `(mtime_ns, size)` 的线程安全深拷贝缓存。
+  - MuMu 真机第 23 → 25 轮实测验证：主世界满库杂项由 `5.68s` 降至 `2.82s`（采集器→战利品车 `941ms` → `14ms`），夜世界满库巡检由 `4.31s` 降至 `2.01s`（`2.14×` 提速，圣水车→采集检查 `1ms`），不含开局重连的整轮总截屏由 `140` 次降至 `111` 次（累计净减 `29` 次）。
 - **配兵弹窗筛选与缓存、学习卡片及隐藏窗口定时刷新提速**：
   - `guiparts/dialogs.py` 为 `ArmyBuilderDialog` 的 `_load_unit_icon()` 引入单次目录索引与 `QPixmapCache` 52×52 缩放图缓存，创建 `_UnitTile` 时直接挂载父容器免去首次 reparent 重排，并在 `_apply_filter()` 去除每键 79 次冗余 `setParent(wrap)`、跳过未变化分组并用 `setUpdatesEnabled(False/True)` 批量重排（连续 3 次可见搜索筛选由 `383.7ms` 降至 `5.9ms`，提速约 `65×`；二次打开节省约 `460ms`）；`DevicesDialog._tick()` 按 `(has_pin, locked)` 去重标题/按钮刷新。
   - `guiparts/home_village.py` 的 `_show_learned()` 改用去重后的 `card.setContent()` 跳过无变化重排，`_show_battle_end()` 缓存 `fold.said` 消除每次按键重复调用 `HeaderSettingCard.setContent()`；`guiparts/dashboard.py` 与 `guiparts/home_village.py` 对 `upgrades_timer` 和 `busy_timer` 仅在窗口/标签页可见时触发（消除隐藏多开窗口的 60 秒后台控件重建）；`guiparts/army_list.py` 避免延迟建页阶段重复调用 `_show_army()`。
@@ -80,6 +84,12 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **账号切换视图重置、满库切号返乡、部落战配兵重试与部落竞赛打资源挑战漏检修复**：
+  - `botparts/recovery.py` 修复达到 `RECENTRE_RETIRE`（10 轮居中退休）后 `_centred()` 提前返回导致 `_home_fresh` 永不清空、进而引发每轮无条件缩屏并不断覆写 `zoom_reference` 的缺陷。
+  - `botparts/accounts.py` 在 `_became()` 切号时同步重置 `_home_view`、`_home_fresh`、`game.zoom_reference` 与 `game._zoomed_views`（防止新账号沿用上一账号村庄截图做居中与捏合检测），并修正 `_first_free()` 过滤掉当前已切入忙碌账号导致误停或睡眠过长的问题。
+  - `botparts/wars.py` 修复 `_fight_army()` 内部捕获并吞掉内置/共享配兵异常导致绕过 `_army_ready()` 的 `WAR_MISSES` 3 次重试保护、直接拿打鱼兵打部落战的缺陷。
+  - `botparts/clan_games.py` 在 `GAMES_QUIET` 静默回查条件中补齐 `_games_loot()`（与 `_games_at_home()` 对齐，防止打资源挑战丢提示后满库停摆）。
+  - `botparts/builder_base.py` 修复 `_village_full("builder")` 在双村满库时未先乘船回主世界即尝试切号及离屏等待后 `auto_village` 仍停留在 `"builder"` 的问题，并在 `builder_cycle()` 乘船前若 `_left_selected` 为真先取消选中建筑再缩屏（防止双指捏合误拖建筑）。
 - **桌面端向导理由错配、小数百分比/非法时间戳崩溃、弹窗事件过滤器泄漏与中文搜兵修复**：
   - `guiparts/dialogs.py` 修复 `SetupAssistantDialog._show_changes()` 将未排序的 `other_changes` 与按 `SECTION_TITLES` 排序后的 `review_rows()` 错位 `zip` 导致修改理由张冠李戴的问题；在 `BelowTitleBar.done()` 移除挂在主窗体上的 `eventFilter` 并为 `DevicesDialog`/`ArmyDialog` 补齐 `WA_DeleteOnClose` 与关闭释放（彻底消除关闭弹窗后的控件/位图/事件过滤器泄漏）；为 `HistoryDialog` 增加限高滚动区防止多条历史快照撑出屏幕；修复 `ArmyBuilderDialog._apply_filter()` 仅匹配英文键导致中文环境下搜索兵种名（如“飞龙”）无结果的问题，并将 `_UnitTile.set_count()` 改为动态 `tint(..., ACCENT)` 适配深/浅主题切换；`DevicesDialog._tick()` 删行前先 `hide()` 消除单帧重影。
   - `guiparts/controls.py` 修复 `share()`/`_show_shares()` 遇小数百分比字符串（如 `"12.5"`）抛出 `ValueError` 崩溃，以及 `_holds()` 将数值字符串 `"0"` 与纯空白串判为真导致 `search.lower_after = 0` 时未禁用 `search.lower_by` 的缺陷。

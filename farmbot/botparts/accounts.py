@@ -365,6 +365,10 @@ class AccountsMixin:
             self.game.none_picked = {}
             self.game.empty_filters = {}  # (the lists that had nothing, and the Blacksmith's rests)
             self.game.equipment_next, self.game.equipment_passed = 0.0, {}
+            self._home_view, self._home_fresh = None, True
+            self.game.zoom_reference = None
+            if hasattr(self.game, "_zoomed_views"):
+                self.game._zoomed_views.clear()
         return True
 
     def _check_account_first(self) -> bool:
@@ -452,7 +456,7 @@ class AccountsMixin:
             return at
         now = self._now().timestamp()
         others = [t for name, t in self._busy_until.items()
-                  if name != self._account and name not in self._full_accounts
+                  if name not in self._full_accounts
                   and not instances.account_taken(name) and t > now]
         return min([at, *others])
 

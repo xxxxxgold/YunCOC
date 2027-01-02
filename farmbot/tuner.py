@@ -64,18 +64,41 @@ def path_for(village_path: str | Path | None) -> Path | None:
                        else p.stem + ".tuner.json")
 
 
+_LOAD_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+
+
 def load(path: Path | None) -> dict:
     """What the account's file holds (an empty start without one)."""
+    import copy
+
+    if path is None:
+        return {"army": None, "maybe": None, "town_hall": None, "current": {}, "setups": []}
+    p = Path(path)
+    key = str(p)
     try:
-        state = json.loads(Path(path).read_text(encoding="utf-8")) if path is not None else {}
+        st = p.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+        with LOCK:
+            hit = _LOAD_CACHE.get(key)
+            if hit is not None and hit[0] == sig:
+                return copy.deepcopy(hit[1])
+        state = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
+        with LOCK:
+            _LOAD_CACHE.pop(key, None)
         state = {}
+        sig = None
     except (OSError, ValueError) as exc:
         log.warning("Learn from my battles: %s can't be read (%s): starting afresh", path, exc)
         state = {}
+        sig = None
     if not isinstance(state, dict) or not isinstance(state.get("setups"), list):
         state = {}
-    return {"army": None, "maybe": None, "town_hall": None, "current": {}, "setups": [], **state}
+    out = {"army": None, "maybe": None, "town_hall": None, "current": {}, "setups": [], **state}
+    if sig is not None:
+        with LOCK:
+            _LOAD_CACHE[key] = (sig, copy.deepcopy(out))
+    return out
 
 
 def _save(path: Path, state: dict) -> None:
@@ -84,6 +107,8 @@ def _save(path: Path, state: dict) -> None:
     try:
         fresh.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         fresh.replace(path)  # (never half written)
+        with LOCK:
+            _LOAD_CACHE.pop(str(path), None)
     except OSError:
         fresh.unlink(missing_ok=True)
         raise

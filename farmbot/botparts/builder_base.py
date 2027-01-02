@@ -24,8 +24,15 @@ class BuilderBaseMixin:
         self._wake_visit = None  # (full: no more loot to farm here)
         other = "builder" if village == "home" else "home"
         names = {"home": "home village", "builder": "builder base"}
-        if other in self.full_villages and self._switch_when_full():
-            return True  # (another account now: its own villages)
+        if other in self.full_villages and self._switching():
+            if village == "builder" and not self._home_from_builder("to switch accounts"):
+                self.auto_village = "home"
+                return True
+            was = self._account
+            if self._switch_when_full():
+                if self._account == was:
+                    self.auto_village = "home"
+                return True
         if other in self.full_villages and self.config.bot.keep_on_when_full:
             self.auto_village = "home"  # (resting there: donating, collecting, upgrades)
             self.rest_full("both villages")
@@ -66,11 +73,12 @@ class BuilderBaseMixin:
         if self._cart_due is None:
             self._cart_due = self.game.rng.randint(bcfg.cart_every_min, bcfg.cart_every_max)
         due = self._since_cart >= self._cart_due
-        if "elixir" in self.full_storages("builder"):
+        if "elixir" in self.full_storages("builder", loot=self._idle_bb_loot()):
             # Nowhere for it to go: left for when the storage has room (still due).
             log.info("Elixir cart: left for later (the elixir storage is full)")
             return False
         # Between visits, only a full cart (its tag on red) is collected: it's filling no more.
+        self._bb_idle = None
         cart = builder.collect_elixir_cart(self.game, full_only=not due)
         if not due and not cart:
             return False
@@ -90,6 +98,9 @@ class BuilderBaseMixin:
                     return self.cycle()
             self.status("Sailing to the builder base")
             if where is screens.Screen.HOME:
+                if self._left_selected:
+                    village.deselect(self.game)
+                    self._left_selected = False
                 self._centre_due = True  # (the boat: wherever the village was left)
                 self._centred(zoom=True)
                 builder.memory(self.game).already_zoomed = True
@@ -128,100 +139,112 @@ class BuilderBaseMixin:
         # boat home finds its way to the first base).
         # Both on the first base ("Village jobs in a new order": either first).
         builder.back_to_first_base(self.game)
-        carted: list[bool] = []
-        for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
-                               self.game.uses("chore_order")):
-            job()
-        cart = bool(carted and carted[0])
-        self.checkpoint()
-        if bcfg.collect_resources:
-            self._bb_collect(bcfg)
-        builder.memory(self.game).already_zoomed = False
-        self.checkpoint()
-        if bcfg.remove_obstacles and self._obstacles_due("builder"):
-            self._bb_obstacles_guarded(bcfg)
-        self.checkpoint()
-        self.game.ledger.begin("builder", "upgrades")
-        # Upgrades last, just before the battle: they leave the camera zoomed
-        # in on what they upgraded, and the battle zooms out by itself, so
-        # it isn't put back. Unless mode "auto" may sail home first.
-        wanted = [k for k in self.config.bot.stop_when_full if k in ("gold", "elixir")]  # (no dark elixir here)
-        may_leave = self.config.bot.mode == "auto" and bool(wanted)
-        wake = self._wake_on() and any(self._bb_slots_wanted().values())
-        # The upgrades before the walls' place in the order, and after it (none: walls last, as by default).
-        toward = bob.picks(self.village) if bcfg.toward_bob else None  # (None: not on, or B.O.B unlocked)
-        if toward is not None:
-            log.info("Upgrades: %s (Gear Ups are yours to do)", bob.progress(self.village).summary())
-        before_walls, after_walls = (upgrade.around_walls(bcfg.upgrade_order, upgrade.builder_kinds(bcfg, toward),
-                                                          bcfg.walls)
-                                     if bcfg.upgrade else ([], []))
-        bb_full: set[str] = set()
-        round_report: dict = {}  # both runs' findings (around the walls), the later one's over the earlier's
-        round_started = 0
+        self._bb_idle = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+        try:
+            carted: list[bool] = []
+            for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
+                                   self.game.uses("chore_order")):
+                job()
+            cart = bool(carted and carted[0])
+            self.checkpoint()
+            if bcfg.collect_resources:
+                self._bb_collect(bcfg)
+            builder.memory(self.game).already_zoomed = False
+            self.checkpoint()
+            if bcfg.remove_obstacles and self._obstacles_due("builder"):
+                self._bb_idle = None
+                self._bb_obstacles_guarded(bcfg)
+            self.checkpoint()
+            self.game.ledger.begin("builder", "upgrades")
+            # Upgrades last, just before the battle: they leave the camera zoomed
+            # in on what they upgraded, and the battle zooms out by itself, so
+            # it isn't put back. Unless mode "auto" may sail home first.
+            wanted = [k for k in self.config.bot.stop_when_full if k in ("gold", "elixir")]  # (no dark elixir here)
+            may_leave = self.config.bot.mode == "auto" and bool(wanted)
+            wake = self._wake_on() and any(self._bb_slots_wanted().values())
+            # The upgrades before the walls' place in the order, and after it (none: walls last, as by default).
+            toward = bob.picks(self.village) if bcfg.toward_bob else None  # (None: not on, or B.O.B unlocked)
+            if toward is not None:
+                log.info("Upgrades: %s (Gear Ups are yours to do)", bob.progress(self.village).summary())
+            before_walls, after_walls = (upgrade.around_walls(bcfg.upgrade_order, upgrade.builder_kinds(bcfg, toward),
+                                                              bcfg.walls)
+                                         if bcfg.upgrade else ([], []))
+            bb_full: set[str] = set()
+            round_report: dict = {}  # both runs' findings (around the walls), the later one's over the earlier's
+            round_started = 0
 
-        def bb_upgrades(kinds: list[str], walls_after: bool) -> None:
-            nonlocal round_started
-            self.status("Upgrading (builder base)")
-            last = not walls_after and not may_leave and not wake
-            report: dict = {}
-            started = upgrade.upgrade_builder_base(self.game, bcfg, self.read_resources, bb_full, last=last,
-                                                   total=self.village.builder_base_builders if self.village else 0,
-                                                   report=report, kinds=kinds, walls_after=walls_after,
-                                                   toward=toward)
-            self._count_started(started)
-            self._left_selected = last
-            round_started += started
-            round_report.update({k: v for k, v in report.items() if v is not None or k not in round_report})
+            def bb_upgrades(kinds: list[str], walls_after: bool) -> None:
+                nonlocal round_started
+                self.status("Upgrading (builder base)")
+                last = not walls_after and not may_leave and not wake
+                report: dict = {}
+                started = upgrade.upgrade_builder_base(self.game, bcfg, self.read_resources, bb_full, last=last,
+                                                       total=self.village.builder_base_builders if self.village else 0,
+                                                       report=report, kinds=kinds, walls_after=walls_after,
+                                                       toward=toward)
+                if started:
+                    self._bb_idle = None
+                self._count_started(started)
+                self._left_selected = last
+                round_started += started
+                round_report.update({k: v for k, v in report.items() if v is not None or k not in round_report})
 
-        def bb_reported() -> None:
-            """With "Close COCFARM between upgrades": what this round's upgrades found."""
-            if not wake or not bb_full:
-                return
-            if not round_started and {"gold", "elixir"} <= self.full_storages("builder"):
-                # Full storages, and nothing started: nothing's left there that loot would start.
-                round_report["spent"] = {"bb_builders": bool(round_report.get("builders_left")),
-                                         "bb_lab": bool(round_report.get("lab_free"))}
-            self._bb_report = (round_report, self._now().timestamp())
-            if round_started:
-                self._bb_started, self._bb_sent_home = True, False
+            def bb_reported() -> None:
+                """With "Close COCFARM between upgrades": what this round's upgrades found."""
+                if not wake or not bb_full:
+                    return
+                if not round_started and {"gold", "elixir"} <= self.full_storages("builder", loot=self._idle_bb_loot()):
+                    # Full storages, and nothing started: nothing's left there that loot would start.
+                    round_report["spent"] = {"bb_builders": bool(round_report.get("builders_left")),
+                                             "bb_lab": bool(round_report.get("lab_free"))}
+                self._bb_report = (round_report, self._now().timestamp())
+                if round_started:
+                    self._bb_started, self._bb_sent_home = True, False
 
-        if bcfg.upgrade:
-            # Before walls (one builder is kept for them), and before mode
-            # "auto" moves on: spending a full storage keeps this village going.
-            bb_full = {"gold", "elixir"} if wake else self.full_storages("builder")
-            if not bb_full & {"gold", "elixir"}:
-                bb_full = set()
-            elif before_walls or not after_walls:
-                bb_upgrades(before_walls, walls_after=bcfg.walls)
-        bb_runs_after = bool(bb_full and after_walls)  # (upgrades after the walls, this round)
-        if not bb_runs_after:
-            bb_reported()
-            if wake and self._bb_go_home():
-                self._no_battle()
-                return False
-        walls = 0
-        if bcfg.walls and round_report.get("builders_left") != 0:
-            # Before mode "auto" moves on, as the upgrades: walls spend a full
-            # storage too (left full, this village would never be farmed).
-            self.status("Upgrading builder base walls")
-            keep = self.config.storage.keep("builder", {"gold": bcfg.walls_keep_gold,
-                                                         "elixir": bcfg.walls_keep_elixir})
-            walls = builder.upgrade_walls(self.game, bcfg, self.read_resources, keep, self._builder_walls_known,
-                                          last=not may_leave and not bb_runs_after)
-            self.session["walls"] += walls
-            self._left_selected = not may_leave and not bb_runs_after
-        if bb_runs_after:
-            bb_upgrades(after_walls, walls_after=False)
-            bb_reported()
-            if wake and self._bb_go_home():
-                self._no_battle()
-                return False
-        # (A Clan Games Builder Base challenge going: its battles are fought, full or not.)
-        if may_leave and not self._games_building() and set(wanted) <= self.full_storages("builder"):
-            self._village_full("builder")
-            return False
+            if bcfg.upgrade:
+                # Before walls (one builder is kept for them), and before mode
+                # "auto" moves on: spending a full storage keeps this village going.
+                bb_full = {"gold", "elixir"} if wake else self.full_storages("builder", loot=self._idle_bb_loot())
+                if not bb_full & {"gold", "elixir"}:
+                    bb_full = set()
+                elif before_walls or not after_walls:
+                    bb_upgrades(before_walls, walls_after=bcfg.walls)
+            bb_runs_after = bool(bb_full and after_walls)  # (upgrades after the walls, this round)
+            if not bb_runs_after:
+                bb_reported()
+                if wake and self._bb_go_home():
+                    self._no_battle()
+                    return False
+            walls = 0
+            if bcfg.walls and round_report.get("builders_left") != 0:
+                # Before mode "auto" moves on, as the upgrades: walls spend a full
+                # storage too (left full, this village would never be farmed).
+                self.status("Upgrading builder base walls")
+                keep = self.config.storage.keep("builder", {"gold": bcfg.walls_keep_gold,
+                                                             "elixir": bcfg.walls_keep_elixir})
+                walls = builder.upgrade_walls(self.game, bcfg, self.read_resources, keep, self._builder_walls_known,
+                                              last=not may_leave and not bb_runs_after)
+                if walls:
+                    self._bb_idle = None
+                self.session["walls"] += walls
+                self._left_selected = not may_leave and not bb_runs_after
+            if bb_runs_after:
+                bb_upgrades(after_walls, walls_after=False)
+                bb_reported()
+                if wake and self._bb_go_home():
+                    self._no_battle()
+                    return False
+            # (A Clan Games Builder Base challenge going: its battles are fought, full or not.)
+            bb_loot = None
+            if may_leave and not self._games_building():
+                bb_loot = self._idle_bb_loot()
+                if set(wanted) <= self.full_storages("builder", loot=bb_loot):
+                    self._village_full("builder")
+                    return False
+        finally:
+            self._bb_idle = None
         self.checkpoint()
-        return self._builder_battle(bcfg, walls, cart)
+        return self._builder_battle(bcfg, walls, cart, before=bb_loot)
 
     def _bb_obstacles_guarded(self, bcfg) -> None:
         """:meth:`_bb_obstacles` as an extra: its failure doesn't fail the
@@ -262,15 +285,27 @@ class BuilderBaseMixin:
             self._bb_collected_at = None
             self._bb_collect(bcfg)
 
+    def _idle_bb_loot(self) -> Loot | None:
+        """Read builder base resources once across consecutive no-action checks on the same frame."""
+        cached = getattr(self, "_bb_idle", None)
+        screen = getattr(self.game, "screen", None)
+        if cached is not None and screen is not None and cached[0] is screen and cached[1] is not None:
+            return cached[1]
+        loot = self.read_resources()
+        if cached is not None:
+            self._bb_idle = (getattr(self.game, "screen", None), loot)
+        return loot
+
     def _bb_collect(self, bcfg) -> None:
         """Empties the builder base's collectors, if it's been long enough (by time, not
         battles: the collectors fill by the hour). The first battle of a session always collects."""
         waited = None if self._bb_collected_at is None else self.game.clock() - self._bb_collected_at
         if waited is None or waited >= bcfg.collect_minutes * 60:
             # A full storage's collectors can't be emptied (tapping them selects them instead).
-            full = self.full_storages("builder")
+            full = self.full_storages("builder", loot=self._idle_bb_loot())
             kinds = tuple(k for k in ("gold", "elixir", "gems") if k not in full)
             if {"gold", "elixir"} & set(kinds):
+                self._bb_idle = None
                 builder.collect_resources(self.game, kinds=kinds, restore=False)
             else:
                 log.info("Builder storages full: not collecting")
@@ -278,11 +313,11 @@ class BuilderBaseMixin:
         else:
             log.info("Builder collectors: next in %d min", -(-(bcfg.collect_minutes * 60 - waited) // 60))
 
-    def _builder_battle(self, bcfg, walls: int, cart: bool) -> bool:
+    def _builder_battle(self, bcfg, walls: int, cart: bool, before: Loot | None = None) -> bool:
         """The builder base battle itself, and what it gained. ``walls``, ``cart``: this round's
         walls upgraded and whether the elixir cart was emptied, for the window. True."""
         self.game.ledger.begin("builder", "battle")
-        before = self.read_resources()
+        before = before if before is not None else self.read_resources()
         started = self.game.clock()
         self.status("Attacking (builder base)")
         if self._not_yet("builder_heroes", "the builder base hero"):

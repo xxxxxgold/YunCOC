@@ -186,15 +186,23 @@ class VillageMixin:
         self.know_village()
         self.checkpoint()
         # "Village jobs in a new order": none of these needs another first.
-        for job in human.order(self.game.rng, [self._collect, self._loot_cart, self._gravestones],
-                               self.game.uses("chore_order")):
-            self._extra(job)
-        self._extra(self._treasury)  # (after the others: their order stays as it was)
-        self._extra(self._craft_orders)
-        self._extra(self._army)
-        self._extra(self._shop_gift)
-        self._extra(self._claim_rewards)  # (before the snacks: one may be among them)
-        self._extra(self._snacks)
+        self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+        try:
+            for job in human.order(self.game.rng, [self._collect, self._loot_cart, self._gravestones],
+                                   self.game.uses("chore_order")):
+                self._extra(job)
+            self._extra(self._treasury)  # (after the others: their order stays as it was)
+            self._extra(self._craft_orders)
+            self._idle_home = None
+            self._extra(self._army)
+            self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+            self._extra(self._shop_gift)
+            self._idle_home = None
+            self._extra(self._claim_rewards)  # (before the snacks: one may be among them)
+            self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+            self._extra(self._snacks)
+        finally:
+            self._idle_home = None
         self.checkpoint()
         for job in human.order(self.game.rng, [self._clan_visit, self._capital, self._clan_games],
                                self.game.uses("chore_order")):
@@ -260,11 +268,33 @@ class VillageMixin:
             temp.unlink(missing_ok=True)
             log.debug("Couldn't save %s: %s", path, exc)
 
+    def _idle_refresh(self):
+        """Reuse the unchanged home frame across consecutive read-only peeks in maintain_village."""
+        cached = getattr(self, "_idle_home", None)
+        screen = getattr(self.game, "screen", None)
+        if cached is not None and screen is not None and cached[0] is screen:
+            return screen
+        screen = self.game.refresh()
+        if cached is not None:
+            self._idle_home = (screen, None)
+        return screen
+
+    def _idle_loot(self) -> Loot | None:
+        cached = getattr(self, "_idle_home", None)
+        screen = getattr(self.game, "screen", None)
+        if cached is not None and screen is not None and cached[0] is screen and cached[1] is not None:
+            return cached[1]
+        loot = self.read_resources()
+        if cached is not None:
+            self._idle_home = (getattr(self.game, "screen", None), loot)
+        return loot
+
     def know_village(self) -> None:
         """What this account has unlocked: the game's village export, read
         once a day (kept beside the profile). Only in the home village."""
         if not self.config.bot.read_village:
             return
+        before = self.village
         account = self._account
         path = self._village_path(account)
         now = self._now()
@@ -287,7 +317,7 @@ class VillageMixin:
                 self._keep_village(export.copy_village(self.game), now)
         if self.village is not None:
             self._fit_search_minimums()
-            if self._on_village:
+            if self._on_village and self.village is not before:
                 self._on_village(self._account, self.village)
 
     def _keep_village(self, text: str | None, now: datetime) -> None:
@@ -391,14 +421,14 @@ class VillageMixin:
                     log.info("Collectors: back from a break")
                 kinds = tuple(k for k in ("gold", "elixir", "dark", "ice") if getattr(cfg.bot, f"collect_{k}")
                               and not (k == "dark" and self._not_yet("dark", "collecting dark elixir drills")))
-                full = self.full_storages() if self._storage_sizes("home") else set()
+                full = self.full_storages(loot=self._idle_loot()) if self._storage_sizes("home") else set()
                 if full & set(kinds):
                     # A full storage takes nothing more: its collectors keep theirs.
                     log.info("Collectors: leaving the %s ones (storage full)", " and ".join(sorted(full & set(kinds))))
                     kinds = tuple(k for k in kinds if k not in full)
                 if kinds == ("ice",):
                     # Seasonal ice-cube event only: check the current view before spending ~5s zooming out.
-                    screen = self.game.refresh()
+                    screen = self._idle_refresh()
                     if screen is not None and getattr(screen, "ndim", 0) >= 2:
                         from farmbot import bubbles
 
@@ -407,6 +437,7 @@ class VillageMixin:
                                    for b in bubbles.find(screen)):
                             kinds = ()
                 if kinds:
+                    self._idle_home = None
                     self._centred()
                     village.collect_resources(self.game, kinds)
                 self._since_home_collect = 0
@@ -424,7 +455,7 @@ class VillageMixin:
         """Whether every home storage is full (their sizes known): what a
         loot cart or collector holds would have nowhere to go."""
         sizes = self._storage_sizes("home")
-        return {"gold", "elixir"} <= set(sizes) and set(sizes) <= self.full_storages()
+        return {"gold", "elixir"} <= set(sizes) and set(sizes) <= self.full_storages(loot=self._idle_loot())
 
     def _snacks(self) -> None:
         """Use the snacks waiting in the box. When it holds none to use (only
@@ -433,7 +464,7 @@ class VillageMixin:
         if not self.config.bot.use_snacks:
             return
         game = self.game
-        game.refresh()
+        self._idle_refresh()
         box = snacks._box(game)
         number = snacks.badge(game, box) if box is not None else None
         if number is None:
@@ -442,6 +473,7 @@ class VillageMixin:
         last = getattr(self, "_snack_badge", None)
         if last is not None and snacks.same_badge(last[0], number) and now < last[1]:
             return
+        self._idle_home = None
         game._snack_box = (game.screen, box)
         used = snacks.use_snacks(game)
         if used == 0:
@@ -458,11 +490,15 @@ class VillageMixin:
         after = getattr(self, "_shop_after", None)
         if not self.config.bot.claim_shop_gift or (after and now < after):
             return
-        for _ in range(SHOP_GIFTS):
+        for attempt in range(SHOP_GIFTS):
             self.checkpoint()
-            self.game.refresh()
+            if attempt == 0:
+                self._idle_refresh()
+            else:
+                self.game.refresh()
             if not shop.waiting(self.game):
                 return
+            self._idle_home = None
             self.status("Claiming the Shop's free gift")
             self._shop_after = now + SHOP_AGAIN  # (failed, or stopped by an error: not at every visit)
             if not shop.claim_free(self.game):
@@ -520,9 +556,10 @@ class VillageMixin:
         self._craft_after = now + craft.LOOK_EVERY
         if getattr(self, "_zoom_due", False):
             # Peek before spending ~5s zooming out a full-storage village when the Craft Event isn't on.
-            self.game.refresh()
+            self._idle_refresh()
             if craft.station(self.game) is None:
                 return
+        self._idle_home = None
         self._centred()
         craft.craft_orders(self.game)
 
@@ -533,6 +570,7 @@ class VillageMixin:
                 log.info("Loot cart: left for later (the storages are full)")
                 return
             if self._shows(T.LOOT_CART):
+                self._idle_home = None
                 self._centred()
                 village.collect_loot_cart(self.game)
 
@@ -554,11 +592,13 @@ class VillageMixin:
             log.info("Treasury: left for later (the storages are full)")
             self._treasury_after = now + TREASURY_FULL_RETRY
             return
+        self._idle_home = None
         self._centred()
         done = village.collect_treasury(self.game)
         self._treasury_after = now + (TREASURY_EVERY if done else TREASURY_FULL_RETRY)
 
     def _gravestones(self) -> None:
         if self.config.bot.clear_gravestones and self._shows(T.GRAVESTONE):
+            self._idle_home = None
             self._centred()
             village.clear_gravestones(self.game)
