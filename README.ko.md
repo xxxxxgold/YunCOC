@@ -39,7 +39,7 @@
 | 영역 | 개선 내용 |
 |---|---|
 | 🌏 **완전한 중국어 간체 로컬라이제이션** | 데스크톱 GUI, 웹 대시보드(`farmbot/web.py`), `v1.17` 업데이트 안내, 상점 무료 선물 및 보상 링크 UI를 포함하고, 실시간 로그 번역기(`farmbot/zh_log.py`)와 게임 용어 사전(`farmbot/zh_terms.py`)을 내장했습니다. |
-| 🔎 **영어 우선 Windows OCR 및 호환 런처** | 비영어권 Windows 환경을 위해 `winocr.py` / `ocr.ps1` / `ocr_lines.ps1`에서 영어 OCR을 우선 사용하며, PowerShell 7 환경에서도 호환되는 `启动COCFARM.bat`(`USE_PS5=1`)를 제공합니다. |
+| 🔎 **영어 우선 Windows OCR 및 호환 런처** | 비영어권 Windows 환경을 위해 `winocr.py` / `ocr.ps1` / `ocr_lines.ps1`에서 영어 OCR을 우선 사용하며, PowerShell 7 환경에서도 호환되는 `启动YunCOC.bat`(`USE_PS5=1`)를 제공합니다. |
 | ⚡ **파밍 번개 마법 활용 최적화** | 파밍 공격 시 남은 번개 마법을 다음 대공포에 자동 투하(`farmbot/tasks/attack.py`)하여 마법 낭비를 줄였습니다. |
 | 👸 **퀸힐 힐러 템플릿 폴백** | 사용자 정의 힐러 카드 캡처가 없을 때 내장 힐러 템플릿으로 자동 폴백(`farmbot/tasks/walk.py`)합니다. |
 | 🛠️ **전투 및 클랜 안정성 수정** | 업그레이드 중인 장인 기지 영웅 배치 시도(`builder_base.py`), 클랜 성 가득 참 상태에서의 반복 지원 요청 스팸(`clan.py`), 마법 사용 후 단일 유닛 오인식(`armybar.py`) 문제를 수정했습니다. |
@@ -112,7 +112,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-# 데스크톱 GUI 실행 (Windows에서는 启动COCFARM.bat 더블 클릭 가능)
+# 데스크톱 GUI 실행 (Windows에서는 启动YunCOC.bat 더블 클릭 가능)
 farmbot gui
 ```
 

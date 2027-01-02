@@ -39,7 +39,7 @@
 | 分野 | 強化内容 |
 |---|---|
 | 🌏 **簡体字中国語の完全ローカライズ** | GUI・Web ダッシュボード（`farmbot/web.py`）・`v1.17` 更新案内・ショップ無料ギフトや報酬リンク画面を網羅し、リアルタイムログ翻訳（`farmbot/zh_log.py`）と専用用語辞書（`farmbot/zh_terms.py`）を内蔵。 |
-| 🔎 **英語優先 Windows OCR と互換ランチャー** | 非英語環境の Windows ホスト向けに `winocr.py` / `ocr.ps1` / `ocr_lines.ps1` で英語 OCR を優先。PowerShell 7 導入環境でも安定起動する `启动COCFARM.bat`（`USE_PS5=1`）を同梱。 |
+| 🔎 **英語優先 Windows OCR と互換ランチャー** | 非英語環境の Windows ホスト向けに `winocr.py` / `ocr.ps1` / `ocr_lines.ps1` で英語 OCR を優先。PowerShell 7 導入環境でも安定起動する `启动YunCOC.bat`（`USE_PS5=1`）を同梱。 |
 | ⚡ **ファーミング時のライトニング呪文最適化** | 余ったライトニング呪文を次の対空砲へ自動投下（`farmbot/tasks/attack.py`）し、呪文の無駄を削減。 |
 | 👸 **クイヒー用ヒーラーテンプレート補完** | カスタム画像がない場合、組み込みヒーラーテンプレートへ自動フォールバック（`farmbot/tasks/walk.py`）。 |
 | 🛠️ **戦闘・クラン処理の不具合修正** | 工事中の夜村ヒーロー出撃試行（`builder_base.py`）、援軍満杯時の連続リクエスト（`clan.py`）、呪文使用後の単体ユニット誤認識（`armybar.py`）を修正。 |
@@ -112,7 +112,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-# デスクトップ GUI を起動（Windows では 启动COCFARM.bat のダブルクリックでも起動可）
+# デスクトップ GUI を起動（Windows では 启动YunCOC.bat のダブルクリックでも起動可）
 farmbot gui
 ```
 

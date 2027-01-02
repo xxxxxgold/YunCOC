@@ -109,7 +109,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-# 启动桌面端（安装了 PowerShell 7 的主机可直接双击根目录 启动COCFARM.bat）
+# 启动桌面端（安装了 PowerShell 7 的主机可直接双击根目录 启动YunCOC.bat）
 farmbot gui
 ```
 
