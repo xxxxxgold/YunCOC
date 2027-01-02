@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **建筑列表筛选预取、最贵可买复用、降序定位早停与战宠/哥布林热路径提速**：
+  - `tasks/build_list.py` 在 `_set_filter()` 启用 `game.prefetch()` 并行预取筛选按钮，在 `dearest_affordable()` 复用回滚阶段首屏 `priced()` 且目标在末页时直接返回免去冗余 `rows()` 重扫，为 `find_row()` 增加降序早停开关 `sorted_max=True`（由 `upgrade._picked()` 与 `_picked_research()` 启用，避免无目标时满扫 60 页），在 `upgrade_row()` 移除循环内无用的 `T.CLOSE`（及夜世界单模板）预取并直接向 `place(pair=...)` 透传已定位的放置按钮。
+  - `tasks/upgrade.py` 在 `_pets()` 进入前先查 `tab_free(game, "pets") == 0` 跳过忙碌切页，在 `_research()` 忙碌时写入 `seen["lab_free"] = 0` 供 `upgrade()` 直接复用免去二次验窗，在 `_buildings()` 对 `SORT_COST_MIN` 跳过冗余 `_may_afford()`；`buildlistparts/counters.py` 的 `goblins()` 改为 `game.find_all()` 命中同帧缓存。
 - **部落竞赛防重复 OCR/关窗、刷墙列表限区及重载弹窗预取提速**：
   - `tasks/clan_games.py` 为 `_open_tile()` 增加 `_REAL_OPEN_TILE` 守卫与 `closed=True` 参数避免在 `_where_now()` 后重复执行 `_close_popup()`（每张未缓存任务省 1 次截屏与 2 次全屏扫描），`_choose()` 在全部任务命中记忆时跳过 `_close_popup()`，`collect_rewards()` 复用刚截取帧调用 `_save(game, "rewards", screen)`，且 `note_says()` 传入 `raw=False` 消除不可读横幅的双倍 Windows OCR。
   - `villageparts/walls.py` 将 `_walls_in_view()` 的 `T.WALL_SUGGESTION` 检索收敛至右侧列表区域并对翻页前已稳定的首次读取跳过 `WALL_VIEW_POLL` 二次等待与截屏；`tasks/village.py` 在 `open_event_chests()` 复用 `wait_for` 后的当前帧并在 `upgrade_walls()` 无空闲工人检查后使用 `deselect(refresh=False)`；`villageparts/popups.py` 为 `_await_reload()` 启用 `game.prefetch()` 并行预取重载后按钮。
@@ -106,6 +109,9 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **建筑列表筛选顺序与假空缓存、列表交接校验、低价复查回顶及卸载异常保护修复**：
+  - `tasks/build_list.py` 将 `_set_filter()` 改为先全量关闭各组无关已亮按钮再校验并点亮目标按钮（杜绝残留英雄筛选将金币/圣水按钮置灰并错误污染 `empty_filters` 1 小时），且不再因排序按钮置灰污染资源/类型空列表缓存；`upgrade_row()` 在 `list_close` 漏检时将 `list_y` 兜底为 `LIST_TOP` 避免 `close_windows()` 误关建筑列表本身；`_still()` 对越界/空区域安全钳位并即时返回，防止 `nan < LIST_STILL` 空转；`upgradable_names()` 补齐 `GameNotInstalled` 中止透传。
+  - `tasks/upgrade.py` 在 `_may_afford()` 切到 `SORT_COST_MIN` 后调用 `from_top(game)` 回顶再检查首行可买性，避免列表停在中段时误判买不起低价升级；`upgrade()` 在向刷墙交接列表（`hand_over`）前实际校验 `list_shown()` 并在关闭时尝试重开（失败则拒绝交接）；`upgrade()` 与 `upgrade_builder_base()` 补齐 `GameNotInstalled` 中止透传；`botparts/accounts.py` 在切换账号时同步清空 `sort_pages` 与 `survey_failed` 缓存。
 - **更新日志 UTF-8 编码、检查按钮防死锁、登录页提前返回、企微/钉钉/飞书 Webhook 通知及测试导入修复**：
   - `update.py` 的安装脚本 `Say()` 显式以 `-Encoding UTF8` 写入 `install.log`，并统一测试侧按 UTF-8 读取，修复 PowerShell 7 + 中文 Windows 下的 GBK 解码异常。
   - `guiparts/checks.py` 为「立即检查」后台线程与 `_show_game()` 增加 `sent_final` / `try-finally` 保护并透传 `game.package`，杜绝异常分支下检查按钮永久锁死；`gamecheck.py` 在游戏已在前台时将等待上限收敛至 25 秒，并在连续 2 次检测到登录页时提前返回。

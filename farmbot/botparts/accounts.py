@@ -364,6 +364,8 @@ class AccountsMixin:
             self.game.unupgradable = {}
             self.game.none_picked = {}
             self.game.empty_filters = {}  # (the lists that had nothing, and the Blacksmith's rests)
+            self.game.sort_pages = {}
+            self.game.survey_failed = {}
             self.game.equipment_next, self.game.equipment_passed = 0.0, {}
             self._home_view, self._home_fresh = None, True
             self.game.zoom_reference = None

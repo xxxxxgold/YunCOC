@@ -63,6 +63,7 @@ from farmbot.upgradeparts.kept import (_none_picked, _none_picked_lately, _pass_
 from farmbot.upgradeparts.order import (_drop_locked, around_walls, builder_kinds, BUILDING_KINDS, building_kinds,
                                         home_kinds, plan, WALLS)
 
+_REAL_FIND_ROW = find_row
 log = logging.getLogger(__name__)
 
 NEEDED = (T.BUILD, T.CLOSE, T.LIST_FILTER, T.SORT_COST_MAX, T.UPGRADE_CONFIRM, T.COST_GOLD, T.COST_ELIXIR,
@@ -159,7 +160,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         return 0
     if busy_since is not None:
         busy_since.clear()
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     done, handed, aborted = 0, False, False
@@ -191,7 +192,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
             report["town_hall"] = bool(seen.get("town_hall"))
             # What's still free to start one (None: not read): the builders it may use, the laboratory.
             report["builders_left"] = left["builders"] if uses_builders and free is not None else None
-            if lab_busy or left.get("research"):
+            if lab_busy or left.get("research") or seen.get("lab_free") == 0:
                 report["lab_free"] = 0
             elif "research" in kinds:
                 report["lab_free"] = tab_free(game, "army") if _list_open(game, lst) else None
@@ -204,13 +205,22 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
                     and ("pets" not in kinds or "dark" not in budget or seen.get("pets_busy"))):
                 busy_since.update(at=game.clock(), asked=asked, report=dict(report))
         _put_helpers_to_work(game, ucfg, lst, uses_builders, "research" in kinds, report)
-        if (hand_over is not None and not (seen and seen.get("broken"))
-                and (not (seen and seen.get("closed")) or _list_open(game, lst))):
-            # The walls need one free: what was free less what these upgrades just put to work.
-            still_free = None if free is None else max(free - (builders - left["builders"]), 0)
-            hand_over.update(loot=replace(loot, **budget), builders=still_free)
-            handed = True
-    except (Stopped, GameNotInFront, DeviceError):
+        if hand_over is not None and not (seen and seen.get("broken")):
+            ready = True
+            if seen and seen.get("closed"):
+                ready = _list_open(game, lst)
+            elif getattr(game, "vision", None) is not None:
+                if getattr(game, "screen", None) is None:
+                    game.refresh()
+                ready = list_shown(game) or (
+                    _list_open(game, lst, refresh=False) if _list_open is _REAL_LIST_OPEN else _list_open(game, lst)
+                )
+            if ready:
+                # The walls need one free: what was free less what these upgrades just put to work.
+                still_free = None if free is None else max(free - (builders - left["builders"]), 0)
+                hand_over.update(loot=replace(loot, **budget), builders=still_free)
+                handed = True
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -290,7 +300,7 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
     budget = _open(game, read_resources, full)
     if budget is None:
         return 0
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     done = 0
@@ -382,7 +392,7 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
                 report["lab_free"] = 0
             elif "research" in kinds:
                 report["lab_free"] = tab_free(game, "army", BUILDER) if _list_open(game, BUILDER) else None
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -680,7 +690,8 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
             failed = 0  # of those, the ones that weren't locked (a locked Town Hall doesn't count)
             first_look = True
             while builders > 0 and failed < MAX_FAILED_ROWS:
-                if spent and alone and not _may_afford(game, alone, budget[alone], kind, lst, sort):
+                if (spent and alone and sort != T.SORT_COST_MIN
+                        and not _may_afford(game, alone, budget[alone], kind, lst, sort)):
                     break
                 pages: list[int] = []
                 if sort == T.SORT_COST_MIN:
@@ -764,7 +775,8 @@ def _picked(game: Game, money: list[str], budget: dict[str, int], builders: int,
                                                           T.SORT_COST_MAX, lst):
             found.pop(0)  # spent on one before it
             continue
-        here = find_row(game, row.kind, row.price, name, lst)
+        here = (find_row(game, row.kind, row.price, name, lst, sorted_max=True)
+                if find_row is _REAL_FIND_ROW else find_row(game, row.kind, row.price, name, lst))
         if here is None:
             found.pop(0)  # (all of it upgrading now)
             continue
@@ -800,6 +812,7 @@ def _may_afford(game: Game, resource: str, left: int, kind: str | None, lst: Bui
         return True
     if not set_filter(game, lst.resource_filter[resource], KIND_FILTER.get(kind), T.SORT_COST_MIN, lst):
         return True
+    from_top(game)
     if top_row_affordable(game, (resource,), lst) is False:
         log.info("Upgrades: even the cheapest costs more than the %s %s left", f"{left:,}", resource)
         return False
@@ -821,6 +834,8 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         # The researcher's count under the tab ("0/1") shows from any tab:
         # a busy laboratory isn't opened.
         log.info("Upgrades: the laboratory is busy")
+        if seen is not None:
+            seen["lab_free"] = 0
         return 0
     open_tab(game, "army", lst)
     if lst.builder_base:
@@ -829,11 +844,15 @@ def _research(game: Game, money: list[str], budget: dict[str, int], read_resourc
         if not free:
             log.info("Upgrades: the star laboratory is busy" if free == 0 else
                      "Upgrades: couldn't read the star laboratory's researcher")
+            if seen is not None and free == 0:
+                seen["lab_free"] = 0
             return 0
     elif busy(game) or tab_free(game, "army") == 0:
         # The tab's counter ("0/1") says so even when the research under
         # way has a green bar rather than a grey one.
         log.info("Upgrades: the laboratory is busy")
+        if seen is not None:
+            seen["lab_free"] = 0
         return 0
     if picks:
         how: dict = {}
@@ -899,7 +918,8 @@ def _picked_research(game: Game, money: list[str], budget: dict[str, int], read_
     for _, row, name in found:
         if not set_filter(game, button(row.kind), None, T.SORT_COST_MAX, lst):
             continue
-        here = find_row(game, row.kind, row.price, name, lst, "research")
+        here = (find_row(game, row.kind, row.price, name, lst, "research", sorted_max=True)
+                if find_row is _REAL_FIND_ROW else find_row(game, row.kind, row.price, name, lst, "research"))
         if here is not None:
             # One researcher: whatever happened, that's it for this round.
             return int(started(_spend(game, here, budget, read_resources, name, lst)))
@@ -936,6 +956,11 @@ def _survey(game: Game, survey: Survey, wanted: dict[str, bool], lst: BuildList)
 
 
 def _pets(game: Game, budget: dict[str, int], read_resources: Reader, seen: dict | None = None) -> int:
+    if tab_free(game, "pets") == 0:
+        log.info("Upgrades: the pet house is busy")
+        if seen is not None:
+            seen["pets_busy"] = True
+        return 0
     open_tab(game, "pets")
     # The tab's counter ("0/1") says so even when the pet's bar under way is
     # green rather than grey.

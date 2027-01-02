@@ -120,14 +120,18 @@ def _until(game: Game, done, timeout: float) -> bool:
 def _still(game: Game, area: Rect, timeout: float) -> None:
     """Until ``area`` stops moving (two looks alike), at most ``timeout`` s."""
     def part(screen):
-        return screen[area.y:area.y + area.h, area.x:area.x + area.w].astype(np.int16)
+        x0, y0 = max(area.x, 0), max(area.y, 0)
+        x1, y1 = max(area.x + area.w, x0), max(area.y + area.h, y0)
+        return screen[y0:y1, x0:x1].astype(np.int16)
     before = part(game._current())
+    if not before.size:
+        return
     deadline = game.clock() + timeout
     while game.clock() < deadline:
         game.wait(POLL, exact=True)
         game.refresh()
         now = part(game.screen)
-        if float(np.abs(now - before).mean()) < LIST_STILL:
+        if now.shape != before.shape or float(np.abs(now - before).mean()) < LIST_STILL:
             return
         before = now
 
@@ -214,23 +218,41 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
     else:
         _still(game, menu, MENU_OPENS)  # it slides open: its buttons found where they stop
         need_refresh = False
-    ok, grey = True, False
-    for group, wanted in ((tuple(lst.resource_filter.values()), resource), (TYPE_BUTTONS, kind),
-                          (SORT_BUTTONS, sort)):
-        if need_refresh or getattr(game, "screen", None) is None:
-            game.refresh()
-            need_refresh = False
+    groups = (
+        (tuple(lst.resource_filter.values()), resource, True),
+        (TYPE_BUTTONS, kind, True),
+        (SORT_BUTTONS, sort, False),
+    )
+    if need_refresh or getattr(game, "screen", None) is None:
+        game.refresh()
+    prefetch = getattr(game, "prefetch", None)
+    if callable(prefetch) and getattr(game, "screen", None) is not None:
+        menu_looks = list(dict.fromkeys((n, menu) for group, _, _ in groups for n in group if game.has(n)))
+        if menu_looks:
+            prefetch(menu_looks)
+    # Pass 1: turn off every lit unwanted button across all groups before checking
+    # wanted ones, so a stale filter (e.g. Hero) never greys out a new resource/type.
+    turned_off = False
+    for group, wanted, _ in groups:
         for name in group:
             m = game.has(name) and name != wanted and game.find(name, region=menu)
             if m and _lit(game.screen, m):
                 game.tap_match(m)  # a second tap turns it off
                 _until(game, lambda: not _lit(game.screen, m), BUTTON_LIGHTS)
+                turned_off = True
+    if turned_off and callable(prefetch) and getattr(game, "screen", None) is not None:
+        wanted_looks = list(dict.fromkeys((w, menu) for _, w, _ in groups if w is not None and game.has(w)))
+        if wanted_looks:
+            prefetch(wanted_looks)
+    ok, grey = True, False
+    for _, wanted, can_empty in groups:
         if wanted is None:
             continue
         m = game.has(wanted) and game.find(wanted, region=menu)
         if not m or _grey(game.screen, m):
             ok = False
-            grey = grey or bool(m)
+            if can_empty:
+                grey = grey or bool(m)
             continue
         if not _lit(game.screen, m):
             game.tap_match(m)
@@ -428,9 +450,11 @@ def dearest_affordable(game: Game, kind: str, amount: int, lst: BuildList = HOME
 
     # Left further down (after an upgrade there's less to spend): back up
     # while even the top row is too dear.
+    on_show = None
     for _ in range(MAX_SORTED_SCROLLS):
-        on_show = priced(game, (kind,), lst)
-        if not on_show or not too_dear(*on_show[0]):
+        cur = priced(game, (kind,), lst)
+        if not cur or not too_dear(*cur[0]):
+            on_show = cur
             break
         before = game.screen
         game.swipe(x, y - LIST_PAGE, x, y, duration_ms=SLOW_SWIPE_MS)
@@ -438,14 +462,23 @@ def dearest_affordable(game: Game, kind: str, amount: int, lst: BuildList = HOME
         if list_still(before, game.screen):
             return None  # the top: even the cheapest is too dear
     best = None
+    best_on_page = False
     for _ in range(MAX_SORTED_SCROLLS):
         boundary = False
-        for m, row in priced(game, (kind,), lst):
+        page_best = None
+        items = on_show if on_show is not None else priced(game, (kind,), lst)
+        on_show = None
+        for m, row in items:
             if too_dear(m, row):
                 boundary = True
                 break
             if row is not None and not passed_over(row, skip):
-                best = row  # cheapest first: the last one before the boundary is the dearest
+                page_best = row  # cheapest first: the last one before the boundary is the dearest
+        if page_best is not None:
+            best = page_best
+            best_on_page = True
+        else:
+            best_on_page = False
         if boundary or list_ends_here(game):
             break
         before = game.screen
@@ -457,6 +490,8 @@ def dearest_affordable(game: Game, kind: str, amount: int, lst: BuildList = HOME
             break
     if best is None:
         return _dearest_above(game, kind, lst, skip, x, y, too_dear)
+    if best_on_page:
+        return _clear_of_top(game, best, kind, lst, x, y)
     # It may be on the page before (the boundary at the top of this one).
     for back in range(2):
         for r in rows(game, (kind,), lst):
@@ -571,7 +606,7 @@ def picked_rows(game: Game, budget: dict[str, int], lst: BuildList, picks: tuple
 
 @_swiping
 def find_row(game: Game, kind: str, price: int, name: str, lst: BuildList = HOME,
-             which: str = "buildings") -> Row | None:
+             which: str = "buildings", *, sorted_max: bool = False) -> Row | None:
     """Bring back into view the row of ``name`` priced ``price`` in
     ``kind``, wherever the list is scrolled to: up to the top, then down.
     None if it isn't there (any more)."""
@@ -582,13 +617,19 @@ def find_row(game: Game, kind: str, price: int, name: str, lst: BuildList = HOME
     game.refresh()
     for up in (True, False):
         for _ in range(MAX_SORTED_SCROLLS):
-            here = [r for r in rows(game, (kind,), lst) if r.price == price]
+            page = rows(game, (kind,), lst)
+            here = [r for r in page if r.price == price]
             named = row_names.names(game, here, lst, which) if here else {}
             if named is None:
                 return None
             for r in here:
                 if named[r] == name:
                     return r
+            if sorted_max and len(page) >= 2:
+                if up and all(r.price > price for r in page):
+                    break
+                if not up and all(r.price < price for r in page):
+                    break
             if not up and list_ends_here(game):
                 break
             before = game.screen
@@ -607,7 +648,7 @@ def upgradable_names(game: Game, lst: BuildList = HOME, which: str = "buildings"
     what can still be upgraded (or built) there. Filtered by nothing; only
     a list read through to its end with every row's name read counts, else
     None (so one misread never makes a building look maxed)."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import row_names
 
@@ -617,7 +658,7 @@ def upgradable_names(game: Game, lst: BuildList = HOME, which: str = "buildings"
     aborted = False
     try:
         return _names_to_the_end(game, lst, which)
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -746,7 +787,7 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     game.refresh()
     top = _list_top(game)
     list_close = game.find(T.CLOSE, region=top) if top is not None else game.find(T.CLOSE)
-    list_y = list_close.y if list_close else 0
+    list_y = list_close.y if list_close else LIST_TOP
     w, _ = game.size
     confirm = None
     locked = False
@@ -758,12 +799,11 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         while confirm is None and game.clock() < deadline:
             game.wait(CONFIRM_POLL)
             game.refresh()
-            if lst.builder_base:
-                game.prefetch([(T.UPGRADE_LOCKED, None), (T.CLOSE, None)])
-            else:
-                game.prefetch([(T.UPGRADE_LOCKED, None), (T.UPGRADE_CONFIRM, None), (T.CLOSE, None)])
-            if placing(game):
-                return PLACED if place(game) else FAILED
+            if not lst.builder_base:
+                game.prefetch([(T.UPGRADE_LOCKED, None), (T.UPGRADE_CONFIRM, None)])
+            pair = placing(game)
+            if pair is not None:
+                return PLACED if (place(game, pair=pair) if place is _REAL_PLACE else place(game)) else FAILED
             if game.has(T.UPGRADE_LOCKED) and game.find(T.UPGRADE_LOCKED):
                 locked = True
                 break
@@ -802,12 +842,13 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
     return UPGRADED if confirm is not None else LOCKED if locked else FAILED
 
 
-def place(game: Game) -> bool:
+def place(game: Game, *, pair: tuple[Match, Match] | None = None) -> bool:
     """Build the building being put down where the game put it (its tick),
     if it may go there; otherwise take it away again (its cross). True if
     it was built (the tick and cross went)."""
     deadline = game.clock() + PLACE_TIMEOUT
-    pair = placing(game)
+    if pair is None:
+        pair = placing(game)
     while pair is None and game.clock() < deadline:
         game.wait(CONFIRM_POLL)
         game.refresh()
@@ -842,6 +883,9 @@ def place(game: Game) -> bool:
         game.tap_match(again[1])
         game.wait(CROSS_WAIT)
     return False
+
+
+_REAL_PLACE = place
 
 
 def _list_top(game: Game) -> Rect | None:

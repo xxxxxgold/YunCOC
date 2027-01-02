@@ -88,7 +88,7 @@ def goblins(game: Game, build: Match | None = None) -> set[str]:
     h = build.h
     x0, x1, y0, y1 = GOBLINS
     found = set()
-    for goblin in game.vision.find_all(game._current(), T.GOBLIN, region=Rect(
+    for goblin in game.find_all(T.GOBLIN, region=Rect(
             build.x + round(x0 * h), build.y + round(y0 * h), round((x1 - x0) * h), round((y1 - y0) * h))):
         found.add("builder" if goblin.x < build.x else "lab")
     return found
