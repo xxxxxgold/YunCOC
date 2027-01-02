@@ -259,6 +259,15 @@ class Slide(QWidget):
 
 def _behind(page: QScrollArea) -> QColor:
     """The colour behind a page's settings: what the window draws in the page's empty left margin."""
+    from qfluentwidgets import isDarkTheme
+
+    from farmbot import look
+
+    parent = page.parentWidget()
+    while parent is not None:
+        if parent.__class__.__name__ == "PageFrame":
+            return look.PAGE.of(isDarkTheme())
+        parent = parent.parentWidget()
     window, view = page.window(), page.viewport()
     at = view.mapTo(window, QPoint(2, view.height() // 2))
     return window.grab(QRect(at, at)).toImage().pixelColor(0, 0)

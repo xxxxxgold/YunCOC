@@ -47,11 +47,17 @@ class LevelTile(TogglePushButton):
         self.maxed = False
         shown = i18n.tr(name)
         self.setAccessibleName(shown)
+        self._shown = shown
         font = QFont(self.font())
         font.setPixelSize(NAME_PX)
         font.setWeight(QFont.DemiBold)  # (picked, it's bold: room for that)
         small = QFont(font)
         small.setPixelSize(LEVEL_PX)
+        self._fonts = (QFont(font), QFont(font), QFont(small), QFont(small))
+        self._fonts[0].setWeight(QFont.Normal)
+        self._fonts[2].setWeight(QFont.Normal)
+        self._name_h = QFontMetrics(font).height()
+        self._level_h = QFontMetrics(small).height()
         width = max(QFontMetrics(font).horizontalAdvance(shown), QFontMetrics(small).horizontalAdvance("Lv 99"))
         self.setFixedSize(width + 2 * TILE_PAD, TILE_HEIGHT)
 
@@ -66,18 +72,20 @@ class LevelTile(TogglePushButton):
         return f"Lv {self.level}"
 
     def paintEvent(self, e) -> None:  # noqa: N802 (Qt's name)
+        from qfluentwidgets import isDarkTheme
+
         super().paintEvent(e)  # (the button itself; it has no text of its own)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        on, enabled = self.isChecked(), self.isEnabled()
-        ink = QColor(str(INK))
+        on, enabled, dark = self.isChecked(), self.isEnabled(), isDarkTheme()
+        ink = INK.of(dark)
         marked = self.maxed and not on
-        name_ink = QColor(str(MUTED)) if marked else QColor(ink)
-        level_ink = QColor(str(GOOD)) if marked else QColor(ink)
+        name_ink = MUTED.of(dark) if marked else QColor(ink)
+        level_ink = GOOD.of(dark) if marked else QColor(ink)
         if not on and not self.maxed:
             level_ink.setAlphaF(0.65)
         if self.maxed:  # (picked too: the outline still says so)
-            outline = QColor(str(GOOD))
+            outline = GOOD.of(dark)
             outline.setAlphaF(0.85 if enabled else 0.5)
             painter.setPen(QPen(outline, 1.5))
             painter.setBrush(Qt.NoBrush)
@@ -87,18 +95,14 @@ class LevelTile(TogglePushButton):
                 c.setAlphaF(c.alphaF() * 0.45)
         pad = TILE_PAD
         text = self.level_text()
-        font = QFont(self.font())
-        font.setPixelSize(NAME_PX)
-        font.setWeight(QFont.DemiBold if on else QFont.Normal)
-        name_h = QFontMetrics(font).height()
+        font = self._fonts[1 if on else 0]
+        name_h = self._name_h
         # The level and the name under it, as one block in the tile's middle; no level
         # (no village data yet): the name alone in the middle.
         top = (self.height() - name_h) // 2
         if text:
-            small = QFont(self.font())
-            small.setPixelSize(LEVEL_PX)
-            small.setWeight(QFont.DemiBold if self.maxed or on else QFont.Normal)
-            level_h = QFontMetrics(small).height()
+            small = self._fonts[3 if (self.maxed or on) else 2]
+            level_h = self._level_h
             top = (self.height() - level_h - name_h + 2) // 2
             painter.setFont(small)
             width = painter.fontMetrics().horizontalAdvance(text)
@@ -107,7 +111,7 @@ class LevelTile(TogglePushButton):
             top += level_h - 2
         painter.setFont(font)
         painter.setPen(name_ink)
-        painter.drawText(QRect(pad, top, self.width() - 2 * pad, name_h), Qt.AlignLeft | Qt.AlignVCenter, i18n.tr(self.name))
+        painter.drawText(QRect(pad, top, self.width() - 2 * pad, name_h), Qt.AlignLeft | Qt.AlignVCenter, self._shown)
         painter.end()
 
 

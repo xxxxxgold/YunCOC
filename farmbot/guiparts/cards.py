@@ -356,6 +356,7 @@ class FoldCard(ExpandSettingCard):
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt's name)
         painter, dark = QPainter(self.viewport()), isDarkTheme()
+        painter.setClipRect(event.rect())
         width = self.viewport().width()
         if not getattr(self.parentWidget(), "is_panel", False):
             look.panel(painter, QRect(0, -20, width, self.viewport().height() + 20), dark)

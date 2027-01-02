@@ -50,6 +50,7 @@ class WarsRaidsMixin:
         yield
         more = MoreCard(FIF.PEOPLE, "More donating and requesting options", "How often, filling up what's left, and emptying "
                         "the Clan Castle")
+        yield
         self.number_range(more, "clan.donate_every_min", "clan.donate_every_max", FIF.DATE_TIME,
                           "Look for requests every", "Minutes, picked at random each time. With attacking off, "
                           "it waits in the village in between. 0 to 0 = every round.", "min")
@@ -113,6 +114,7 @@ class WarsRaidsMixin:
         _add_expanding(donate, more)
         yield
         self.depends("clan.request_troops", "clan.request_every_minutes", "clan.empty_castle")
+        yield
         self._missing_pictures(page, "Donating", "Requesting troops", "Emptying the Clan Castle")
         yield
 

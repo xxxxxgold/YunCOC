@@ -859,8 +859,9 @@ class FarmRow(SimpleCardWidget):
             self.chip.setText("Stopped")  # (not "Off": its switch beside says whether Start farms it)
             attacks = window.stats["attacks"] if window is not None else 0
             self.doing.setText(f"{attacks} attack{'s' * (attacks != 1)} this session" if attacks else "")
-        self.chip.setStyleSheet(f"color: {fg}; background: {bg}; border-radius: 9px; padding: 1px 10px; "
-                                "font-weight: 600;")
+        chip_style = f"color: {fg}; background: {bg}; border-radius: 9px; padding: 1px 10px; font-weight: 600;"
+        if self.chip.styleSheet() != chip_style:
+            self.chip.setStyleSheet(chip_style)
         self.doing.setVisible(bool(self.doing.text()))
         self.open_label.setVisible(self.n in self.hub.open_farms)
         stopping = running and window.switching_off()
@@ -1309,6 +1310,34 @@ def _instance_name(choice: instances.Choice) -> str:
     return f"{name or number} (instance {int(choice.key) + 1})"
 
 
+class _AppInputFilter(QObject):
+    """Lightweight app-wide input filter (avoids routing every Paint/Move through FluentWindow)."""
+
+    _INPUT = {QEvent.Type.KeyPress, QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.Wheel}
+
+    def __init__(self, hub: FarmbotWindow):
+        super().__init__(hub)
+        self._hub = hub
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt's name)
+        kind = event.type()
+        if kind not in self._INPUT:
+            return False
+        hub = self._hub
+        hub.last_input = time.monotonic()
+        if kind == QEvent.Type.KeyPress and event.key() in FocusRing.KEYS:
+            hub._by_keys = True
+        elif kind == QEvent.Type.MouseButtonPress and hub._by_keys:
+            hub._by_keys = False
+            hub._show_focus(None, None)
+        if (kind == QEvent.Type.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and obj is QApplication.focusWidget() and isinstance(obj, QAbstractButton) and obj.isEnabled()
+                and isinstance(obj.window(), FarmbotWindow)):
+            obj.animateClick()
+            return True
+        return False
+
+
 class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, HistoryMixin, HomeVillageMixin,
                     ArmyListMixin, WarsRaidsMixin, BuilderBaseMixin, HowItPlaysMixin, PicturesMixin, SettingsPageMixin, BrowserMixin,
                     RewardsMixin, UpdatesMixin, ChecksMixin, FormStateMixin, FluentWindow):
@@ -1523,16 +1552,16 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         QShortcut(QKeySequence("F5"), self, activated=self.start)
         if farm == 1:  # the main window looks for updates and tells what's new, for every farm
             if self.onboarding_due:
-                QTimer.singleShot(300, self.show_onboarding)
+                QTimer.singleShot(300, self, self.show_onboarding)
             self.update_timer = QTimer(self, interval=600_000, timeout=self._check_for_update)  # hourly at most
             self.update_timer.start()
-            QTimer.singleShot(1500, lambda: splash.after(self._after_update))
-            QTimer.singleShot(600, lambda: splash.after(self._whats_new))
+            QTimer.singleShot(1500, self, lambda: splash.after(self._after_update))
+            QTimer.singleShot(600, self, lambda: splash.after(self._whats_new))
             self._check_for_update()
-            QTimer.singleShot(0, self._apply_web)
+            QTimer.singleShot(0, self, self._apply_web)
             self.scan_emulators()
             self.farms_page.rebuild()
-            QTimer.singleShot(1500, lambda: splash.after(self._prebuild))  # the other farms' windows, so they show at once
+            QTimer.singleShot(1500, self, lambda: splash.after(self._prebuild))  # the other farms' windows, so they show at once
         else:
             self.farms_page.rebuild()
         QShortcut(QKeySequence("Esc"), self, activated=self.stop)
@@ -1540,11 +1569,12 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             QShortcut(QKeySequence(f"Ctrl+{i}"), self, activated=lambda n=name: self.show_page(n))
         qconfig.themeChanged.connect(self._theme_signal)
         if farm == 1:  # one filter for every farm's window: each event passes through all of them
-            QApplication.instance().installEventFilter(self)  # Enter presses the focused button
+            self._input_filter = _AppInputFilter(self)
+            QApplication.instance().installEventFilter(self._input_filter)  # Enter presses the focused button
             self._app_filter = True
             QApplication.instance().focusChanged.connect(self._show_focus)
         if self.LAZY_PAGES:
-            QTimer.singleShot(1500, self._build_pages_idle)
+            QTimer.singleShot(1500, self, self._build_pages_idle)
         else:
             self.build_all_pages()
 
@@ -1694,8 +1724,17 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
 
     def _show_soon(self, name: str) -> None:
         if name in self._lazy and self.isVisible():
-            # The click shows first (the side bar's mark moves), then the page's title and tabs.
-            self._open_next(lambda: (self._page_frame(name), self._show_soon(name)))
+            queued = self.__dict__.setdefault("_queued_pages", set())
+            if name not in queued:
+                queued.add(name)
+
+                def _open_page(n: str = name) -> None:
+                    queued.discard(n)
+                    self._page_frame(n)
+                    self._show_soon(n)
+
+                # The click shows first (the side bar's mark moves), then the page's title and tabs.
+                self._open_next(_open_page)
             return
         self._page_frame(name)
         page = self.pages[name]
@@ -2447,6 +2486,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                    "Open it from the BlueStacks folder, make an instance, then press the refresh button here.",
                    duration=8000, parent=self._shown())
             return
+        if self.creating:
+            return
         before = {c.key for c in instances.choices(DeviceConfig(mode="bluestacks"))}
         try:
             subprocess.Popen([str(manager)])
@@ -2456,20 +2497,41 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.creating = ("Waiting for the new BlueStacks instance: in the Multi-Instance Manager, press Instance, "
                          "then Clone, and clone the instance with the game.")
         self.rebuild_farm_pages()
-        tries = {"left": 200}  # 10 minutes
+        tries = {"left": 200, "busy": False}  # 10 minutes
 
-        def look() -> None:
-            tries["left"] -= 1
-            made = [c for c in instances.choices(DeviceConfig(mode="bluestacks")) if c.key not in before]
+        def finish(made: list) -> None:
+            tries["busy"] = False
+            if self._closing or not isValid(self):
+                return
             if made or tries["left"] <= 0:
-                timer.stop()
+                if getattr(self, "_bluestacks_timer", None) is timer:
+                    self._bluestacks_timer = None
+                if isValid(timer):
+                    timer.stop()
+                    timer.deleteLater()
                 self.creating = ""
                 self.scan_emulators()
                 self.rebuild_farm_pages()
                 if made:
                     self.add_farm(made[0].device())
 
+        def look() -> None:
+            if tries["busy"] or self._closing:
+                return
+            tries["busy"] = True
+            tries["left"] -= 1
+
+            def probe() -> None:
+                try:
+                    made = [c for c in instances.choices(DeviceConfig(mode="bluestacks")) if c.key not in before]
+                except Exception:  # noqa: BLE001
+                    made = []
+                self.events.put(("call", lambda m=made: finish(m)))
+
+            self._spawn(probe)
+
         timer = QTimer(self, interval=3000, timeout=look)
+        self._bluestacks_timer = timer
         timer.start()
 
     def farm_running(self, n: int) -> bool:
@@ -3846,7 +3908,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         shown = []
 
         def show() -> None:
-            if shown:
+            if shown or self._closing or not (isValid(body) and isValid(card)):
                 return
             shown.append(True)
             body.ensureWidgetVisible(card, 0, 80)
@@ -3854,13 +3916,13 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
 
         folds = _folded_in(card)
         if not folds:
-            QTimer.singleShot(80, show)
+            QTimer.singleShot(80, self, show)
             return True
         # Folded: scrolled to once the fold has grown (and the page with it), else it's still below the view.
-        folds[-1].expandAni.finished.connect(lambda: QTimer.singleShot(60, show), Qt.SingleShotConnection)
+        folds[-1].expandAni.finished.connect(lambda: QTimer.singleShot(60, self, show), Qt.SingleShotConnection)
         for fold in folds:
             fold.setExpand(True)
-        QTimer.singleShot(1500, show)  # (in case the fold doesn't animate)
+        QTimer.singleShot(1500, self, show)  # (in case the fold doesn't animate)
         return True
 
     # ------------------------------------------------------------ bot
@@ -4451,19 +4513,25 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         if qconfig.get(qconfig.themeMode) != theme:  # the same theme again would only restyle every widget (seconds)
             _setting_theme = self._applying_theme = True  # setTheme restyles every widget itself, after its themeChanged
             try:
-                setTheme(theme, lazy=True)  # (what's in view now; the rest as it's shown, or before: _restyle_rest)
+                with self._building():
+                    setTheme(theme, lazy=True)  # (what's in view now; the rest as it's shown, or before: _restyle_rest)
             finally:
                 _setting_theme = self._applying_theme = False
-            QTimer.singleShot(0, self._restyle_rest)
-        self._theme_changed()
+            QTimer.singleShot(16, self, self._restyle_rest)
+        with self._building():
+            self._theme_changed()
 
     def _restyle_rest(self) -> None:
         """After a change of theme: every widget out of view given it too, a
         few at a time (all at once held the window up for seconds)."""
+        if self._closing or not isValid(self):
+            return
         self._to_restyle = fluent.left_to_restyle()
         self._restyle_some()
 
     def _restyle_some(self) -> None:
+        if self._closing or not isValid(self):
+            return
         until = time.perf_counter() + PIECE_S
         while self._to_restyle and time.perf_counter() < until:
             fluent.restyle(self._to_restyle.pop())
@@ -4629,9 +4697,10 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                     notice(InfoBarIcon.WARNING, "Diagnostic recording", str(data), duration=5000, parent=self)
                 elif kind == "finished":
                     self._stop_when_paused = False
-                    if not self._running():  # (else started again already, maybe for another account)
-                        self.play_next.clear()
-                    QTimer.singleShot(0, self.refresh_farm_pages)  # its row says it's off
+                    if self._running():  # (started again already before this stale event was polled)
+                        continue
+                    self.play_next.clear()
+                    QTimer.singleShot(0, self, self.refresh_farm_pages)  # its row says it's off
                     if self.status_now.state != "problem":
                         self._show_status(self._stopped_status())
                     self.stop_button.setEnabled(False)
@@ -4645,17 +4714,19 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                         self._show_status(describe_status(
                             f"Closed until {until:%a %H:%M}: Windows opens COCFARM for the clan war" if war else
                             f"Closed until {until:%a %H:%M}: Windows opens COCFARM for the next upgrade"))
-                        QTimer.singleShot(3000, self._close_for_wake)
+                        QTimer.singleShot(3000, self, self._close_for_wake)
         except queue.Empty:
             pass
 
-    def _ai_group(self, page: Page) -> None:
+    def _ai_group(self, page: Page):
         """Bug report → your own AI: Ollama, on this PC, explains the errors."""
         ai = page.add(Group("Ask your own AI (optional)"))
         self.switch(ai, "ai.enabled", FIF.ROBOT, "Use your Ollama",
                     "A free AI on this PC (Ollama) explains errors and changes settings from a sentence.")
+        yield
         self.text(ai, "ai.ollama_url", FIF.LINK, "Ollama address",
                   "Where Ollama answers: this PC unless you run it elsewhere.", width=220)
+        yield
         self.ai_model = EditableComboBox()
         self.ai_model.setFixedWidth(200)
         self.ai_model.setPlaceholderText("the best tested one")
@@ -4665,6 +4736,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._card(ai, "ai.model", FIF.TILES, "Model",
                    "Gemma, Qwen, Llama or any other you downloaded with Ollama (\"ollama pull qwen3.5:4b\"). "
                    "Smaller ones answer sooner.", self.ai_model, refresh)
+        yield
         self.ai_button = PushButton(FIF.QUESTION, "Explain")
         self.ai_button.clicked.connect(self._ask_ai)
         self.ai_status = CaptionLabel("")
@@ -4676,11 +4748,14 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.ai_answer.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.ai_answer.hide()
         page.add(self.ai_answer)
+        yield
         command = self._ai_command_cards(ai, page)
+        yield
         self.number(ai, "ai.suggest_every", FIF.ROBOT, "Suggest what to do next",
                     "Every this many attacks, your Ollama suggests a next step. 0: never.", "attacks")
         self.shown_when("ai.enabled", "ai.ollama_url", "ai.model", wrong, command, "ai.suggest_every")
-        self._commander_cards(ai)
+        yield
+        yield from self._commander_cards(ai)
 
     def _trace_group(self, page: Page):
         """Settings → Help: flight recorder that captures frames, actions and logs for AI analysis."""
@@ -4734,9 +4809,14 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         return instances.resolve(self.config, self.config.trace.folder or "recordings")
 
     def _open_recordings(self) -> None:
+        import os
+
         folder = self._recordings_root()
-        folder.mkdir(parents=True, exist_ok=True)
-        os.startfile(str(folder.resolve()))
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder.resolve()))
+        except OSError as exc:
+            log.debug("Couldn't open recordings folder %s: %s", folder, exc)
 
     def _save_trace_snapshot(self) -> None:
         rec = self._recorder
@@ -4781,16 +4861,18 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
 
         threading.Thread(target=work, name="trace-export", daemon=True).start()
 
-    def _commander_cards(self, group) -> None:
+    def _commander_cards(self, group):
         """The attack commander (``farmbot/commander.py``)."""
         self.segments(group, "ai.commander", FIF.FLAG, "Attack commander",
                       "Plans your home village attacks: the side, the waves, the spells. Suggest: only writes its plan "
                       "in the log. Plan: attacks follow it. Plan and command: it gives orders during the battle too.",
                       {"off": "Off", "suggest": "Suggest", "plan": "Plan", "full": "Plan and command"}, width=125)
+        yield
         self.segments(group, "ai.commander_by", FIF.PEOPLE, "Who commands",
                       "COCFARM's own rules answer at once and need nothing else. Your Ollama: the model above, with "
                       "Use your Ollama on; if it's slow or wrong, the attack goes on by the plan.",
                       {"scorer": "COCFARM's rules", "ollama": "Your Ollama"}, width=130)
+        yield
         self.toggle_row(group, FIF.GAME, "Attacks it plans",
                         "Farming attacks are only planned, one plan for several attacks.",
                         {"ai.commander_war": "War", "ai.commander_ranked": "Ranked", "ai.commander_farming": "Farming"})
@@ -5126,7 +5208,22 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         if self.web_server is not None:
             self.web_server.close()
             self.web_server = None
-        QApplication.instance().removeEventFilter(self)
+        app = QApplication.instance()
+        if app is not None and self._app_filter:
+            app.removeEventFilter(getattr(self, "_input_filter", self))
+            try:
+                app.focusChanged.disconnect(self._show_focus)
+            except (RuntimeError, TypeError):
+                pass
+        self._app_filter = False
+        for attr in ("poll_timer", "clock_timer", "update_timer", "_maker", "upgrades_timer",
+                     "busy_timer", "_bluestacks_timer"):
+            timer = getattr(self, attr, None)
+            if timer is not None and isValid(timer):
+                timer.stop()
+        farms_timer = getattr(getattr(self, "farms_page", None), "timer", None)
+        if farms_timer is not None and isValid(farms_timer):
+            farms_timer.stop()
         # Let go of the app-wide hooks, so a closed window can be freed.
         logging.getLogger().removeHandler(self.log_handler)
         try:

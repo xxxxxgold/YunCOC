@@ -77,7 +77,7 @@ class PicturesMixin:
                    self.report_errors, copy_logs)
         yield
         self._show_error_count()
-        self._ai_group(page)
+        yield from self._ai_group(page)
         yield
         yield from self._trace_group(page)
         yield
@@ -96,6 +96,7 @@ class PicturesMixin:
         self.error_screen_list.setMinimumHeight(300)
         self.error_screen_list.currentRowChanged.connect(self._error_screen_selected)
         body.addWidget(self.error_screen_list)
+        yield
         right = QVBoxLayout()
         right.setSpacing(8)
         self.error_screen_status = CaptionLabel("")

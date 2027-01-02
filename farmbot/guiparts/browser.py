@@ -78,6 +78,10 @@ class BrowserMixin:
 
     def _apply_web(self) -> None:
         """Start, stop or restart the dashboard's server to match the settings (the main window's)."""
+        from shiboken6 import isValid
+
+        if self._closing or not isValid(self):
+            return
         from farmbot import web, webauth
 
         cfg = self.config.web

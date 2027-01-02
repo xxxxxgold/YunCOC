@@ -46,6 +46,7 @@ class MakingMixin:
         build = self._lazy.get(name)
         if build is None:
             return
+        before = set(self.bindings)
         with self._building():
             page = build()
         self._lazy.pop(name, None)  # (only once built: a build that failed is tried again)
@@ -54,6 +55,18 @@ class MakingMixin:
         # In the side bar's order, as if it had been built with the window.
         self.pages = dict(sorted(self.pages.items(), key=lambda kv: self._page_order.index(kv[0])))
         self._tabs_built_later(page)
+        added = [path for path in self.bindings if path not in before]
+        if added and getattr(self, "_wired", False):
+            was = self._loading
+            self._loading = True
+            try:
+                for path in added:
+                    if path in self._pending:
+                        self.bindings[path].set(self._pending.pop(path))
+                    self.bindings[path].connect(self._binding_changed)
+            finally:
+                self._loading = was
+            self._changed(save=False)
 
     def build_page(self, name: str) -> None:
         """The page ``name`` with the settings of the tab it opens on, all there when this returns."""
@@ -305,14 +318,15 @@ class MakingMixin:
         (building sends tens of thousands, a fifth of the time)."""
         hub = self.hub or self
         quiet = hub._app_filter
+        target = getattr(hub, "_input_filter", hub)
         if quiet:
-            QApplication.instance().removeEventFilter(hub)
+            QApplication.instance().removeEventFilter(target)
             hub._app_filter = False
         try:
             yield
         finally:
             if quiet:
-                QApplication.instance().installEventFilter(hub)
+                QApplication.instance().installEventFilter(target)
                 hub._app_filter = True
 
     def build_all_pages(self) -> None:

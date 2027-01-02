@@ -7,6 +7,11 @@
 ## [未发布]
 
 ### 优化
+- **桌面端主题切换、首展折叠、长页滚动与懒建页交互全面提速**：
+  - `slide.py` 的 `_behind()` 在位于 `PageFrame` 内时直接取主题页面底色 `look.PAGE.of(isDarkTheme())` 替代 `window.grab()` 整窗抓图（消除首个折叠卡片展开时的 ~168ms 卡顿，`More search options: first open` 由 `160ms` 降至 `79ms`）。
+  - `fluent.py` 将 2,000+ 控件的 Qt `setProperty("dirty-qss", True)` 动态属性事件改为轻量 Python `_dirty` 集合追踪，为 `_icon.writeSvg` 增加 `@lru_cache(maxsize=512)` 矢量图标缓存，并跳过未自定义色值的 `FluentLabelBase._applyThemeColor` 空操作；`gui.py` 将 `_apply_theme()` 包裹在 `_building()` 内并分帧推迟隐藏页重绘（`gui_bench.py` 实测主题切换由 `387ms` 降至 `100ms`，提速 `3.87×`）。
+  - `look.py`、`guiparts/pages.py` 与 `guiparts/cards.py` 为 `Group.paintEvent`、`FoldCard.paintEvent` 与 `look.rows()` 增加 `event.rect()` 裁切感知绘制；`guiparts/pickers.py` 在 `LevelTile` 缓存字体、文本宽度与单次主题判定（`scroll Home village / Upgrades` 由 `115ms` 降至 `14ms`，提速 `8.2×`，17 页滚动中 16 页达到 60fps 帧预算内）。
+  - `gui.py`、`guiparts/pictures.py` 与 `guiparts/wars_raids.py` 新增轻量 `_AppInputFilter` 应用级事件过滤器，将 `_ai_group()` 与 `_commander_cards()` 改为流式 `Pieces` 生成器并在重卡片组间增加 `yield` 分片（`Home village / Clan` 首开由 `135ms` 降至 `34ms`，`Settings / Help` 由 `124ms` 降至 `26ms`，`Ctrl+F` 首次搜索就绪时间由 `10.0s` 降至 `4.97s`）。
 - **主/夜世界巡检同帧资源复用、升级单次读库与调参缓存提速**：
   - `botparts/village.py` 与 `botparts/clan.py` 在 `maintain_village()` 连续只读巡检（采集器/战利品车/墓碑/工坊/商店免费礼/零食）间增加同帧复用守卫 `_idle_refresh()` / `_idle_loot()`（任一操作前立即失效），并让 `know_village()` 仅在村庄数据对象实际变更时才触发 `_on_village` 通知主界面（消除每轮无意义的全窗表单重算）。
   - `botparts/builder_base.py` 在 `builder_cycle()` 连续无动作满库巡检（圣水车/采集/升级/满库切村/开战前基线）间通过 `_idle_bb_loot()` 复用同帧资源并向 `_builder_battle(before=...)` 透传；`botparts/upgrades.py` 在 `_upgrades()` 中合并原先非满库回合最多 4 次连续 `read_resources()` 为单次读库；`tuner.py` 为 `load()` 增加基于 `(mtime_ns, size)` 的线程安全深拷贝缓存。
@@ -84,6 +89,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端打开录制目录崩溃、懒建页无标签页面开关失灵与窗口关闭生命周期泄漏修复**：
+  - `gui.py` 修复 `_open_recordings()` 缺少 `import os` 触发 `NameError`（点击“打开目录”按钮直接报错）并补充 `OSError` 防护；修复 `_poll()` 中旧线程残留 `"finished"` 事件在机器人重启后误禁用停止按钮的竞态缺陷；在 `closeEvent()` 清理 `focusChanged`、停止全部活跃定时器并为延迟 `QTimer.singleShot` 绑定 `self` 接收者与 `isValid` 校验；补齐 `_show_soon` 同页排队去重、`FarmRow.refresh()` 样式表去重与 `_create_in_bluestacks()` 防重入和后台线程执行。
+  - `guiparts/making.py` 修复 `_page_frame()` 未对无二级标签的懒建页面（如“奖励链接”）回填并绑定 `self._pending` 控件的缺陷（此前切换页内开关永远显示关闭且修改丢失）。
+  - `guiparts/browser.py` 为 `_apply_web()` 增加关闭态与对象存活守卫，防止主窗口关闭期间意外重新拉起本地网页服务。
 - **账号切换视图重置、满库切号返乡、部落战配兵重试与部落竞赛打资源挑战漏检修复**：
   - `botparts/recovery.py` 修复达到 `RECENTRE_RETIRE`（10 轮居中退休）后 `_centred()` 提前返回导致 `_home_fresh` 永不清空、进而引发每轮无条件缩屏并不断覆写 `zoom_reference` 的缺陷。
   - `botparts/accounts.py` 在 `_became()` 切号时同步重置 `_home_view`、`_home_fresh`、`game.zoom_reference` 与 `game._zoomed_views`（防止新账号沿用上一账号村庄截图做居中与捏合检测），并修正 `_first_free()` 过滤掉当前已切入忙碌账号导致误停或睡眠过长的问题。

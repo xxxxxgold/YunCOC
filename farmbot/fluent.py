@@ -132,14 +132,15 @@ class _FirstDrawn(QObject):
     def eventFilter(self, widget: QWidget, event: QEvent) -> bool:  # noqa: N802 (Qt's name)
         if event.type() == QEvent.Type.Paint:
             widget.removeEventFilter(self)
-            if widget.property("dirty-qss"):
-                widget.setProperty("dirty-qss", False)
+            if widget in _dirty:
+                _dirty.discard(widget)
                 if widget in _sheets.styleSheetManager.widgets:
                     widget.setStyleSheet(_sheets.getStyleSheet(_sheets.styleSheetManager.source(widget)))
         return False
 
 
 _first_drawn: _FirstDrawn | None = None
+_dirty: set[QWidget] = set()
 
 
 def _register(manager, source, widget: QWidget, reset: bool = True) -> None:
@@ -147,7 +148,7 @@ def _register(manager, source, widget: QWidget, reset: bool = True) -> None:
         source = _sheets.StyleSheetFile(source)
     new = widget not in manager.widgets
     if new:
-        widget.destroyed.connect(lambda: manager.deregister(widget))
+        widget.destroyed.connect(lambda: (_dirty.discard(widget), manager.deregister(widget)))
         widget.fluent_style = True  # (a style of its own set from now on is put on it at once)
     if new or reset:
         manager.widgets[widget] = _sheets.StyleSheetCompose([source, _sheets.CustomStyleSheet(widget)])
@@ -163,11 +164,13 @@ def _update_styles(lazy: bool = False) -> None:
     for widget, source in list(manager.items()):
         try:
             if not (lazy and widget.visibleRegion().isNull()):
+                _dirty.discard(widget)
                 _sheets.setStyleSheet(widget, source, qconfig.theme)
-            else:
-                widget.setProperty("dirty-qss", True)
+            elif widget not in _dirty:
+                _dirty.add(widget)
                 widget.installEventFilter(_first_drawn)  # (again: it stays there once)
         except RuntimeError:  # deleted
+            _dirty.discard(widget)
             manager.deregister(widget)
 
 
@@ -198,6 +201,27 @@ def speed_up() -> None:
     if _icon.drawSvgIcon is draw_svg:
         return
     _icon.drawSvgIcon = draw_svg
+    write_svg = _icon.writeSvg
+
+    @lru_cache(maxsize=512)
+    def _write_svg_cached(icon_path: str, idx_key: tuple | None, attrs_key: tuple) -> str:
+        return write_svg(icon_path, list(idx_key) if idx_key is not None else None, **dict(attrs_key))
+
+    def _write_svg(iconPath: str, indexes=None, **attributes) -> str:  # noqa: N803 (library signature)
+        idx_key = tuple(indexes) if indexes is not None else None
+        return _write_svg_cached(iconPath, idx_key, tuple(sorted(attributes.items())))
+
+    _icon.writeSvg = _write_svg
+    from qfluentwidgets.components.widgets.label import FluentLabelBase
+
+    orig_apply = FluentLabelBase._applyThemeColor
+
+    def _apply_theme_color(self) -> None:
+        if self.lightColor is None and self.darkColor is None:
+            return
+        orig_apply(self)
+
+    FluentLabelBase._applyThemeColor = _apply_theme_color
     read, fill = _sheets.getStyleSheetFromFile, _sheets.renderQss
     # (its sheets are built into it, so they never change; a file's own path is a str too)
     _sheets.getStyleSheetFromFile = lru_cache(maxsize=256)(
@@ -245,29 +269,34 @@ def _follow_windows() -> None:
 def left_to_restyle() -> list:
     """After a quick change of theme: the widgets not in view, still to be
     given the new one (each is when it's first drawn, if not before)."""
-    out = []
-    for widget in list(_sheets.styleSheetManager.widgets):
-        try:
-            if widget.property("dirty-qss"):
-                out.append(widget)
-        except RuntimeError:  # deleted
-            pass
-    return out
+    from shiboken6 import isValid
+
+    valid = []
+    widgets = _sheets.styleSheetManager.widgets
+    for widget in list(_dirty):
+        if isValid(widget) and widget in widgets:
+            valid.append(widget)
+        else:
+            _dirty.discard(widget)
+    return valid
 
 
 def restyle(widget) -> None:
     """Give ``widget`` the theme it missed (:func:`left_to_restyle`)."""
     try:
-        if widget.property("dirty-qss"):
-            widget.setProperty("dirty-qss", False)
+        if widget in _dirty:
+            _dirty.discard(widget)
+            if _first_drawn is not None:
+                widget.removeEventFilter(_first_drawn)
             if widget in _sheets.styleSheetManager.widgets:
                 _sheets.setStyleSheet(widget, _sheets.styleSheetManager.source(widget), qconfig.theme, register=False)
     except RuntimeError:
-        pass
+        _dirty.discard(widget)
 
 
 def without_sheet(widget) -> None:
     """Take the library's style sheet off ``widget``, for one that has many
     others inside: each of them is gone through when it's set."""
+    _dirty.discard(widget)
     _sheets.styleSheetManager.deregister(widget)
     widget.setStyleSheet("")

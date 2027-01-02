@@ -505,3 +505,65 @@ def test_cycle50_gui_fixes_and_dialogs(tmp_path):
         app.processEvents()
     finally:
         window.close()
+
+
+def test_cycle52_p0_and_lifecycle(tmp_path, monkeypatch):
+    pytest.importorskip("farmbot.gui")
+    import os
+
+    from farmbot.config import Config, load_config, save_config
+    from farmbot.gui import FarmbotWindow, create_app
+
+    cfg = Config()
+    cfg.bot.claim_rewards = True
+    cfg.bot.claim_shop_gift = False
+    path = tmp_path / "farmbot.toml"
+    save_config(cfg, path)
+
+    app = create_app()
+    window = FarmbotWindow(str(path))
+    try:
+        # P0-1: _open_recordings works without NameError: os and catches OSError.
+        opened = []
+        monkeypatch.setattr(os, "startfile", lambda p: opened.append(p))
+        window._open_recordings()
+        assert len(opened) == 1
+        monkeypatch.setattr(os, "startfile", lambda p: (_ for _ in ()).throw(OSError("denied")))
+        window._open_recordings()
+
+        # P0-2: Lazy non-tabbed Reward links hydrates from _pending and saves edits.
+        window.show_page("Reward links", soon=False)
+        assert window.bindings["bot.claim_rewards"].get() is True
+        assert "bot.claim_rewards" not in window._pending
+        window.bindings["bot.claim_shop_gift"].set(True)
+        assert window.collect()["bot.claim_shop_gift"] is True
+        assert window._autosave() is True
+        assert load_config(path).bot.claim_shop_gift is True
+
+        # P0-3: Stale "finished" event while a new run is alive does not disable Stop or mark Stopped.
+        from farmbot.gui import describe_status
+
+        window.thread = type("_Alive", (), {"is_alive": lambda self: True})()
+        window.stop_button.setEnabled(True)
+        running_status = describe_status("Attacking")
+        window._show_status(running_status)
+        window.events.put(("finished", None))
+        window._poll()
+        assert window.stop_button.isEnabled() is True
+        assert window.status_now.state == running_status.state
+        window.thread = None
+
+        # P1-4: closeEvent stops timers, detaches focusChanged, and prevents post-close _apply_web restart.
+        window.config.web.enabled = True
+        window.close()
+        assert not window.poll_timer.isActive()
+        assert not window.clock_timer.isActive()
+        assert not window.update_timer.isActive()
+        assert not window.upgrades_timer.isActive()
+        assert not window.farms_page.timer.isActive()
+        window._apply_web()
+        assert window.web_server is None
+    finally:
+        window.thread = None
+        if not window._closing:
+            window.close()

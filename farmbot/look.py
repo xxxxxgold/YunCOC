@@ -99,11 +99,17 @@ def divider(painter: QPainter, left: float, right: float, y: float, dark: bool, 
     painter.drawLine(QPointF(left + start, y + 0.5), QPointF(right - end, y + 0.5))
 
 
-def rows(painter: QPainter, cards: list, dark: bool) -> None:
+def rows(painter: QPainter, cards: list, dark: bool, clip: QRect | None = None) -> None:
     """The lines between ``cards`` (widgets, in any order), each under the one above it."""
     shown = sorted((c.geometry() for c in cards), key=QRect.top)
+    top_bound = clip.top() - 2 if clip is not None else None
+    bot_bound = clip.bottom() + 2 if clip is not None else None
+    rtl = cards[0].isRightToLeft()
     for above in shown[:-1]:
-        divider(painter, above.left(), above.right(), above.bottom(), dark, cards[0].isRightToLeft())
+        y = above.bottom()
+        if top_bound is not None and (y < top_bound or y > bot_bound):
+            continue
+        divider(painter, above.left(), above.right(), y, dark, rtl)
 
 
 def _mix(over: QColor, under: QColor, share: float) -> QColor:

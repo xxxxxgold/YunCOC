@@ -82,10 +82,12 @@ class Group(SettingCardGroup):
         cards = look.settings_in(self)
         if not cards:
             return
+        clip = event.rect()
         painter, dark = QPainter(self), isDarkTheme()
+        painter.setClipRect(clip)
         top = min(c.y() for c in cards)
         look.panel(painter, QRect(0, top, self.width(), max(c.geometry().bottom() for c in cards) + 1 - top), dark)
-        look.rows(painter, cards, dark)
+        look.rows(painter, cards, dark, clip=clip)
 
     def event(self, event) -> bool:
         if event.type() == QEvent.LayoutRequest:  # (a card came, went or grew: the lines move)
