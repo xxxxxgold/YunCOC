@@ -109,6 +109,10 @@ def test_all_gui_visible_logs_translated():
             assert body != line, f"Dynamic log untranslated: {line!r}"
         assert zh_log.translate_log("12:00:00  [farm 2] Attack #3 done")[0] == "12:00:00  [实例 2] 第 3 场进攻完成"
         assert zh_log.translate_log("12:00:00  Troop bar: troop x4, siege, spell")[0] == "12:00:00  出兵栏：兵种 ×4，攻城机器，法术"
+        assert zh_log.translate_log("12:00:00  The boat is behind the Battle button; dragging the view")[0] == (
+            "12:00:00  大船被进攻按钮遮挡，正在拖动视野")
+        assert zh_log.translate_log("12:00:00  The boat is out of sight; dragging the view")[0] == (
+            "12:00:00  大船位于视野之外，正在拖动视野")
     finally:
         i18n.use(i18n.ENGLISH)
 
