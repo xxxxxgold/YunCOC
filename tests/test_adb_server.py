@@ -350,3 +350,47 @@ def test_the_usual_shared_server_is_never_left(silent):
     with pytest.raises(DeviceError):
         d.connect()
     assert d._server == [] and d._port == 5037
+
+
+def test_second_device_uses_synced_port_for_adb_and_bad_hex_raises_device_error(silent):
+    import socket
+    import threading
+    from farmbot import adb_server
+
+    seen_cmds: list[list[str]] = []
+
+    def runner(cmd):
+        seen_cmds.append(list(cmd))
+        if len(seen_cmds) == 1:
+            raise DeviceError(FROZEN.format(port=silent))
+        return b"connected to 127.0.0.1:5706\n"
+
+    d1 = AdbDevice("127.0.0.1:5705", "shared-sync-adb", runner)
+    d2 = AdbDevice("127.0.0.1:5706", "shared-sync-adb", runner)
+    with pytest.raises(DeviceError):
+        d1.connect()
+    moved_port = d1._port
+    assert moved_port != silent
+
+    d2.connect()
+    d2.tap_once(10, 20)
+    assert seen_cmds[1][:3] == ["shared-sync-adb", "-P", str(moved_port)]
+    assert seen_cmds[2][:3] == ["shared-sync-adb", "-P", str(moved_port)]
+
+    # Malformed non-hex 4-byte length from a misbehaving peer raises DeviceError, not ValueError.
+    with socket.socket() as srv:
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _ = srv.accept()
+            with conn:
+                conn.recv(256)
+                conn.sendall(b"FAILZZZZ")
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        with pytest.raises(DeviceError, match="bad length header"):
+            adb_server._server_features(port, "127.0.0.1:5705")
+        t.join(timeout=2)

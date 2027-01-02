@@ -62,7 +62,7 @@ def _blank(mask: np.ndarray, rects: list[list[int]]) -> None:
     h, w = mask.shape[:2]
     for values in rects:
         r = Rect.from_list(values).resolve(w, h)
-        mask[max(r.y, 0):r.y + r.h, max(r.x, 0):r.x + r.w] = 0
+        mask[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)] = 0
 
 
 def base_mask(shape: tuple, outline: list[Point]) -> np.ndarray:
@@ -104,11 +104,18 @@ def find(screen: np.ndarray, outline: list[Point], exclude: list[list[int]] = ()
     picture, each weighed by its size."""
     inside = base_mask(screen.shape, outline)
     _blank(inside, list(exclude))
-    width = screen.shape[1]
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    spots = _patches(hsv, inside, ELIXIR, ELIXIR_MIN_AREA, width, "elixir")
+    bx, by, bw, bh = cv2.boundingRect(inside)
+    if bw == 0 or bh == 0:
+        return []
+    h, w = screen.shape[:2]
+    pad = max(2, round(scaled(2, w)))
+    x0, y0 = max(bx - pad, 0), max(by - pad, 0)
+    x1, y1 = min(bx + bw + pad, w), min(by + bh + pad, h)
+    hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+    spots = [Spot(s.kind, (s.point[0] + x0, s.point[1] + y0), s.weight)
+             for s in _patches(hsv, inside[y0:y1, x0:x1], ELIXIR, ELIXIR_MIN_AREA, w, "elixir")]
     spots += [Spot("taught", p, TAUGHT_AREA) for p in taught
-              if 0 <= p[0] < inside.shape[1] and 0 <= p[1] < inside.shape[0] and inside[p[1], p[0]]]
+              if 0 <= p[0] < w and 0 <= p[1] < h and inside[p[1], p[0]]]
     return spots
 
 

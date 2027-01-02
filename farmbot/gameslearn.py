@@ -98,14 +98,15 @@ class Learned:
 
     def add(self, row: dict) -> None:
         """Keeps ``row`` (in memory at least, if it can't be written)."""
-        self.refresh()
         row = {"at": round(self.now()), **row}
-        self.rows.append(row)
         if self.path is None:
+            self.rows.append(row)
             return
-        try:
-            line = json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n"
-            with _lock:
+        with _lock:
+            self.refresh()
+            self.rows.append(row)
+            try:
+                line = json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n"
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 with open(self.path, "a+b") as f:
                     if f.tell():  # (a line cut off by a crash: the new one starts on its own)
@@ -116,8 +117,8 @@ class Learned:
                     f.flush()
                 stat = self.path.stat()
                 self._stamp = None if self._stamp is None else (stat.st_mtime_ns, stat.st_size)
-        except (OSError, TypeError, ValueError) as e:
-            log.debug("Clan Games: a result couldn't be kept: %s", e)
+            except (OSError, TypeError, ValueError) as e:
+                log.debug("Clan Games: a result couldn't be kept: %s", e)
 
     def of(self, key: str, town_hall: int | None) -> list[dict]:
         """The results of challenge ``key`` at ``town_hall``, oldest first."""

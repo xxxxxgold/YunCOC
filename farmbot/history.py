@@ -113,7 +113,7 @@ def _upgrade_header(path: Path) -> None:
     with path.open(newline="", encoding="utf-8") as f:
         f.readline()  # (the old header)
         rest = f.read()
-    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")  # (whole or not at all: it's the only copy)
+    temp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")  # (whole or not at all: it's the only copy)
     try:
         with temp.open("w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow(COLUMNS)
@@ -175,7 +175,7 @@ def _rewrite(path: Path, account_for: Callable[[str, str], str | None]) -> None:
             line[header.index("account")], changed = new, True
     if not changed:
         return
-    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    temp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         with temp.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
@@ -514,7 +514,10 @@ def book(path: str | Path, today: date | None = None) -> Book:
         if known is None or known[0] != key:
             if not path.is_file():
                 return Book(since=since)
-            header, start, data = _open(path)
+            try:
+                header, start, data = _open(path)
+            except OSError:
+                return known[1] if known is not None else Book(since=since)
             added = _add_to(known[1], known[2], data) if known is not None and known[1].since == since else None
             known = _BOOKS[path] = (key, *(added or _read_book(path, since, header, start, data)))
         return known[1]
@@ -589,7 +592,7 @@ def _save_totals(path: Path, found: Book, data: bytes) -> None:
             "accounts": {k: asdict(v) for k, v in found.past_accounts.items()},
             "days": {f"{day}": [n, loot.gold, loot.elixir, loot.dark] for day, (n, loot) in found.past_days.items()}}
     target = totals_path(path)
-    temp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    temp = target.with_name(f"{target.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         temp.write_text(json.dumps(kept, ensure_ascii=False, separators=(",", ":"), default=datetime.isoformat),
                         encoding="utf-8")

@@ -45,7 +45,7 @@ from contextlib import ExitStack
 from urllib.parse import urlparse
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from farmbot import __version__
 
@@ -134,18 +134,38 @@ def can_install() -> bool:
     return bool(getattr(sys, "frozen", False)) and sys.platform == "win32"
 
 
+_STATE_LOCK = threading.Lock()
+_CHECK_KEYS = ("repo", "latest", "etag", "checked", "wait_until")
+
+
 def _load(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def _save(path: Path, state: dict) -> None:
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
     try:
-        path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        os.replace(temp, path)
     except OSError as exc:
         log.debug("Couldn't save %s: %s", path, exc)
+        temp.unlink(missing_ok=True)
+
+
+def _mutate_state(path: Path, fn: Callable[[dict], Any]) -> Any:
+    """Atomically read-modify-write ``update.json`` under :data:`_STATE_LOCK`."""
+    with _STATE_LOCK:
+        state = _load(path)
+        before = json.dumps(state, sort_keys=True)
+        result = fn(state)
+        if json.dumps(state, sort_keys=True) != before:
+            _save(path, state)
+        return result
 
 
 def _release(data: dict, repo: str) -> Release:
@@ -214,9 +234,12 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
     if not REPO_RE.fullmatch(repo):
         return Check(None, 'Update checks are off: the repository in settings must look like "owner/name".')
     state_path = state_path or STATE
-    state = _load(state_path)
-    if state.get("repo") != repo:
-        state = {"repo": repo}
+    with _STATE_LOCK:
+        state = _load(state_path)
+    repo_changed = state.get("repo") != repo
+    if repo_changed:
+        state = {k: v for k, v in state.items() if k not in _CHECK_KEYS}
+        state["repo"] = repo
     t = now()
     gap = MIN_GAP if force else CHECK_EVERY
     if t < state.get("wait_until", 0):
@@ -234,26 +257,38 @@ def check(repo: str, current: str = __version__, *, force: bool = False, state_p
         except Exception as exc:  # offline, DNS, timeout...
             log.debug("Update check failed: %s", exc)
             return _answer(state, current, "Couldn't reach GitHub. Check your internet connection.")
+        updates: dict[str, Any] = {"repo": repo}
+        drops: set[str] = set()
         if status == 200:
             try:
-                state["latest"] = asdict(_release(json.loads(body), repo))
+                updates["latest"] = asdict(_release(json.loads(body), repo))
             except (ValueError, TypeError, AttributeError) as exc:
                 log.debug("Odd answer from GitHub: %s", exc)
-            state["etag"] = _header(answer, "ETag")
-            state["checked"] = t
+            updates["etag"] = _header(answer, "ETag")
+            updates["checked"] = t
         elif status == 304:  # nothing new, and free
-            state["checked"] = t
+            updates["checked"] = t
         elif status in (403, 429):
-            state["wait_until"] = _wait_until(answer, t)
-            note = f"GitHub asked COCFARM to wait: it checks again after {_at(state['wait_until'])}."
-            log.info("GitHub rate limit: next update check after %s", _at(state["wait_until"]))
+            updates["wait_until"] = _wait_until(answer, t)
+            note = f"GitHub asked COCFARM to wait: it checks again after {_at(updates['wait_until'])}."
+            log.info("GitHub rate limit: next update check after %s", _at(updates["wait_until"]))
         elif status == 404:  # no releases yet (or the repository is private)
-            state.pop("latest", None)
-            state["checked"] = t
+            drops.add("latest")
+            updates["checked"] = t
         else:
             log.debug("Update check: GitHub answered %s", status)
             note = "GitHub didn't answer properly. Try again later."
-        _save(state_path, state)
+
+        def _merge(fresh: dict) -> dict:
+            if repo_changed or fresh.get("repo") != repo:
+                for key in _CHECK_KEYS:
+                    fresh.pop(key, None)
+            for key in drops:
+                fresh.pop(key, None)
+            fresh.update(updates)
+            return dict(fresh)
+
+        state = _mutate_state(state_path, _merge)
     return _answer(state, current, note)
 
 
@@ -608,7 +643,7 @@ try {
         } else {
             New-Item -ItemType Directory $dstTpl | Out-Null
         }
-        Copy-Item (Join-Path $pictures "*") $dstTpl -Recurse -Force
+        Retry { Copy-Item (Join-Path $pictures "*") $dstTpl -Recurse -Force }
     }
     Say "Updated"
     $swapped = $true
@@ -660,9 +695,7 @@ def install(staged: Path, app: Path | None = None, version: str = "", state_path
     keep = ", ".join(f'"{name}"' for name in sorted(KEEP))
     script.write_text(INSTALLER.replace("@KEEP@", keep).replace("@EXE@", EXE), encoding="utf-8-sig")
     state_path = state_path or STATE
-    state = _load(state_path)
-    state["installing"] = {"from": __version__, "to": version}
-    _save(state_path, state)
+    _mutate_state(state_path, lambda st: st.__setitem__("installing", {"from": __version__, "to": version}))
     command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                "-File", str(script), "-ParentId", str(os.getpid()), "-App", str(app), "-New", str(staged.resolve()),
                "-Version", version, "-Watch", str(watch if version else 0)]
@@ -720,12 +753,16 @@ def finished_install(state_path: Path | None = None, folder: Path | None = None,
                      current: str = __version__) -> str | None:
     """After an update: what to tell the user (once), and tidy up."""
     state_path, folder = state_path or STATE, folder or WORK
-    state = _load(state_path)
-    installing = state.pop("installing", None)
-    rolled_back = state.pop("rolled_back", None)
+
+    def _consume(st: dict) -> tuple[Any, Any]:
+        installing = st.get("installing")
+        if not installing:
+            return None, None
+        return st.pop("installing", None), st.pop("rolled_back", None)
+
+    installing, rolled_back = _mutate_state(state_path, _consume)
     if not installing:
         return None
-    _save(state_path, state)
     for leftover in ("new", "old", "parts"):
         shutil.rmtree(folder / leftover, ignore_errors=True)
     for pattern in ("YunCOC-*.zip", "COCFARM-*.zip"):

@@ -47,6 +47,8 @@ _LINE = re.compile(r'^\s*([\w.\-]+)\s*=\s*"(.*)"\s*$')
 other_ports: Callable[[DeviceConfig], set[int]] | None = None
 # Retain handles because Windows can hide command lines or reuse PIDs.
 _owned_players: dict[str, subprocess.Popen] = {}
+_owned_lock = threading.Lock()
+_conf_lock = threading.Lock()
 
 
 @dataclass
@@ -250,7 +252,8 @@ def _shows(shown: str, instance: str, main: str) -> bool:
 
 def no_unowned_players() -> bool:
     """A restarted controller has no handles for players that survived it."""
-    owned = {p.pid for p in _owned_players.copy().values() if p.poll() is None}
+    with _owned_lock:
+        owned = {p.pid for p in _owned_players.values() if p.poll() is None}
     if players is _DEFAULT_PLAYERS and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
         pids = _player_pids()
         if pids is not None:
@@ -264,7 +267,8 @@ def no_unowned_players() -> bool:
 
 def _player_closed(instance: str) -> bool:
     name = instance.lower()
-    owned = _owned_players.copy()
+    with _owned_lock:
+        owned = _owned_players.copy()
     if name in owned and owned[name].poll() is None:
         return False
     other_owned = {process.pid for key, process in owned.items() if key != name and process.poll() is None}
@@ -297,7 +301,8 @@ def is_running(instance: str = "", main: str = "") -> bool:
     if sys.platform != "win32":
         return False
     if instance:
-        owned = _owned_players.get(instance.lower())
+        with _owned_lock:
+            owned = _owned_players.get(instance.lower())
         if owned is not None and owned.poll() is None:
             return True
         found = players()
@@ -326,7 +331,8 @@ def _windows_tool(cmd: list[str]) -> str:
 def stop_player(sleep: Callable[[float], None] = time.sleep, running: Callable[[], bool] | None = None,
                 instance: str = "", main: str = "", *, only_owned: bool = False) -> None:
     """Close and wait for BlueStacks. With ``only_owned``, signal only a retained process handle."""
-    owned = _owned_players.get(instance.lower())
+    with _owned_lock:
+        owned = _owned_players.get(instance.lower())
     if owned is not None and owned.poll() is None:
         try:
             owned.terminate()
@@ -360,12 +366,13 @@ def turn_on_adb(install: Install, sleep: Callable[[float], None] = time.sleep,
     log.warning("ADB is off in BlueStacks; turning it on and restarting BlueStacks")
     if running():
         stop(sleep, running)
-    data = _read_conf(install)
-    new, count = re.subn(rb'^bst\.enable_adb_access="[^"]*"', b'bst.enable_adb_access="1"', data, flags=re.M)
-    if not count:  # not written yet: add it, keeping the file's line endings
-        newline = b"\r\n" if b"\r\n" in data else b"\n"
-        new = data.rstrip(b"\r\n") + newline + b'bst.enable_adb_access="1"' + newline
-    _save_conf(install, new)
+    with _conf_lock:
+        data = _read_conf(install)
+        new, count = re.subn(rb'^bst\.enable_adb_access="[^"]*"', b'bst.enable_adb_access="1"', data, flags=re.M)
+        if not count:  # not written yet: add it, keeping the file's line endings
+            newline = b"\r\n" if b"\r\n" in data else b"\n"
+            new = data.rstrip(b"\r\n") + newline + b'bst.enable_adb_access="1"' + newline
+        _save_conf(install, new)
 
 
 def _read_conf(install: Install) -> bytes:
@@ -517,16 +524,17 @@ def _not_kept(install: Install, instance: Instance, wanted: dict[str, int]) -> d
 
 
 def _write_conf(install: Install, instance: Instance, wanted: dict[str, int]) -> None:
-    data = _read_conf(install)
-    newline = b"\r\n" if b"\r\n" in data else b"\n"
-    for key, value in wanted.items():
-        # (a whole "bst." key is every instance's: WANTED_GLOBAL)
-        name = (key if key.startswith("bst.") else f"bst.instance.{instance.name}.{key}").encode()
-        line = name + b'="' + str(value).encode() + b'"'
-        data, count = re.subn(rb"^" + re.escape(name) + rb'="[^"]*"', line, data, flags=re.M)
-        if not count:
-            data = data.rstrip(b"\r\n") + newline + line + newline
-    _save_conf(install, data)
+    with _conf_lock:
+        data = _read_conf(install)
+        newline = b"\r\n" if b"\r\n" in data else b"\n"
+        for key, value in wanted.items():
+            # (a whole "bst." key is every instance's: WANTED_GLOBAL)
+            name = (key if key.startswith("bst.") else f"bst.instance.{instance.name}.{key}").encode()
+            line = name + b'="' + str(value).encode() + b'"'
+            data, count = re.subn(rb"^" + re.escape(name) + rb'="[^"]*"', lambda _, ln=line: ln, data, flags=re.M)
+            if not count:
+                data = data.rstrip(b"\r\n") + newline + line + newline
+        _save_conf(install, data)
 
 
 def launch(install: Install, instance: Instance) -> None:
@@ -536,7 +544,8 @@ def launch(install: Install, instance: Instance) -> None:
         player = subprocess.Popen(args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
     except OSError as exc:
         raise DeviceError(f"BlueStacks couldn't be started: {exc}") from exc
-    _owned_players[instance.name.lower()] = player
+    with _owned_lock:
+        _owned_players[instance.name.lower()] = player
 
 
 def _other_adbs() -> list[Path]:

@@ -101,10 +101,13 @@ def undo(profiles: Profiles, folder: Path) -> list[str]:
     """The profiles merged away are there again, with their attacks; returns
     their names. They're taken for other accounts' from now on, so they aren't
     offered again. Raises ValueError if a name is taken by now, or OSError."""
-    others = _told(folder).get("others") or []
-    taken = {n.lower() for n in profiles.names()} & {n.lower() for n in others}
-    if not others:
+    told = _told(folder)
+    others = told.get("others")
+    if (not isinstance(others, list) or not others
+            or not isinstance(told.get("keep"), str) or not isinstance(told.get("was"), str)
+            or not isinstance(told.get("histories"), dict) or not isinstance(told.get("ids"), dict)):
         raise ValueError("what was kept of the merge can't be read")
+    taken = {n.lower() for n in profiles.names()} & {n.lower() for n in others}
     if taken:
         raise ValueError(f"there's already a profile called {', '.join(n for n in others if n.lower() in taken)}")
     _restore(profiles, folder, whole=False)

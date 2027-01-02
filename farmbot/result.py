@@ -13,6 +13,7 @@ update can too. So when the usual spots don't read, ``anchor`` finds the
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 from dataclasses import dataclass
 
@@ -201,6 +202,7 @@ BRONZE_HUE = (5, 30)  # a bronze star's hue (OpenCV's 0-180): orange
 BRONZE_SATURATION = 120  # and at least this saturated (silver and white stars: under 90)
 
 
+@functools.lru_cache(maxsize=64)
 def _drawn_star(width: int, height: int) -> np.ndarray:
     """A filled five-pointed star, point up, filling ``width`` x ``height``."""
     angles = -np.pi / 2 + np.arange(10) * np.pi / 5
@@ -210,6 +212,7 @@ def _drawn_star(width: int, height: int) -> np.ndarray:
     points *= [(width - 1) / points[:, 0].max(), (height - 1) / points[:, 1].max()]
     star = np.zeros((height, width), np.uint8)
     cv2.fillPoly(star, [np.round(points).astype(np.int32)], 1)
+    star.flags.writeable = False
     return star
 
 

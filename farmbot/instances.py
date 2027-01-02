@@ -576,6 +576,13 @@ connected: set[int] = set()
 # The account each farm's game is in (its profile, as read in the game).
 accounts_playing: dict[int, str] = {}
 _accounts_lock = threading.Lock()
+_state_lock = threading.Lock()
+
+
+def release_account(farm: int) -> str | None:
+    """Drop ``farm``'s claimed account under :data:`_accounts_lock`."""
+    with _accounts_lock:
+        return accounts_playing.pop(farm, None)
 
 
 def account_taken(name: str) -> bool:
@@ -616,7 +623,8 @@ hooks: dict[int, dict[str, Callable]] = {}
 
 def hook(name: str, *args: object) -> object:
     """Call this thread's farm's ``name`` hook, if it has one (None if not)."""
-    call = hooks.get(current() or 1, {}).get(name)
+    with _state_lock:
+        call = hooks.get(current() or 1, {}).get(name)
     return call(*args) if call is not None else None
 
 
@@ -624,7 +632,9 @@ def farm_playing(mode: str, holds: Callable[[DeviceConfig], bool] | None = None)
     """Another farm (not this thread's) playing on an emulator of this kind
     (and, given ``holds``, on the instance it accepts)."""
     me = current() or 1
-    return next((n for n, cfg in list(active.items())
+    with _state_lock:
+        items = list(active.items())
+    return next((n for n, cfg in items
                  if n != me and cfg.mode == mode and (holds is None or holds(cfg))), None)
 
 

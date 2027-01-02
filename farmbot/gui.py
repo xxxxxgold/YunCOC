@@ -4088,11 +4088,12 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         device_cfg = self.config.device
         if device_cfg.mode == "bluestacks":
             device_cfg = copy.copy(device_cfg)  # keep the claimed binding until this worker exits
-        instances.active[self.farm] = device_cfg  # other farms leave its emulator alone
         instance = claims.instance_name(device_cfg)
-        instances.hooks[self.farm] = {"status": lambda s: self.events.put(("status", s)),
-                                      "moved": lambda was, now: self.events.put(("moved", (was, now))),
-                                      "stopped": stop_event.is_set}
+        with instances._state_lock:
+            instances.active[self.farm] = device_cfg  # other farms leave its emulator alone
+            instances.hooks[self.farm] = {"status": lambda s: self.events.put(("status", s)),
+                                          "moved": lambda was, now: self.events.put(("moved", (was, now))),
+                                          "stopped": stop_event.is_set}
         # Close between upgrades: COCFARM's own farm only (Windows opens COCFARM with it), and with the
         # emulator opened by COCFARM (else it'd wake to no emulator); otherwise it waits with COCFARM open.
         wakes = (self.farm == 1 and not self.separate
@@ -4204,12 +4205,14 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                 raise
             except Exception as exc:  # noqa: BLE001 - it waits with the emulator open instead
                 log.warning("Couldn't close the emulator: %s", exc)
-            instances.connected.discard(self.farm)
+            with instances._state_lock:
+                instances.connected.discard(self.farm)
             wait_while(bot.pause_reason)
             take_turn()
             self.events.put(("status", "Connecting to the device…"))
             bot.use_device(connect())
-            instances.connected.add(self.farm)
+            with instances._state_lock:
+                instances.connected.add(self.farm)
             bot.ensure_game_running()
 
         sleeps = self.config.schedule.close_emulator and device_cfg.mode in EMULATORS and device_cfg.launch_emulator
@@ -4225,7 +4228,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             take_turn()
             self.events.put(("status", "Connecting to the device…"))
             device = connect()
-            instances.connected.add(self.farm)
+            with instances._state_lock:
+                instances.connected.add(self.farm)
             vision = Vision(TemplateLibrary(self.config.bot.templates), self.config.bot.threshold)
             from farmbot import trace
 
@@ -4326,10 +4330,11 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
                     log.warning("Couldn't close the emulator: %s", exc)
             if holding:
                 farms.release(self.farm)
-            instances.active.pop(self.farm, None)
-            instances.connected.discard(self.farm)
-            instances.hooks.pop(self.farm, None)
-            account = instances.accounts_playing.pop(self.farm, None)
+            with instances._state_lock:
+                instances.active.pop(self.farm, None)
+                instances.connected.discard(self.farm)
+                instances.hooks.pop(self.farm, None)
+            account = instances.release_account(self.farm)
             if account:
                 claims.release(claims.account_name(account))
             claims.release(instance)

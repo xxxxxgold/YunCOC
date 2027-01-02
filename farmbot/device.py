@@ -211,6 +211,7 @@ class AdbDevice:
 
     def _adb(self, *args: str) -> bytes:
         def send() -> bytes:  # (the server's port can change between two tries)
+            self._sync_port()
             return self._call([self.adb_path, *self._server, "-s", self.serial, *args], args)
 
         return self._reconnecting(send)
@@ -326,7 +327,9 @@ class AdbDevice:
         if ":" in self.serial:
             if afresh:
                 with contextlib.suppress(DeviceError):
+                    self._sync_port()
                     self._run_adb([self.adb_path, *self._server, "disconnect", self.serial])
+            self._sync_port()
             out = self._run_adb([self.adb_path, *self._server, "connect", self.serial]).decode(errors="replace")
             if "connected" not in out:
                 raise DeviceError(f"could not connect to {self.serial}: {out.strip()}")
@@ -359,6 +362,7 @@ class AdbDevice:
 
     def tap_once(self, x: int, y: int) -> None:
         """Send one payment tap without reconnecting and retrying it."""
+        self._sync_port()
         args = ("shell", "input", "tap", str(int(x)), str(int(y)))
         self._call([self.adb_path, *self._server, "-s", self.serial, *args], args)
 

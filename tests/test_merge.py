@@ -147,3 +147,11 @@ def test_a_history_from_before_accounts_were_kept_is_left_alone(profiles, tmp_pa
     merge.merge(profiles, "Ava 2", ["Ava"], [old, odd, tmp_path / "none.csv"])
     assert odd.read_text().splitlines() == ["time,account", "t1,Ava 2,a note", "t2", "t3,Max"]  # (nothing else of it lost)
     assert old.read_text() == "time,target_gold\n2026-01-01T10:00:00,5\n" and not (tmp_path / "none.csv").exists()
+
+
+def test_undo_raises_value_error_on_incomplete_manifest(profiles, tmp_path):
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / merge.MANIFEST).write_text('{"others": ["Ava"]}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        merge.undo(profiles, broken)

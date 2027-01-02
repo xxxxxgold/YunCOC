@@ -536,14 +536,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 return
             log.info("The game closed while loading; starting it again")
 
-    def _update_game(self, package: str) -> bool:
+    def _update_game(self, package: str, refresh: bool = True) -> bool:
         """The game's "new version" window over its loading screen: Update
         pressed and installed from the Play Store (``gameupdate``). True if
         the window showed."""
         from farmbot import gameupdate
 
         try:
-            button = gameupdate.find_button(wordbuttons.read(self.game.refresh()))
+            screen = self.game.refresh() if refresh or self.game.screen is None else self.game.screen
+            button = gameupdate.find_button(wordbuttons.read(screen))
         except Exception as exc:  # (no OCR on this Windows)
             log.debug("Couldn't read the screen's words: %s", exc)
             return False
@@ -1624,12 +1625,16 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
     def _round_failed(self, exc: Exception) -> None:
         """A round failed (not one to stop on): counted, its screen kept, and the game restarted.
         Raises :class:`RoundsFailed` after MAX_CONSECUTIVE_ERRORS in a row."""
-        if self._update_game(self.config.device.package):
-            # The game's update window, over the village since the round began (it opened after
-            # the start's look): what the round's taps hit. Updated, the game is started again.
-            log.warning("A round failed under the game's update window (%s): updated it instead of restarting",
-                        diag.failure(exc))
-            return
+        if not isinstance(exc, DeviceError):
+            is_real = getattr(self._update_game, "__func__", None) is Bot._update_game
+            updated = (self._update_game(self.config.device.package, refresh=False) if is_real
+                       else self._update_game(self.config.device.package))
+            if updated:
+                # The game's update window, over the village since the round began (it opened after
+                # the start's look): what the round's taps hit. Updated, the game is started again.
+                log.warning("A round failed under the game's update window (%s): updated it instead of restarting",
+                            diag.failure(exc))
+                return
         self.errors += 1
         log.error("Cycle failed (%d in a row): %s [%s]", self.errors, diag.failure(exc),
                   self._diagnostics())

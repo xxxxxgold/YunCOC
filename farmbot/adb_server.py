@@ -93,6 +93,14 @@ def _read_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(data)
 
 
+def _read_hex_length(sock: socket.socket) -> int:
+    raw = _read_exact(sock, 4)
+    try:
+        return int(raw, 16)
+    except ValueError as exc:
+        raise DeviceError(f"adb failed: bad length header {raw!r}") from exc
+
+
 def _request(sock: socket.socket, message: str) -> None:
     payload = message.encode("utf-8")
     if len(payload) > 0xFFFF:
@@ -103,7 +111,7 @@ def _request(sock: socket.socket, message: str) -> None:
         return
     if status != b"FAIL":
         raise DeviceError(f"adb failed: the server said {status!r}")
-    reason = _read_exact(sock, int(_read_exact(sock, 4), 16)).decode(errors="replace")
+    reason = _read_exact(sock, _read_hex_length(sock)).decode(errors="replace")
     raise DeviceError(f"adb failed: {reason}")
 
 
@@ -112,7 +120,7 @@ def _server_features(port: int, serial: str) -> set[str]:
     with _connect(port) as sock:
         try:
             _request(sock, f"host-serial:{serial}:features")
-            text = _read_exact(sock, int(_read_exact(sock, 4), 16)).decode(errors="replace")
+            text = _read_exact(sock, _read_hex_length(sock)).decode(errors="replace")
         except OSError as exc:
             raise DeviceError(f"adb failed: connection closed ({exc})") from exc
     return set(text.strip().split(","))

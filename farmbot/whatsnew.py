@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from farmbot import __version__
-from farmbot.update import STATE, _load, _save, parse_version
+from farmbot.update import STATE, _load, _mutate_state, _save, parse_version
 
 # Newest first. Each change is (kind, headline, detail): the kind is one of
 # KINDS, the headline says what the player gets in a few words, and the
@@ -1032,12 +1032,17 @@ def unseen(state_path: Path | None = None, current: str = __version__,
     remember this one as shown. A new player (``first_run``) gets none:
     everything is new to them."""
     state_path = state_path or STATE
-    state = _load(state_path)
-    seen = state.get("seen")
-    if seen == current:
+
+    def _mark_seen(state: dict) -> tuple[bool, Any]:
+        seen = state.get("seen")
+        if seen == current:
+            return True, seen
+        state["seen"] = current
+        return False, seen
+
+    already, seen = _mutate_state(state_path, _mark_seen)
+    if already:
         return []
-    state["seen"] = current
-    _save(state_path, state)
     if first_run:
         return []
     now = parse_version(current)

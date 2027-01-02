@@ -133,3 +133,13 @@ def test_breaks_come_after_a_random_number_of_attacks(make_game):
     start = game.clock()
     bot.take_break()
     assert game.clock() - start >= 600 and bot._since_break == 0
+
+
+def test_hide_secrets_redacts_url_encoded_telegram_token():
+    from farmbot.config import NotifyConfig
+    from farmbot.notify import Notifier
+
+    cfg = NotifyConfig(telegram_token="12345:abc/def+ghi")
+    n = Notifier(cfg)
+    redacted = n._hide_secrets("https://api.telegram.org/bot12345:abc%2Fdef%2Bghi/sendMessage failed")
+    assert "abc" not in redacted and "<hidden>" in redacted

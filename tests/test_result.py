@@ -79,3 +79,10 @@ def test_a_result_read_at_its_usual_spots_needs_no_ocr(monkeypatch):
     monkeypatch.setattr(result, "anchor", lambda screen: pytest.fail("no OCR needed"))
     game = _game_on("result_2_stars_88.jpg")
     assert attack.read_result(game) == result.Result(2, 88)
+
+
+def test_drawn_star_is_cached_and_readonly():
+    a = result._drawn_star(20, 20)
+    b = result._drawn_star(20, 20)
+    assert a is b
+    assert not a.flags.writeable

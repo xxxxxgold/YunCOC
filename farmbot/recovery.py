@@ -65,12 +65,14 @@ def begin(state_path: Path | None = None, current: str = __version__) -> bool:
     this version is starting. True if its last start never reached the window."""
     watched()
     state_path = state_path or update.STATE
-    state = update._load(state_path)
-    last = state.get("starting")
-    stale = isinstance(last, dict) and last.get("version") == current
-    state["starting"] = {"version": current, "at": round(time.time())}
-    update._save(state_path, state)
-    return stale
+
+    def _mark_begin(state: dict) -> bool:
+        last = state.get("starting")
+        stale = isinstance(last, dict) and last.get("version") == current
+        state["starting"] = {"version": current, "at": round(time.time())}
+        return stale
+
+    return update._mutate_state(state_path, _mark_begin)
 
 
 def watched() -> bool:
@@ -90,10 +92,12 @@ def started(state_path: Path | None = None, current: str = __version__, root: Pa
     global _up
     _up = True
     state_path = state_path or update.STATE
-    state = update._load(state_path)
-    state.pop("starting", None)
-    state["started"] = current
-    update._save(state_path, state)
+
+    def _mark_started(state: dict) -> None:
+        state.pop("starting", None)
+        state["started"] = current
+
+    update._mutate_state(state_path, _mark_started)
     try:
         keep_settings(root or ROOT)
     except OSError as exc:
@@ -296,12 +300,30 @@ def go_back(repo: str, progress: Callable[[int, int], None] | None = None, *, fo
             raise update.UpdateError("GitHub has no older COCFARM to go back to.")
         version = release.version
         staged = update.stage(release, app, folder, progress=progress, opener=opener)
-    before = update._load(state_path)
-    _skip(state_path, current)
+    had_skip, prev_skip = False, None
+    had_installing, prev_installing = False, None
+
+    def _mark_skip(state: dict) -> None:
+        nonlocal had_skip, prev_skip, had_installing, prev_installing
+        had_skip, prev_skip = "skip" in state, state.get("skip")
+        had_installing, prev_installing = "installing" in state, state.get("installing")
+        state["skip"] = current
+
+    update._mutate_state(state_path, _mark_skip)
     try:
         update.install(staged, app, version, state_path, launch=launch)
     except Exception:
-        update._save(state_path, before)  # (as it was, for another try)
+        def _restore_state(state: dict) -> None:
+            if had_skip:
+                state["skip"] = prev_skip
+            else:
+                state.pop("skip", None)
+            if had_installing:
+                state["installing"] = prev_installing
+            else:
+                state.pop("installing", None)
+
+        update._mutate_state(state_path, _restore_state)
         if staged == folder / "back":
             staged.rename(folder / "old")
         raise
@@ -325,9 +347,7 @@ def download_again(repo: str, progress: Callable[[int, int], None] | None = None
 
 def _skip(state_path: Path, version: str) -> None:
     """Don't offer ``version`` as an update again (it didn't start here)."""
-    state = update._load(state_path)
-    state["skip"] = version
-    update._save(state_path, state)
+    update._mutate_state(state_path, lambda state: state.__setitem__("skip", version))
 
 
 # What the card says and offers.

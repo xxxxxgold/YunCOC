@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -344,7 +346,13 @@ def save(path: str | Path, text: str, read_on: str) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     kept = {"read_on": read_on, "export": json.loads(text)}
-    path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+    try:
+        temp.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def locked(village: Village | None) -> dict[str, str]:

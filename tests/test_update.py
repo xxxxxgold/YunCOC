@@ -326,3 +326,25 @@ def test_download_clears_part_on_416_and_oversize_and_unpack_caps_size(monkeypat
     with pytest.raises(update.UpdateError, match="bigger than"):
         update.unpack(zpath, tmp_path)
     assert "$tplBackedUp" in update.INSTALLER
+    assert 'Retry { Copy-Item (Join-Path $pictures "*") $dstTpl -Recurse -Force }' in update.INSTALLER
+
+
+def test_check_merges_without_clobbering_concurrent_started_and_seen(tmp_path):
+    from farmbot import recovery, whatsnew
+
+    state = tmp_path / "update.json"
+    recovery.begin(state, current="1.18.0")
+
+    def slow_get(url, headers):
+        # Main thread marks window started and what's-new seen while HTTP runs.
+        recovery.started(state, current="1.18.0", root=tmp_path)
+        whatsnew.unseen(state, current="1.18.0", first_run=True)
+        return 200, {"ETag": '"v2"'}, json.dumps({"tag_name": "v1.18.1", "html_url": "https://github.com/a/b/releases/v1.18.1", "assets": []}).encode()
+
+    ans = update.check("a/b", current="1.18.0", state_path=state, get=slow_get)
+    assert ans.release is not None and ans.release.version == "1.18.1"
+    saved = update._load(state)
+    assert saved.get("started") == "1.18.0"
+    assert "starting" not in saved
+    assert saved.get("seen") == "1.18.0"
+    assert saved.get("etag") == '"v2"'

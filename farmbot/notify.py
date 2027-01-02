@@ -266,7 +266,8 @@ def _desktop(title: str, body: str) -> None:
     text = body if len(body) <= TOAST_TEXT else body[:TOAST_TEXT - 1] + "…"
     env = dict(os.environ, USE_PS5="1", COCFARM_TOAST_TITLE=f"COCFARM · {title}", COCFARM_TOAST_TEXT=text)
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                           "-Command", TOAST_SCRIPT], env=env, capture_output=True, text=True, timeout=30,
+                           "-Command", TOAST_SCRIPT], env=env, capture_output=True, text=True,
+                          encoding="oem" if os.name == "nt" else "utf-8", errors="replace", timeout=30,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode:
         raise OSError((done.stderr or done.stdout).strip().splitlines()[-1] if (done.stderr or done.stdout)
@@ -424,7 +425,9 @@ class Notifier:
     def _hide_secrets(self, text: str) -> str:
         """``text`` with the webhook, the bot token and the chat id taken out:
         an error can quote the address it failed on, and the log is shared."""
-        for secret in (self.cfg.discord_webhook, self.cfg.telegram_token, self.cfg.telegram_chat_id):
+        token = str(self.cfg.telegram_token or "").strip()
+        encoded_token = quote(token, safe=":") if token else ""
+        for secret in (self.cfg.discord_webhook, token, encoded_token, self.cfg.telegram_chat_id):
             secret = str(secret or "").strip()
             if len(secret) >= 4:
                 text = text.replace(secret, "<hidden>")

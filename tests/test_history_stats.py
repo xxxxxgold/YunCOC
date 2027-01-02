@@ -178,3 +178,11 @@ def test_the_bars_stay_few_however_many_years_there_are():
         months = history.by_month(days, TODAY)
         assert months[0].name == "Dec 2026" and sum(m.attacks for m in months) == len(days)
         assert len(months) == 24 + years - 1 and months[-1].name == str(2026 - years)  # (years before last year)
+
+
+def test_book_falls_back_gracefully_on_transient_open_oserror(tmp_path, monkeypatch):
+    log = tmp_path / "attacks.csv"
+    log.write_text("time,target_gold\n2026-12-22T10:00:00,5\n", encoding="utf-8")
+    monkeypatch.setattr(history, "_open", lambda p: (_ for _ in ()).throw(PermissionError("locked")))
+    found = history.book(log, today=TODAY)
+    assert found.rows == []

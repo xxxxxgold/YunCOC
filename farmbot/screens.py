@@ -135,7 +135,7 @@ def _identify(game: Game, refresh: bool) -> Screen:
             or any(game.has(name) and game.find(name, region=banner) is not None
                    for name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS))):
         return Screen.BATTLE
-    game.prefetch([(name, None) for name in (*POPUP_BUTTONS, T.BATTLE, T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)]
+    game.prefetch([(name, None) for name in (*POPUP_BUTTONS, T.BATTLE)]
                   + [(T.BB_BATTLE, game.region(builder.BATTLE_AREA))])
     if any(_seen(game, name) for name in POPUP_BUTTONS):
         return Screen.POPUP
@@ -143,6 +143,7 @@ def _identify(game: Game, refresh: bool) -> Screen:
         return Screen.BUILDER
     if _seen(game, T.BATTLE):
         return Screen.HOME
+    game.prefetch([(name, None) for name in (T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)])
     if _seen(game, T.LOGIN):
         return Screen.LOGIN
     if _seen(game, T.WAR_RETURN_HOME) and (_seen(game, T.WAR_TO_ENEMY) or _seen(game, T.WAR_TO_HOME)):

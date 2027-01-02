@@ -368,7 +368,11 @@ class Game:
                 self.vision.scales.clear()  # sizes found before were relative to the old one
                 self.vision.scales.update(self.picture_scales)
                 self.vision.scales.setdefault(tname, size)
-                self._rescale()
+                if self.raw is not None:
+                    self._rescale()
+                else:
+                    self.vision.window_scale = size
+                    self._seen_on = None
                 return True
         return False
 
@@ -546,9 +550,9 @@ class Game:
         if not self.has(name):
             return 0.0
         screen = self._current()
-        return max(max(self.vision.likeness(screen, image),
-                       best_scale(screen, image, list(ANY_SIZES))[1] if name in ANY_SIZE else 0.0)
-                   for _, image in self.vision.library.get(name))
+        return max((max(self.vision.likeness(screen, image),
+                        best_scale(screen, image, list(ANY_SIZES))[1] if name in ANY_SIZE else 0.0)
+                    for _, image in self.vision.library.get(name)), default=0.0)
 
     def read_number(self, region: Rect, font: str, style: TextStyle = TextStyle()) -> int | None:
         """The number in ``region`` of the current screenshot, read in ``font``,
@@ -793,7 +797,9 @@ class Game:
                 before = after
             if still and i and self._pinch_ignored(after):
                 return True
-            if not self.deselect():
+            deselected = (self.deselect(refresh=False)
+                          if getattr(self.deselect, "__func__", None) is Game.deselect else self.deselect())
+            if not deselected:
                 if still:
                     self._zoomed_view = after
                 return True
@@ -809,7 +815,10 @@ class Game:
         dx, dy = moved
         log.warning("Zooming out moved the view %+d,%+d px instead of zooming (the emulator's two-finger pinch "
                     "isn't getting through; on LDPlayer its ctrl+scroll zoom stops too): dragging it back", dx, dy)
-        h, w = self.screen.shape[:2]
+        panned = self.screen
+        if panned is None:
+            panned = self.refresh()
+        h, w = panned.shape[:2]
         x, y = w // 2, round(h * 0.45)
         # Back by as much, in two drags if it's far (one drag stops at the screen's edge).
         for part in (0.5, 0.5) if abs(dx) > w // 3 or abs(dy) > h // 3 else (1.0,):
@@ -819,7 +828,7 @@ class Game:
         self._zoomed_view = None
         if self.recorder is not None:
             self.recorder.record_error("pinch_panned", f"Zooming out moved view by {dx:+d},{dy:+d} px",
-                                       screen=self.screen)
+                                       screen=panned)
         self.refresh()
 
     def _pinch_ignored(self, screen: np.ndarray) -> bool:
@@ -878,14 +887,15 @@ class Game:
             return True
         return False
 
-    def selected(self) -> bool:
+    def selected(self, refresh: bool = True) -> bool:
         """A building is selected in a village (its Upgrade button shows
         under it). The button's size is looked for once (about a second),
         then only that size is (quick)."""
         buttons = [n for n in (T.UPGRADE, T.BB_UPGRADE) if self.has(n)]
         if not buttons or not self.has(T.BUILD):
             return False
-        self.refresh()
+        if refresh or self.screen is None:
+            self.refresh()
         if self.find(T.BUILD) is None:
             return False
         w, h = self.size
@@ -907,15 +917,16 @@ class Game:
                     return True
         return False
 
-    def deselect(self, always: bool = False) -> bool:
+    def deselect(self, always: bool = False, refresh: bool = True) -> bool:
         """Leave nothing selected: a building stays selected once the windows
         over it are closed. Opening the Build list and closing it again drops
         it (Back would ask to quit the game). ``always``: even when no
         Upgrade button shows (a building being upgraded has none). True if
         the list was opened for it."""
-        if not (always or self.selected()):
+        if not (always or self.selected(refresh=refresh)):
             return False
-        self.refresh()
+        if (always and refresh) or self.screen is None:
+            self.refresh()
         if self.click(T.BUILD) and self.wait_for(T.CLOSE, timeout=DESELECT_LIST_OPEN):
             self.wait(DESELECT_LIST_SETTLE)
             for _ in range(2):
