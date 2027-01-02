@@ -361,7 +361,13 @@ class PicturesMixin:
             tint(self.crop_info, MUTED)
             return
         r = self.canvas.selection()
-        lookalike = catalog.lookalike_score(self.canvas.image, crop)
+        cache_key = (id(self.canvas.image), r.x, r.y, r.w, r.h)
+        cached = getattr(self, "_lookalike_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            lookalike = cached[1]
+        else:
+            lookalike = catalog.lookalike_score(self.canvas.image, crop)
+            self._lookalike_cache = (cache_key, lookalike)
         risky = lookalike >= self.config.bot.threshold - 0.05
         self.crop_info.setText(f"Box {r.w}×{r.h} at ({r.x}, {r.y}). "
                                + (f"⚠ Something else on screen looks {lookalike:.0%} similar: crop tighter."
@@ -372,6 +378,10 @@ class PicturesMixin:
     def _capture_screen(self) -> None:
         if not self._autosave():
             return
+        import copy
+
+        cfg_snap = copy.deepcopy(self.config)
+        lib_snap = self.library()
         self.capture_button.setEnabled(False)
         self.crop_info.setText("Taking a screenshot…")
         tint(self.crop_info, MUTED)
@@ -383,9 +393,9 @@ class PicturesMixin:
             from farmbot.vision import Vision
 
             try:
-                raw = open_device(self.config.device).screenshot()
-                vision = Vision(self.library(), self.config.bot.threshold)
-                self.events.put(("screen", normalize_screen(raw, vision, self.config.device.ui_scale)))
+                raw = open_device(cfg_snap.device).screenshot()
+                vision = Vision(lib_snap, cfg_snap.bot.threshold)
+                self.events.put(("screen", normalize_screen(raw, vision, cfg_snap.device.ui_scale)))
             except Exception as exc:
                 log.warning("Couldn't take the screen: %s", diag.failure(exc))
                 self.events.put(("screen", str(exc)))

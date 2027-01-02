@@ -7,7 +7,8 @@
 ## [未发布]
 
 ### 优化
-- **界面多语言、日志脱敏与帮手/夜世界局部视觉检索提速**：
+- **界面多语言、日志脱敏、帮手/夜世界视觉与桌面端高频交互全面提速**：
+  - `guiparts/pictures.py` 缓存 `(画面标识, 裁切框)` 的相似度得分，消除输入模板变体名时每次按键卡顿约 283ms 的全图 `matchTemplate` 扫描；`guiparts/bindings.py` 的 `bind_toggles` 批量设值期间屏蔽单按钮信号并合并为单次回调（点击挂机时段预设由 24 次同步整页校验降为 1 次）；`guiparts/how_it_plays.py` 仅首次写入静态拟人习惯提示并按 `(总开关, 习惯集)` 短路跳过 44 个耗时表格格子的重复刷新；`playmodes.py` 为 `load()` 增加线程安全的 `(mtime_ns, size)` 缓存，`guiparts/history.py` 复用已打开农场窗口并按 `mtime` 缓存未打开农场的历史文件路径，`guiparts/browser.py` 合并单次 `instances.numbers()` 目录扫描（消除 Web 监控每 5 秒轮询的重复 TOML/JSON 读盘）。
   - `logshare.py` 新增 `make_scrubber()` 预编译整组敏感词/玩家名/实例名正则并在 `report()` 与 `trace_report.export_bundle()` 复用（消除逐行反复重编译与重排序造成的约 218ms 界面卡顿）；`builderparts/collecting.py` 将 `_close_window()` 的 `T.CLOSE` 检索收敛至右上象限（扫描像素缩减 75%）；`tasks/helpers.py` 在命中 `T.HELPER_AVAILABLE` 后将 `helper.face` 检索收敛至气泡紧邻区域（`125ms` → ~`3ms`）。
 - **界面多语言与日志翻译热路径提速**：
   - `i18n.py` 为 `Catalog._tr()` 增加有界缓存（4096 项）并预编译分组/冒号正则，`use()` 与 `speak()` 改用单文件存在性/mtime 校验并复用临时目录缓存（消除语言切换时全量重读 90 份 JSON 造成的约 750ms 卡顿）。
@@ -23,6 +24,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端截图/动画/多开面板并发与泄漏加固**：
+  - `guiparts/pictures.py` 在 `_capture_screen()` 启动后台截屏线程前先深拷贝 `self.config` 与模板库快照，消除后台读取与主线程修改设置的竞态。
+  - `guiparts/cards.py` 修复 `Roll.drop()` 在卡片展开/折叠动画中途被打断时未调用 `page.follow_end()` 与 `deleteLater()` 导致的 `QObject` 泄漏及页面滚动跟随卡死问题。
+  - `gui.py` 为 `hub.children` 读写与 `farm_windows()` 快照补齐线程锁（`_children_lock`），消除 Web 监控线程轮询期间增删多开窗口触发 `RuntimeError: dictionary changed size during iteration` 的 HTTP 500 隐患；`web.py` 修复后台 HTTP 线程首次调用 `_icon()` 跨线程导入 `qfluentwidgets` 导致全局 `styleSheetManager`/`qconfig` 亲和短命子线程并引发主线程 Qt 永久死锁的隐蔽缺陷（改为禁止非主线程首次导入并在 `Dashboard.__init__` 主线程预热缓存图标与 Logo）。
 - **快照跨字段恢复、夜世界切片防崩、奖励链接容错与切号列表脱敏**：
   - `snapshots.py` 修复 `restored()` 按字段逐项校验导致跨字段约束组合（如 `bot.mode='auto'` 与 `bot.stop_when_full`、`*_min` 与 `*_max`）首项静默丢弃的问题（改为整批合并单次校验并在含真非法项时逐项隔离加二次重试）。
   - `builderparts/collecting.py` 修复 `_cart_tags()` 未裁剪上界与负坐标导致视野移出后触发 OpenCV `cv2.error` 空图崩溃或负切片回绕扫全屏的问题。

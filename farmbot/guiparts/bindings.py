@@ -301,9 +301,27 @@ def bind_presets(edits: dict[str, LineEdit]) -> Binding:
 
 def bind_toggles(buttons: dict[Any, TogglePushButton]) -> Binding:
     """A set of toggle buttons ↔ a list of the keys that are on."""
-    return Binding(
-        lambda: [k for k, b in buttons.items() if b.isChecked()],
-        lambda values: [b.setChecked(k in values) for k, b in buttons.items()],
-        lambda cb: [b.toggled.connect(cb) for b in buttons.values()],
-        list(buttons.values()),
-    )
+    callbacks: list[Callable[[], None]] = []
+
+    def set_(values) -> None:
+        wanted = set(values)
+        changed = False
+        for k, b in buttons.items():
+            target = k in wanted
+            if b.isChecked() != target:
+                changed = True
+                b.blockSignals(True)
+                try:
+                    b.setChecked(target)
+                finally:
+                    b.blockSignals(False)
+        if changed:
+            for cb in list(callbacks):
+                cb()
+
+    def connect(cb) -> None:
+        callbacks.append(cb)
+        for b in buttons.values():
+            b.toggled.connect(cb)
+
+    return Binding(lambda: [k for k, b in buttons.items() if b.isChecked()], set_, connect, list(buttons.values()))

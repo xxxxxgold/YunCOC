@@ -211,8 +211,11 @@ class Roll(QObject):
         if not self.cards and getattr(self, "moving", None) is not None:
             self.moving.stop()
             self.moving = None
+            if self.page is not None:
+                self.page.follow_end()
             if self.on is not None:
                 self.on.slide_end()
+            self.deleteLater()
 
     def done(self) -> None:
         self.moving = None  # (it's at its end)

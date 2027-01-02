@@ -1352,6 +1352,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self._stop_when_paused = False  # switched off: stops at the next safe point
         self._profile_cache: dict[int, tuple[float, ProfilesConfig]] = {}
         self._profile_cache_lock = threading.Lock()
+        self._children_lock = threading.Lock()
+        self._history_path_cache: dict[int, tuple[tuple[int, int], Path | None]] = {}
         self.config_path = Path(config_path)
         if farm == 1:  # the other farms' folders are beside its file
             instances.ROOT = self.config_path.resolve().parent
@@ -2070,7 +2072,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             finally:
                 if busy:
                     QApplication.restoreOverrideCursor()
-            hub.children[n] = window
+            with hub._children_lock:
+                hub.children[n] = window
         return window
 
     def opens_on(self) -> FarmbotWindow:
@@ -2087,7 +2090,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
 
     def farm_windows(self) -> dict[int, FarmbotWindow]:
         hub = self.hub or self
-        return {1: hub, **hub.children}
+        with hub._children_lock:
+            return {1: hub, **hub.children}
 
     def farm_devices(self) -> dict[int, DeviceConfig]:
         """Each farm's emulator instance."""
@@ -2581,7 +2585,8 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             notice(InfoBarIcon.ERROR, "Couldn't remove it", str(exc), duration=6000, parent=hub)
             hub.rebuild_farm_pages()
             return
-        window = hub.children.pop(n, None)
+        with hub._children_lock:
+            window = hub.children.pop(n, None)
         if window is not None:
             window.stop_now()
             window._closing = True

@@ -33,6 +33,7 @@ import logging
 import re
 import secrets
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from functools import lru_cache
@@ -328,8 +329,7 @@ setInterval(look,LOOK*1000);document.addEventListener('visibilitychange',look);
 
 
 @lru_cache(None)
-def _icon(name: str) -> str:
-    """The app's icon ``name``, drawn in the colour of the text beside it."""
+def _load_icon(name: str) -> str:
     try:
         from PySide6.QtCore import QFile
         from qfluentwidgets import FluentIcon, Theme
@@ -345,6 +345,28 @@ def _icon(name: str) -> str:
         return ""
     drawing = re.sub(r'\s(fill|id|style)="[^"]*"', "", inside[1]).strip()
     return f"<svg viewBox='{box[1]}' aria-hidden='true'>{drawing}</svg>"
+
+
+def _icon(name: str) -> str:
+    """The app's icon ``name``, drawn in the colour of the text beside it."""
+    # Never import qfluentwidgets for the first time on a worker thread: its module-level
+    # QObject singletons (styleSheetManager/qconfig) would bind to the short-lived HTTP
+    # thread and later deadlock Qt on the main GUI thread.
+    if "qfluentwidgets" not in sys.modules and threading.current_thread() is not threading.main_thread():
+        return ""
+    return _load_icon(name)
+
+
+def _warm_assets() -> None:
+    """Pre-cache Qt-backed icons/logo on the main thread before HTTP worker threads start."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+    for name in (*(icon for *_, icon in PAGES), *BUTTON_ICONS.values(), "CANCEL"):
+        _icon(name)
+    try:
+        _logo()
+    except Exception:
+        pass
 
 
 @lru_cache(None)
@@ -867,6 +889,7 @@ class Dashboard:
         self.snapshot, self.lan, self.wanted_port = snapshot, lan, port
         self.devices = devices if devices is not None else webauth.Devices()
         self.control, self.control_lan = control, control_lan
+        _warm_assets()
         dashboard = self
 
         class Handler(BaseHTTPRequestHandler):

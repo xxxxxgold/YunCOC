@@ -200,14 +200,15 @@ class BrowserMixin:
                           "detail": getattr(status, "detail", ""), "said": self._web_said.get(n, ""),
                           "next": next(iter(list(window.play_next)), ""), "switches": switches,
                           **(self._web_choices(window) if self.config.web.control else {})})
+        nums = instances.numbers()
         if self.config.web.control:  # (not opened yet: they can be started)
             shown = {f["farm"] for f in farms}
             farms += [{"farm": n, "account": self.farm_profile(n), "state": "Stopped", "headline": "", "detail": "",
-                       "switches": switches, "actions": ["start"]} for n in instances.numbers() if n not in shown]
+                       "switches": switches, "actions": ["start"]} for n in nums if n not in shown]
             farms.sort(key=lambda f: f["farm"])
-        rows = sorted((r for _, book in self._histories() for r in book.rows), key=lambda r: r.time)
+        rows = sorted((r for _, book in self._histories(nums) for r in book.rows), key=lambda r: r.time)
         now = datetime.now()
-        plays = [(n, self.farm_accounts(n)) for n in instances.numbers()]
+        plays = [(n, self.farm_accounts(n)) for n in nums]
         return {"updated": f"{now:%H:%M:%S}", "farms": farms, **webdata.earned(rows, now.date()),
                 "accounts": webdata.compared(rows, now.date()),
                 "people": webdata.people(self.profiles.names(), rows,

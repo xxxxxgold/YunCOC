@@ -121,33 +121,43 @@ class HowItPlaysMixin:
         if not hasattr(self, "habit_cards"):
             return
         on = bool(form.get("human.enabled"))
-        habits = {h.key for h in HABITS if on and form.get(f"human.{h.key}")}
+        habits = frozenset(h.key for h in HABITS if on and form.get(f"human.{h.key}"))
         timings = self.timings()
-        for village, rows in getattr(self, "human_tables", {}).items():
-            table = timings.summary(village, habits)
-            for (name, plain, added, total), key in zip(table, timings_phases(village) + ["total"]):
-                cells = rows[key]
-                cells[0].setText(name)
-                cells[1].setText(duration(plain))
-                cells[2].setText(cost(added) if added >= 0.005 else "–")
-                cells[3].setText(duration(total))
-            self.human_notes[village].setText(
-                "Typical times (from test runs). Upgrades and village care vary a lot with what there is to do.")
-        for key, card in self.habit_cards.items():
-            habit = next(h for h in HABITS if h.key == key)
-            home, builder = timings.habit_cost("home", key), timings.habit_cost("builder", key)
-            if key == "odd_hours":
-                price = "Adds no time to a round: it plays a little less of the first and last hour each day."
-            elif key in ("tap_spread", "chore_order") or max(home, builder) < 0.005:
-                price = "Adds no time."
-            else:
-                price = f"Adds about {cost(home).lstrip('+')} per home round, {cost(builder).lstrip('+')} per " \
-                        "builder base round."
-            # The card says what it does; the rest, and what it costs, when pointed at.
-            card.help_text = re.split(r"(?<=\.) ", habit.text, maxsplit=1)[0]
-            card.setToolTip(f"{habit.text} {price}")
-            if not card.contentLabel.text().startswith("⚠"):
-                card.setContent(card.help_text)
+        if getattr(self, "_human_shown", None) != (on, habits):
+            self._human_shown = (on, habits)
+            for village, rows in getattr(self, "human_tables", {}).items():
+                table = timings.summary(village, habits)
+                for (name, plain, added, total), key in zip(table, timings_phases(village) + ["total"]):
+                    cells = rows[key]
+                    cells[0].setText(name)
+                    cells[1].setText(duration(plain))
+                    cells[2].setText(cost(added) if added >= 0.005 else "–")
+                    cells[3].setText(duration(total))
+                self.human_notes[village].setText(
+                    "Typical times (from test runs). Upgrades and village care vary a lot with what there is to do.")
+        tips_done: set[str] = getattr(self, "_habit_tips_done", None)
+        if tips_done is None:
+            tips_done = self._habit_tips_done = set()
+        if len(tips_done) < len(self.habit_cards):
+            by_key = {h.key: h for h in HABITS}
+            for key, card in self.habit_cards.items():
+                if key in tips_done:
+                    continue
+                habit = by_key[key]
+                home, builder = timings.habit_cost("home", key), timings.habit_cost("builder", key)
+                if key == "odd_hours":
+                    price = "Adds no time to a round: it plays a little less of the first and last hour each day."
+                elif key in ("tap_spread", "chore_order") or max(home, builder) < 0.005:
+                    price = "Adds no time."
+                else:
+                    price = f"Adds about {cost(home).lstrip('+')} per home round, {cost(builder).lstrip('+')} per " \
+                            "builder base round."
+                # The card says what it does; the rest, and what it costs, when pointed at.
+                card.help_text = re.split(r"(?<=\.) ", habit.text, maxsplit=1)[0]
+                card.setToolTip(f"{habit.text} {price}")
+                if not card.contentLabel.text().startswith("⚠"):
+                    card.setContent(card.help_text)
+                tips_done.add(key)
 
     def _hours_tab(self, page: Page) -> Pieces:
         hours_group = page.add(Group("Playing hours"))

@@ -99,26 +99,51 @@ class Store:
         temp.write_text(json.dumps({"active": self.active, "modes": self.modes, "given": self.given}, indent=1,
                                    ensure_ascii=False), encoding="utf-8")
         os.replace(temp, self.path)
+        with _LOAD_LOCK:
+            _LOAD_CACHE.pop(str(self.path), None)
+
+
+_LOAD_LOCK = threading.Lock()
+_LOAD_CACHE: dict[str, tuple[tuple[int, int], tuple[str, dict[str, dict], list[str], bool]]] = {}
 
 
 def load(path: Path) -> Store:
     """The modes at ``path``: none if the file is missing or unreadable."""
+    p = Path(path)
+    key = str(p)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        st = p.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        with _LOAD_LOCK:
+            _LOAD_CACHE.pop(key, None)
+        return Store(p)
+    with _LOAD_LOCK:
+        cached = _LOAD_CACHE.get(key)
+        if cached is not None and cached[0] == stamp:
+            active, modes, given, whole = cached[1]
+            return Store(p, active, copy.deepcopy(modes), list(given), whole)
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return Store(Path(path))
+        return Store(p)
     except (OSError, ValueError) as exc:
         log.warning("Modes not read from %s: %s", path, exc)
-        return Store(Path(path))
+        return Store(p)
     if not isinstance(data, dict):
-        return Store(Path(path))
+        return Store(p)
     saved = data.get("modes")
     modes = {str(k): v for k, v in saved.items() if isinstance(v, dict)} if isinstance(saved, dict) else {}
     active = str(data.get("active") or "")
     given = data.get("given")
     given = [name for name in given if isinstance(name, str)] if isinstance(given, list) else []
     whole = isinstance(saved, dict) and len(modes) == len(saved) and (not active or active in modes)
-    return Store(Path(path), active if active in modes else "", modes, given, whole)
+    valid_active = active if active in modes else ""
+    with _LOAD_LOCK:
+        if len(_LOAD_CACHE) >= 32:
+            _LOAD_CACHE.clear()
+        _LOAD_CACHE[key] = (stamp, (valid_active, copy.deepcopy(modes), list(given), whole))
+    return Store(p, valid_active, modes, given, whole)
 
 
 def _get(config: Config, path: str):

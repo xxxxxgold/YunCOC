@@ -182,3 +182,100 @@ def test_tour_delete_on_close_cursor_restore_and_launch_emulator_default_once(tm
         assert QApplication.overrideCursor() is None
     finally:
         window.close()
+
+
+def test_bind_toggles_batches_into_single_callback_and_roll_drop_ends_follow(monkeypatch):
+    pytest.importorskip("farmbot.gui")
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QWidget
+
+    from farmbot.gui import create_app
+    from farmbot.guiparts.bindings import bind_toggles
+    from farmbot.guiparts.cards import Roll
+    from farmbot.guiparts.controls import toggle_button
+
+    app = create_app()  # noqa: F841
+    buttons = {h: toggle_button(f"{h:02d}") for h in range(24)}
+    binding = bind_toggles(buttons)
+    hits = 0
+
+    def on_change(*_):
+        nonlocal hits
+        hits += 1
+
+    binding.connect(on_change)
+    binding.set(list(range(24)))
+    assert hits == 1 and binding.get() == list(range(24))
+    binding.set(list(range(24)))
+    assert hits == 1  # unchanged set emits 0 callbacks
+
+    # Interrupted Roll.drop() must finish page scroll-following and schedule deleteLater().
+    w = QWidget()
+    w.roll = None
+    w.roll_bounds = (0, 16777215)
+    roll = Roll.__new__(Roll)
+    events = []
+    roll.cards = {w: (0, 40, True)}
+    roll.moving = SimpleNamespace(stop=lambda: events.append("stop"))
+    roll.page = SimpleNamespace(follow_end=lambda: events.append("follow_end"))
+    roll.on = SimpleNamespace(slide_end=lambda: events.append("slide_end"))
+    roll.deleteLater = lambda: events.append("deleteLater")
+    roll.drop(w)
+    assert events == ["stop", "follow_end", "slide_end", "deleteLater"]
+
+
+def test_playmodes_load_caches_by_mtime_and_pictures_caches_lookalike(tmp_path, monkeypatch):
+    pytest.importorskip("farmbot.gui")
+    import numpy as np
+
+    from farmbot import catalog, playmodes
+    from farmbot.geometry import Rect
+    from farmbot.gui import FarmbotWindow, create_app
+
+    p = tmp_path / "modes.json"
+    store = playmodes.Store(p, active="Farm", modes={"Farm": {"set": {}}}, given=[])
+    store.save()
+    reads = 0
+    real_read_text = Path.read_text
+
+    def counting_read(self, *args, **kwargs):
+        nonlocal reads
+        if self == p:
+            reads += 1
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counting_read)
+    s1 = playmodes.load(p)
+    s1.modes["Mutated"] = {}
+    s2 = playmodes.load(p)
+    assert reads == 1 and "Mutated" not in s2.modes
+    s2.active = "Other"
+    s2.modes["Other"] = {"set": {}}
+    s2.save()
+    assert playmodes.load(p).active == "Other"
+
+    # Typing a variant name must not re-run catalog.lookalike_score for the same image + selection.
+    app = create_app()
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        window.show_page("Settings", "pictures", soon=False)
+        img = np.full((300, 400, 3), 80, dtype=np.uint8)
+        window.canvas.set_image(img)
+        score_calls = 0
+
+        def fake_score(image, crop):
+            nonlocal score_calls
+            score_calls += 1
+            return 0.2
+
+        monkeypatch.setattr(catalog, "lookalike_score", fake_score)
+        window.canvas.select(Rect(20, 20, 60, 40))
+        window.variant_name.setText("a")
+        window.variant_name.setText("ab")
+        window.variant_name.setText("abc")
+        assert score_calls == 1
+        window.canvas.select(Rect(30, 30, 70, 50))
+        assert score_calls == 2
+        app.processEvents()
+    finally:
+        window.close()

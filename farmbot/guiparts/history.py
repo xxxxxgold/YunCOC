@@ -384,19 +384,36 @@ class HistoryMixin:
         self.history_more.setVisible(len(listed) < len(rows))
         self.history_older.setVisible(self._history_past and len(listed) == len(rows))
 
-    def _histories(self) -> list[tuple[str, list]]:
+    def _histories(self, farm_nums: list[int] | None = None) -> list[tuple[str, list]]:
         """Every farm's attacks: ("Farm N", its ``history.Book``), this farm's from its settings
-        (the others' from theirs)."""
+        (the others' from theirs, reusing open farm windows and mtime-caching closed ones)."""
         from farmbot import history
 
+        hub = self.hub or self
         found = []
-        for n in instances.numbers():
+        for n in (instances.numbers() if farm_nums is None else farm_nums):
             try:
-                cfg = self.config if n == self.farm else accounts.load_active(instances.config_path(n))
-                if n != self.farm:
+                window = self if n == self.farm else self.farm_window(n, create=False)
+                if window is not None:
+                    cfg = window.config
+                    if cfg.bot.history:
+                        found.append((f"Farm {n}", history.book(instances.resolve(cfg, cfg.bot.history))))
+                    continue
+                path = instances.config_path(n)
+                st = path.stat()
+                stamp = (st.st_mtime_ns, st.st_size)
+                with hub._profile_cache_lock:
+                    cached = hub._history_path_cache.get(n)
+                if cached is not None and cached[0] == stamp:
+                    resolved = cached[1]
+                else:
+                    cfg = accounts.load_active(path)
                     cfg.home = instances.folder(n)
-                if cfg.bot.history:
-                    found.append((f"Farm {n}", history.book(instances.resolve(cfg, cfg.bot.history))))
+                    resolved = instances.resolve(cfg, cfg.bot.history) if cfg.bot.history else None
+                    with hub._profile_cache_lock:
+                        hub._history_path_cache[n] = (stamp, resolved)
+                if resolved is not None:
+                    found.append((f"Farm {n}", history.book(resolved)))
             except Exception as exc:  # (a farm whose settings don't read: left out)
                 log.debug("Farm %d's history not read: %s", n, exc)
         return found
