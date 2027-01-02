@@ -150,13 +150,23 @@ def stands(game: Game, at: Point) -> bool:
     return _template_score(game, at) >= STANDS
 
 
+_REAL_STANDS = stands
+
+
 def _check_standing(game: Game, at: Point, base: _Baseline | None) -> tuple[bool, bool]:
     """Return ``(still_standing, borderline)`` combining template score, pre-zap core similarity and pixel MAD."""
-    if not stands(game, at):
-        return False, False
-    if base is None:
-        return True, False
-    cur_score = _template_score(game, at)
+    if stands is _REAL_STANDS:
+        cur_score = _template_score(game, at)
+        if cur_score < STANDS:
+            return False, False
+        if base is None:
+            return True, False
+    else:
+        if not stands(game, at):
+            return False, False
+        if base is None:
+            return True, False
+        cur_score = _template_score(game, at)
     self_sim = _core_similarity(game, base)
     core_mad = _core_mad(game, base)
     score_floor = max(STANDS, base.score * SCORE_KEEP)

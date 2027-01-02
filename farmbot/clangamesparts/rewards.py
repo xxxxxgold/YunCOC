@@ -35,7 +35,7 @@ def _save(game: Game, step: str) -> None:
 
 
 def _colourful(screen: np.ndarray, x: int, y: int, half: int = 30) -> float:
-    part = screen[max(0, y - half):y + half, max(0, x - half):x + half]
+    part = screen[max(0, y - half):max(0, y + half), max(0, x - half):max(0, x + half)]
     return float(cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 1].mean()) if part.size else 0.0
 
 

@@ -100,8 +100,9 @@ def tap_safe_word(game: Game) -> str | None:
     one shows. Returns the word tapped."""
     from farmbot import gameupdate
 
+    screen = game.refresh()
     try:
-        lines = read(game.refresh())
+        lines = read(screen)
     except Exception as exc:  # (no OCR on this Windows, say: the bot carries on without it)
         log.debug("Couldn't read the screen's words: %s", exc)
         return None

@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **AI 指挥官与防空/都城/排位战热路径提速**：
+  - `commander.py` 在 `tell_troops()` 中合并为单次 `roles.pictures(library)` 调用（消除冷启动双倍模板目录扫描，每场战斗省 ~90–120ms），并将 `spot()` 中全图 `screen.std()` 替换为步长 8 抽样 `screen[::8, ::8].std()`（`34.3ms` → `0.95ms`，提速 `36×`）。
+  - `tasks/airzap.py` 在 `_check_standing()` 中合并重复 `_template_score()` 调用（每次检查省 ~11ms / 2× OpenCV 模板匹配）；`tasks/capital_army.py` 预转换灰度卡片并在 `fill()` 中跨同页单位复用 `find_cards()` 结果；`tasks/ranked.py` 在 `open_menu()` 已见匹配按钮时提前返回省去 1 秒等待，并在 `attacks()` 避免重复 `screens.settle()`。
 - **活动奖励弹窗视觉检测、刷墙价格提亮与部落竞赛数字字库大幅提速**：
   - `villageparts/rewards.py` 与 `tasks/village.py` 将 `_frame_light()` 改为 OpenCV `cv2.inRange` + `bitwise_or` 掩码，将 `reward_frames()` 改为 `cv2.reduce` 预筛候选列，并在 `reward_cards_with_frames()` 与 `recommended_card()` 间复用单次检测结果，活动奖励弹窗定位由 `194.5ms` 降至 `11.1ms`（提速约 `17.5×`）。
   - `villageparts/walls.py` 的 `wall_price()` 改为仅拷贝并提亮 `~140×28` 价格框（替代整张 4.5MB 全屏拷贝，单次提亮提速约 `257×`）；`clangamesparts/reading.py` 的 `_glyph_fraction()` 在 `vision` 上缓存合并后的 `text.Font`（省去每次 `~3.1ms` 重复堆叠构建）。
@@ -62,6 +65,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **Web 监控鉴权、部落竞赛/都城/助手中止保护、AI 指挥官状态、安装卸载脚本与真机停止返航全面加固**：
+  - `web.py` 改用 RFC 6265 宽松解析全部 `Cookie` 请求头（修复同域 `127.0.0.1`/`localhost` 下其他本地服务写入含 `@`/空格/未闭合引号 Cookie 时触发 `SimpleCookie` 锁死监控面板 401 循环的问题），允许 `port == 80` 时无端口 `Host` 头，保护前端 `.people` 滚回空指针与 `/logo.png` 空图异常；`webdata.py` 保留纯符号/表情账号名避免在切换列表丢失。
+  - `wordbuttons.py` 将 `game.refresh()` 移出 `tap_safe_word()` 的 `try/except` 防止吞掉 `Stopped`/`GameNotInFront`/`DeviceError`；`commander.py` 在 `command()` 与 `begin()` 中放行全部中止/设备断连异常，将 `army.heroes` 纳入 `farm_plan` 缓存键避免英雄升级后误用旧滑步方案，并在 `finish()` 中修复空字典 `star_plan == {}` 丢弃写入及重置 `game.commanding = False`；`bot.py` 在停止后跳过夜世界返航（修复真机停止瞬间触发 `Couldn't sail home: `）。
+  - `tasks/clan_games.py` 与 `clangamesparts/rewards.py` 修复 `read_popup()` 贴顶负切片回绕与空图 `cv2.cvtColor` 崩溃，为 `army_units()`/`play()`/`collect_rewards()` 的 `finally:` 补齐中止与断连守卫并钳位 `ARMY_LEFT`/`cx - 35`；`tasks/capital_army.py` 为 `set_army()` 补齐中止守卫与 `T.CAPITAL_ARMY_CANCEL` 判存/刷屏、适配宽屏 `PAGE_SWIPE` 居中偏移、防御短屏/灰度图崩溃与畸形历史 JSON 并改为原子写盘；`tasks/helpers.py` 补全 `DeviceError`/`GameNotInstalled`/`GaveUp` 中止守卫；`tasks/craft.py` 为 `_board_region()` 顶部增加 40px 防裁切余量；`tasks/army_build.py` 在 `_put_back()` 透传 `rows` 参数并补齐负顶边与空图通道守卫。
+  - `installed.py` 为中英文 PowerShell 卸载脚本全面改用 `-LiteralPath`（修复路径含 `[`/`]` 通配符时跳过删目录的缺陷），通过 `update._mutate_state()` 原子更新 `update.json` 并向 `_listing()` 透传自定义 `version`；`rewards.py` 的 `save_kept()` 修复缺失 `"at"` 键值按 `"None"` 排成最新挤出有效记录；`wakeup.py` 防御 `builder_finishing` 未知槽位 `KeyError`。
 - **TOML 非 ASCII 键防损、中文日志乱码/漏译、部落竞赛边缘裁图、刷墙/弹窗判空与端口扫描全面修复**：
   - `configparts/tomltext.py` 限制裸键必须为 ASCII（修复含中文键名的 `device.picture_scales`/`upgrade.plans` 写盘生成非法 TOML 导致下次启动 `TOMLDecodeError` 崩溃），修复 `_table_of()` 无法识别带行尾注释的节头（如 `[attack] # comment`）导致保存时清空全部用户注释的问题，并将 `backup_settings()` 改为原子临时文件替换防断电残留损坏备份；`configparts/older.py` 修复 `_siege_out_of_main()` 漏迁移 `donate_main` 中旧攻城机器 slug；`carry.py` 校验 Windows 注册表 `InstallLocation` 字符串类型防非字符串键值触发 `TypeError`。
   - `clangamesparts/board.py` 钳位 `read_tiles()`、`is_builder_card()` 与 `_green()` 的负上界切片防顶部贴边回绕误判；`clangamesparts/reading.py` 改用带数字边界的 `re.finditer` 修复 `_fraction()` 吞并相邻数字及遇首个无效分数即中止的问题；`villageparts/walls.py` 钳位 `first_wall()` 滑动距离至 `LIST_TOP` 并拷贝基准帧、保护 `price_is_red()` 遇 `game.screen is None` 及 `_wait_for_any()` 空模板列表空转；`villageparts/popups.py` 同步放宽 `other_device_reload()` OCR 高度并补齐 `_confirm_is_free()` 判空与 `_await_reload()` 模板检查；`attackparts/opening.py` 放行 `Stopped`；`attackparts/pace.py` 保护 `_speed_green()` 判空；`army.py` 的 `_shrink()` 跳过未知空间（0 人口）小队避免无效减数；`ports.py` 支持 IPv6 监听、跳过 PID 0 并扩展长路径查询缓冲。

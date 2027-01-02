@@ -301,7 +301,7 @@ if(force||old.dataset.is!==next.dataset.is){const on=document.activeElement,at=o
 const again=at&&on.value&&`[data-key="${CSS.escape(at.dataset.key)}"] button[value="${CSS.escape(on.value)}"]`;
 const open=kept(),along=(document.querySelector('.people')||{}).scrollLeft;old.replaceWith(next);
 for(const d of document.querySelectorAll('details'))d.open=open.includes(d.dataset.of);
-if(along)document.querySelector('.people').scrollLeft=along;if(again){const b=document.querySelector(again);if(b)b.focus({preventScroll:true})}}
+const people=document.querySelector('.people');if(along&&people)people.scrollLeft=along;if(again){const b=document.querySelector(again);if(b)b.focus({preventScroll:true})}}
 document.querySelector('#when').replaceWith(fresh.querySelector('#when'))};
 let sending=false;
 const look=async(force=false)=>{if(sending||busy()||document.hidden)return;
@@ -377,6 +377,8 @@ def _logo() -> bytes:
 
     small = QImage(str(LOGO)).scaled(112, 112, Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
+    if small.isNull():
+        return b""
     out = QBuffer()
     out.open(QIODevice.OpenModeFlag.WriteOnly)
     small.save(out, "PNG")
@@ -880,12 +882,12 @@ class Dashboard:
     """The page's server: ``snapshot`` (called on the server's thread: no
     Qt in it) gives what's shown, to the signed-in ``devices``. ``control``
     (on that thread too) does what a button asks: the farm, what to do
-    (``ACTIONS`` or "mode") and the mode's name. None: the page only shows.
+    (``ACTIONS`` or "mode"), the mode's name, and the account. None: the page only shows.
     ``control_lan``: other devices have the buttons too, not only this PC, if there's a PIN."""
 
     def __init__(self, snapshot: Callable[[], dict], port: int, lan: bool = False,
                  devices: webauth.Devices | None = None, host: str | None = None,
-                 control: Callable[[int, str, str], None] | None = None, control_lan: bool = False):
+                 control: Callable[[int, str, str, str], None] | None = None, control_lan: bool = False):
         self.snapshot, self.lan, self.wanted_port = snapshot, lan, port
         self.devices = devices if devices is not None else webauth.Devices()
         self.control, self.control_lan = control, control_lan
@@ -936,20 +938,27 @@ class Dashboard:
 
             def _named_right(self) -> bool:
                 hosts = self.headers.get_all("Host") or []
-                here = self._here()
-                if len(hosts) == 1 and (hosts[0] == here or self._this_pc()
-                                        and hosts[0] == f"localhost:{here.rsplit(':', 1)[1]}"):
+                host, port = self.connection.getsockname()[:2]
+                allowed = {f"{host}:{port}"}
+                if port == 80:
+                    allowed.add(host)
+                if self._this_pc():
+                    allowed.add(f"localhost:{port}")
+                    if port == 80:
+                        allowed.add("localhost")
+                if len(hosts) == 1 and hosts[0] in allowed:
                     return True
                 self._send(403, "COCFARM：请打开“设置 → 应用”中显示的访问地址" if _is_zh()
                            else "COCFARM: open the address shown in Settings > App")
                 return False
 
             def _key(self) -> str:
-                try:
-                    kept = SimpleCookie(self.headers.get("Cookie") or "").get(dashboard.cookie)
-                except CookieError:
-                    return ""
-                return kept.value if kept else ""
+                for header in self.headers.get_all("Cookie") or ():
+                    for part in header.split(";"):
+                        name, sep, value = part.strip().partition("=")
+                        if sep and name == dashboard.cookie:
+                            return value.strip()
+                return ""
 
             def _name(self) -> str:
                 return webauth.device_name(self.headers.get("User-Agent") or "")
@@ -1039,7 +1048,14 @@ class Dashboard:
                         self._ask()
                     return
                 if url.path == "/logo.png":  # (the sign-in page's too)
-                    self._send(200, _logo(), "image/png")
+                    try:
+                        icon = _logo()
+                    except Exception:
+                        icon = b""
+                    if icon:
+                        self._send(200, icon, "image/png")
+                    else:
+                        self._send(404, "Not found")
                     return
                 key = self._key()
                 if dashboard.devices.who(key) is None:

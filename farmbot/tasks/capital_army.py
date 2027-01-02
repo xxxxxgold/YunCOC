@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -120,7 +122,21 @@ def load_history(path: Path | None) -> dict:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         results = data.get(RESULTS) if isinstance(data, dict) else None
-        return results if isinstance(results, dict) else {}
+        if not isinstance(results, dict):
+            return {}
+        clean: dict[str, dict[str, list[int]]] = {}
+        for district, plans in results.items():
+            if not isinstance(district, str) or not isinstance(plans, dict):
+                continue
+            by_plan: dict[str, list[int]] = {}
+            for name, gains in plans.items():
+                if isinstance(name, str) and isinstance(gains, list):
+                    vals = [int(v) for v in gains if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                    if vals:
+                        by_plan[name] = vals
+            if by_plan:
+                clean[district] = by_plan
+        return clean
     except (OSError, ValueError):
         return {}
 
@@ -139,13 +155,21 @@ def note_result(path: Path | None, district: str, plan: str, gained: int) -> Non
     last 5 raids there)."""
     if path is None:
         return
-    history = load_history(path)
+    target = Path(path)
+    history = load_history(target)
     gains = history.setdefault(district, {}).setdefault(plan, [])
     gains.append(int(gained))
     del gains[:-5]
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        Path(path).write_text(json.dumps({RESULTS: history}, indent=1), encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({RESULTS: history}, indent=1), encoding="utf-8")
+        os.replace(tmp, target)
     except OSError as e:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
         log.warning("Clan Capital: couldn't keep the raid result (%s)", e)
 
 
@@ -161,7 +185,10 @@ UNLOCKED_COLOUR = 15
 def find_cards(screen: np.ndarray, cards: dict[str, np.ndarray]) -> dict[str, tuple[int, int]]:
     """Where each card is in the editor's grid (its picture's middle)."""
     top, bottom = GRID
-    grid = cv2.cvtColor(screen[top:bottom], cv2.COLOR_BGR2GRAY)
+    slice_ = screen[top:bottom]
+    if slice_.size == 0:
+        return {}
+    grid = cv2.cvtColor(slice_, cv2.COLOR_BGR2GRAY) if slice_.ndim == 3 else slice_
     found = {}
     for name, image in cards.items():
         picture = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
@@ -177,8 +204,8 @@ def find_cards(screen: np.ndarray, cards: dict[str, np.ndarray]) -> dict[str, tu
 def in_colour(screen: np.ndarray, at: tuple[int, int], half: int = 30) -> bool:
     """Whether the card at a place is in colour (unlocked, and still fits)."""
     x, y = at
-    box = screen[max(0, y - half):y + half, max(0, x - half):x + half]
-    if box.size == 0:
+    box = screen[max(0, y - half):max(0, y + half), max(0, x - half):max(0, x + half)]
+    if box.size == 0 or box.ndim != 3:
         return False
     return float(cv2.cvtColor(box, cv2.COLOR_BGR2HSV)[..., 1].mean()) >= UNLOCKED_COLOUR
 
@@ -196,6 +223,9 @@ WINDOW_TIMEOUT = 5.0
 
 def _page(game, forward: bool) -> None:
     (x1, y1), (x2, y2) = PAGE_SWIPE
+    size = getattr(game, "size", None)
+    dx = max(0, (size[0] - 1177) // 2) if isinstance(size, tuple) and len(size) == 2 and size[0] > 1177 else 0
+    x1, x2 = x1 + dx, x2 + dx
     if forward:
         game.swipe(x1, y1, x2, y2, SWIPE_MS)
     else:
@@ -203,14 +233,19 @@ def _page(game, forward: bool) -> None:
     game.wait(SETTLE)
 
 
+def _gray_cards(cards: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    return {n: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) if im.ndim == 3 else im for n, im in cards.items()}
+
+
 def read_unlocked(game, cards: dict[str, np.ndarray]) -> set[str]:
     """The units in colour on both of the editor's pages: with the army
     emptied, every unit the clan has unlocked (and that fits). Ends on the
     first page."""
+    gray = _gray_cards(cards)
     unlocked = set()
     for forward in (True, False):
         screen = game.refresh()
-        unlocked |= {n for n, at in find_cards(screen, cards).items() if in_colour(screen, at)}
+        unlocked |= {n for n, at in find_cards(screen, gray).items() if in_colour(screen, at)}
         _page(game, forward)
     return unlocked
 
@@ -246,9 +281,24 @@ def _add(game, at: tuple[int, int], count: int) -> int:
 def fill(game, plan: Plan, cards: dict[str, np.ndarray]) -> bool:
     """Puts the plan's units in the (emptied) editor, the troops first.
     False if a card couldn't be found."""
+    needed = {name: cards[name] for name, _ in plan.troops + plan.spells if name in cards}
+    gray = _gray_cards(needed)
     forward = [True]  # (the editor shows its first page)
+    page_cards: dict[str, tuple[int, int]] | None = None
     for name, count in plan.troops + plan.spells:
-        at = _locate(game, name, cards, forward)
+        if name not in gray:
+            log.warning("Clan Capital: %s not found in the army editor", name.replace("_", " "))
+            return False
+        at = None
+        for _ in range(2):
+            if page_cards is None:
+                page_cards = find_cards(game.refresh(), gray)
+            at = page_cards.get(name)
+            if at is not None:
+                break
+            _page(game, forward[0])
+            forward[0] = not forward[0]
+            page_cards = None
         if at is None:
             log.warning("Clan Capital: %s not found in the army editor", name.replace("_", " "))
             return False
@@ -261,6 +311,9 @@ def set_army(game, district: str, cards: dict[str, np.ndarray], history: dict | 
     unlocked, puts in the army that suits the district, and saves it.
     Returns the plan, or None (the army left as it was) if anything
     didn't go as expected."""
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+    from farmbot.game import GameNotInFront, Stopped
+
     if not game.click_when_visible(T.CAPITAL_EDIT_ARMY, timeout=WINDOW_TIMEOUT):
         log.info("Clan Capital: no Edit army button; attacking with the army as it is")
         return None
@@ -268,6 +321,7 @@ def set_army(game, district: str, cards: dict[str, np.ndarray], history: dict | 
         log.warning("Clan Capital: the army editor didn't open; attacking with the army as it is")
         return None
     plan = None
+    aborted = False
     try:
         if not game.click(T.CAPITAL_ARMY_TRASH):
             return None
@@ -287,7 +341,12 @@ def set_army(game, district: str, cards: dict[str, np.ndarray], history: dict | 
             return None
         game.wait(SETTLE)
         return plan
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
+        aborted = True
+        raise
     finally:
-        if plan is None and game.has(T.CAPITAL_ARMY_EDITOR):
-            game.click(T.CAPITAL_ARMY_CANCEL)  # the army as it was
-            game.wait(SETTLE)
+        stop = getattr(game, "stop_event", None)
+        if plan is None and not aborted and not (stop is not None and stop.is_set()) and game.has(T.CAPITAL_ARMY_CANCEL):
+            game.refresh()
+            if game.click(T.CAPITAL_ARMY_CANCEL):  # the army as it was
+                game.wait(SETTLE)

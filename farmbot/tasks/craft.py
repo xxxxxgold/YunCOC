@@ -72,7 +72,7 @@ def _board_region(game: Game, title: Match, close: Match) -> Rect | None:
         return None
     w, h = size
     x0 = max(0, title.x - title.w - 40) & ~1
-    y0 = max(0, close.y) & ~1
+    y0 = max(0, close.y - 40) & ~1
     x1 = min(w, close.x + close.w + 40)
     if x1 <= x0 or h <= y0:
         return None

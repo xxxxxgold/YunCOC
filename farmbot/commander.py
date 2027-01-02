@@ -363,12 +363,14 @@ HERO_SLUGS = {"king": "barbarian_king", "queen": "archer_queen", "warden": "gran
               "champion": "royal_champion", "prince": "minion_prince", "duke": "dragon_duke"}
 
 
-def _troop_pictures(library) -> dict[str, list]:
+def _troop_pictures(library, base: dict[str, list] | None = None) -> dict[str, list]:
     """Every troop there's a card picture of, by its name: the units' own
     folder, and the air and ground ones (named after their troop too)."""
     from farmbot.game import T
 
-    found = {n: p for n, p in roles.pictures(library).items() if not n.endswith("_spell")}
+    if base is None:
+        base = roles.pictures(library)
+    found = {n: list(p) for n, p in base.items() if not n.endswith("_spell")}
     for folder in (T.AIR_CARDS, T.GROUND_CARDS, CARDS):
         for name, picture in (library.get(folder) if library.has(folder) else []):
             slug = Path(str(name)).stem.rstrip("0123456789").rstrip("_")
@@ -378,8 +380,9 @@ def _troop_pictures(library) -> dict[str, list]:
 
 def tell_troops(library, screen, cards: list[Card]) -> dict[Card, str]:
     """The unit on each troop and spell card a picture clearly matches."""
-    spells = {n: p for n, p in roles.pictures(library).items() if n.endswith("_spell")}
-    return tell(screen, cards, {**_troop_pictures(library), **spells})
+    base = roles.pictures(library)
+    spells = {n: p for n, p in base.items() if n.endswith("_spell")}
+    return tell(screen, cards, {**_troop_pictures(library, base), **spells})
 
 
 def tell_heroes(game: Game, screen, cards: list[Card]) -> dict[Card, str]:
@@ -1019,6 +1022,11 @@ class Commander:
         except Stopped:
             raise
         except Exception as exc:  # noqa: BLE001 - a fault here never leaves troops on the bar
+            from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+            from farmbot.game import GameNotInFront
+
+            if isinstance(exc, (GameNotInFront, DeviceError, GameNotInstalled, GaveUp)):
+                raise
             log.warning("Commander: %s; the normal battle code finishes this one", exc, exc_info=True)
             self.failures = max(self.failures, MOST_FAILURES)
         f = self.f
@@ -1477,7 +1485,7 @@ class Commander:
             return self._defense_aim(target.name, target.at) if target.patch is not None else target.at
         if zone == AIR_DEFENSE and self.f.air_defense:
             screen = getattr(self.game, "screen", None)
-            if screen is not None and screen.ndim >= 2 and float(screen.std()) >= 10.0:
+            if screen is not None and screen.ndim >= 2 and float(screen[::8, ::8].std()) >= 10.0:
                 return self._defense_aim("air_defense", self.f.air_defense)
             return self.f.air_defense
         since = 0.0 if self.troops_at is None else self.game.clock() - self.troops_at
@@ -1575,9 +1583,10 @@ def begin(game: Game, cfg: Config, mode: str, edges: dict, center: Point | None,
     try:
         return _begin(game, cfg, mode, how, edges, center, started)
     except Exception as exc:  # noqa: BLE001 - a plan is never worth a battle
-        from farmbot.game import Stopped
+        from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+        from farmbot.game import GameNotInFront, Stopped
 
-        if isinstance(exc, Stopped):
+        if isinstance(exc, (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp)):
             raise
         log.warning("Commander: no plan (%s); the battle is fought as usual", exc, exc_info=True)
         return None
@@ -1623,7 +1632,7 @@ def _begin(game, cfg, mode, how, edges, center, started) -> Commander | None:
         _suggest(head, state, menus, known)
         return None
     old = getattr(game, "farm_plan", None)
-    key = (head.town_hall, sorted(army.units), sorted(army.spells), repr(cfg.attack), by.name)
+    key = (head.town_hall, sorted(army.units), sorted(army.spells), sorted(army.heroes), repr(cfg.attack), by.name)
     if mode == FARMING and old and old["key"] == key and old["left"] > 0:
         old["left"] -= 1
         head.plan = old["plan"]
@@ -1795,7 +1804,11 @@ def finish(game: Game, cfg: Config, mode: str, head: Commander | None, before: A
             if spent > 0:
                 existing = army.spells.get(name)
                 army.spells[name] = (existing or 0) + spent
-        star_plan = getattr(game, "star_plan", None) or {}
+        game.commanding = False
+        star_plan = getattr(game, "star_plan", None)
+        if not isinstance(star_plan, dict):
+            star_plan = {}
+            game.star_plan = star_plan
         star_plan.update(units=sorted(army.units), town_hall=getattr(game, "town_hall", None))
         if head is not None:
             star_plan["commander"] = vars(head.plan)

@@ -49,27 +49,27 @@ function Ask($text, $buttons, $icon) {
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
 }
 $sure = Ask "Remove YunCOC?`n`nThis deletes the YunCOC folder, with your settings, logs and screenshots:`n$App" "YesNo" "Warning"
-if ($sure -ne "Yes") { Remove-Item $PSCommandPath -Force; exit }
+if ($sure -ne "Yes") { Remove-Item -LiteralPath $PSCommandPath -Force; exit }
 try { Wait-Process -Id $ParentId -Timeout 60 -ErrorAction Stop } catch {}
 Get-Process -Name YunCOC -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 # Only this copy's shortcut and entry: another YunCOC folder may have taken them over.
 $shell = New-Object -ComObject WScript.Shell
-if ((Test-Path $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item $Link -Force }
+if ((Test-Path -LiteralPath $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item -LiteralPath $Link -Force }
 $entry = "HKCU:\$Key"
-if ((Test-Path $entry) -and (Get-ItemProperty $entry).InstallLocation -eq $App) { Remove-Item $entry -Recurse -Force }
+if ((Test-Path -LiteralPath $entry) -and (Get-ItemProperty -LiteralPath $entry).InstallLocation -eq $App) { Remove-Item -LiteralPath $entry -Recurse -Force }
 # Windows or an antivirus can hold a file for a moment after YunCOC closes.
-for ($i = 1; $i -le 20 -and (Test-Path $App); $i++) {
-    Remove-Item $App -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path $App) { Start-Sleep -Milliseconds 500 }
+for ($i = 1; $i -le 20 -and (Test-Path -LiteralPath $App); $i++) {
+    Remove-Item -LiteralPath $App -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $App) { Start-Sleep -Milliseconds 500 }
 }
-if (Test-Path $App) {
+if (Test-Path -LiteralPath $App) {
     Ask "Some of YunCOC's files couldn't be removed. Delete the folder yourself:`n$App" "OK" "Information" | Out-Null
     Start-Process explorer.exe $App
 } else {
     Ask "YunCOC was removed." "OK" "Information" | Out-Null
 }
-Remove-Item $PSCommandPath -Force
+Remove-Item -LiteralPath $PSCommandPath -Force
 """
 
 
@@ -82,25 +82,25 @@ function Ask($text, $buttons, $icon) {
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
 }
 $sure = Ask "确定卸载 YunCOC 吗？`n`n此操作将删除整个 YunCOC 目录及其中的设置、日志与截图：`n$App" "YesNo" "Warning"
-if ($sure -ne "Yes") { Remove-Item $PSCommandPath -Force; exit }
+if ($sure -ne "Yes") { Remove-Item -LiteralPath $PSCommandPath -Force; exit }
 try { Wait-Process -Id $ParentId -Timeout 60 -ErrorAction Stop } catch {}
 Get-Process -Name YunCOC -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 $shell = New-Object -ComObject WScript.Shell
-if ((Test-Path $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item $Link -Force }
+if ((Test-Path -LiteralPath $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item -LiteralPath $Link -Force }
 $entry = "HKCU:\$Key"
-if ((Test-Path $entry) -and (Get-ItemProperty $entry).InstallLocation -eq $App) { Remove-Item $entry -Recurse -Force }
-for ($i = 1; $i -le 20 -and (Test-Path $App); $i++) {
-    Remove-Item $App -Recurse -Force -ErrorAction SilentlyContinue
-    if (Test-Path $App) { Start-Sleep -Milliseconds 500 }
+if ((Test-Path -LiteralPath $entry) -and (Get-ItemProperty -LiteralPath $entry).InstallLocation -eq $App) { Remove-Item -LiteralPath $entry -Recurse -Force }
+for ($i = 1; $i -le 20 -and (Test-Path -LiteralPath $App); $i++) {
+    Remove-Item -LiteralPath $App -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $App) { Start-Sleep -Milliseconds 500 }
 }
-if (Test-Path $App) {
+if (Test-Path -LiteralPath $App) {
     Ask "部分 YunCOC 文件未能自动删除，请手动删除以下目录：`n$App" "OK" "Information" | Out-Null
     Start-Process explorer.exe $App
 } else {
     Ask "YunCOC 已卸载完成。" "OK" "Information" | Out-Null
 }
-Remove-Item $PSCommandPath -Force
+Remove-Item -LiteralPath $PSCommandPath -Force
 """
 
 
@@ -134,11 +134,9 @@ def ensure(exe: Path | None = None, folder: Path | None = None, state_path: Path
 
     def add() -> None:
         made = (shortcut or _shortcut)(exe, folder / NAME)
-        listed = (listing or _listing)(exe)
+        listed = listing(exe) if listing is not None else _listing(exe, version)
         if made and listed:
-            state = update._load(state_path)
-            state["installed"] = done
-            update._save(state_path, state)
+            update._mutate_state(state_path, lambda s: s.__setitem__("installed", done))
 
     threading.Thread(target=add, daemon=True, name="installed").start()
     return True
@@ -173,12 +171,12 @@ def entry(exe: Path, version: str = __version__) -> dict[str, str | int]:
     }
 
 
-def _listing(exe: Path) -> bool:
+def _listing(exe: Path, version: str = __version__) -> bool:
     try:
         import winreg
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as key:
-            for name, value in entry(exe).items():
+            for name, value in entry(exe, version).items():
                 kind = winreg.REG_DWORD if isinstance(value, int) else winreg.REG_SZ
                 winreg.SetValueEx(key, name, 0, kind, value)
     except OSError as exc:

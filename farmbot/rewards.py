@@ -171,7 +171,7 @@ def load_kept(path: Path) -> dict[str, dict]:
 
 
 def save_kept(path: Path, kept: dict[str, dict]) -> None:
-    newest = sorted(kept.items(), key=lambda kv: str(kv[1].get("at")))[-MOST_KEPT:]
+    newest = sorted(kept.items(), key=lambda kv: str(kv[1].get("at") or ""))[-MOST_KEPT:]
     temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

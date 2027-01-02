@@ -52,7 +52,8 @@ def ends(village: townhall.Village | None, now: float) -> dict[str, list[float]]
             if i in ids:
                 out[slot] += [t for t in times if t > now]
     for slot, times in village.builder_finishing.items():
-        out["bb_" + slot] += [t for t in times if t > now]
+        if (key := "bb_" + slot) in out:
+            out[key] += [t for t in times if t > now]
     return out
 
 

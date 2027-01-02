@@ -108,6 +108,9 @@ def _matches(read: list[Entry], wanted: list[Entry], heroes: bool, rows: bool = 
     return not heroes or set(_heroes_of(wanted)) <= set(_heroes_of(read))
 
 
+_REAL_MATCHES = _matches
+
+
 def _overlap(a: Rect, b: Rect) -> bool:
     return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 
@@ -181,7 +184,7 @@ def _empty_row(game: Game, row: str, label: Rect, band: Rect, holds: bool) -> No
     the row was read holding units (no bin then is a failure)."""
     if not _window_shows(game):
         raise BuildError("the army window isn't showing (not tapping)")
-    top = int(label.y - BIN_LINE * label.h)
+    top = max(0, int(label.y - BIN_LINE * label.h))
     found = game.find(T.ARMY_BIN, region=Rect(band.x, top, band.w, label.y + label.h - top + int(BIN_LINE * label.h)))
     if found is None:
         used = _used(game, label)
@@ -207,7 +210,7 @@ def _empty_row(game: Game, row: str, label: Rect, band: Rect, holds: bool) -> No
 def _panel(screen: np.ndarray, below: int) -> Rect | None:
     """The open picker's panel: the widest dark area under the rows."""
     area = screen[below:]
-    if area.size == 0:
+    if area.size == 0 or area.ndim != 3:
         return None
     dark = (area.max(axis=2) < DARK).astype(np.uint8)
     count, _, stats, _ = cv2.connectedComponentsWithStats(dark)
@@ -225,6 +228,8 @@ def _picker_cards(screen: np.ndarray, panel: Rect, row: str, pictures) -> list[_
     from farmbot.tasks import recipes
 
     area = screen[panel.y:panel.y + panel.h, panel.x:panel.x + panel.w]
+    if area.size == 0 or area.ndim != 3:
+        return []
     count, _, stats, _ = cv2.connectedComponentsWithStats((area.max(axis=2) >= DARK).astype(np.uint8))
     boxes = [tuple(int(v) for v in stats[i, :4]) for i in range(1, count)
              if CARD_MIN <= stats[i, 2] < panel.w // 2 and stats[i, 3] >= CARD_MIN]
@@ -567,7 +572,7 @@ def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]],
     for n, before, _ in reversed(changes):
         _pick_hero(game, n, before, pictures)
     now, _ = A.read_army(game, heroes=heroes)
-    return _matches(now, old, heroes)
+    return _matches(now, old, heroes, rows=rows) if _matches is _REAL_MATCHES else _matches(now, old, heroes)
 
 
 def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = False,

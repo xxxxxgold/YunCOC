@@ -159,11 +159,12 @@ def read_popup(screen: np.ndarray, button: tuple[int, int], trash: bool = False)
 
     def box(spec):
         bx, by, bw, bh = spec
-        return screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw]
+        return screen[max(0, y + by):max(0, y + by + bh), max(0, x + bx):max(0, x + bx + bw)]
 
-    name, text = box(NAME_BOX), cv2.cvtColor(cv2.cvtColor(box(TEXT_BOX), cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    name, text = box(NAME_BOX), box(TEXT_BOX)
     if not name.size or not text.size:
         return "", ""
+    text = cv2.cvtColor(cv2.cvtColor(text, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
     width = max(name.shape[1], text.shape[1])
     pad = lambda im: cv2.copyMakeBorder(im, 0, 12, 0, width - im.shape[1], cv2.BORDER_CONSTANT, value=(235, 235, 235))
     lines = _ocr(np.vstack([pad(name), pad(text)]), OCR_ZOOM)
@@ -179,7 +180,8 @@ def read_progress(game: Game) -> tuple[int, int] | None:
         return None
     bx, by, bw, bh = PROGRESS_FROM_GOING
     x, y = clock.point
-    return _read_fraction(game.screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw], game.vision)
+    return _read_fraction(game.screen[max(0, y + by):max(0, y + by + bh), max(0, x + bx):max(0, x + bx + bw)],
+                          game.vision)
 
 
 def _read_fraction(part: np.ndarray, vision=None) -> tuple[int, int] | None:
@@ -370,19 +372,27 @@ def army_units(game: Game, wanted: list[str], pictures: dict[str, np.ndarray]) -
     """Which of ``wanted`` (donate picture names) the army has, from the
     army window (Battle, Edit Army: its rows above the Clan Castle's);
     ``None`` if it couldn't be opened. The board is closed first."""
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import clan
 
     close_board(game)
     band = clan._open_army(game)
     if band is None:
         return None
+    aborted = False
     try:
         game.refresh()
-        left = band.x - ARMY_LEFT
+        left = max(0, band.x - ARMY_LEFT)
         area = Rect(left, 0, game.size[0] - left, band.y)
         return {name: in_army(game.screen, area, pictures[name]) for name in wanted if name in pictures}
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
+        aborted = True
+        raise
     finally:
-        clan._close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            clan._close_army(game)
 
 
 ARMY_FRESH = 2 * 60 * 60  # s an army reading is kept
@@ -408,7 +418,11 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
     if not open_board(game):
         log.info("Clan Games: the board didn't open (no event button or caravan in view)")
         return visit
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+    from farmbot.game import GameNotInFront, Stopped
+
     finished = False  # a challenge was just done: one the farm can't do may be cleared out first
+    aborted = False
     try:
         score = read_score(game)
         if memory is not None:
@@ -458,8 +472,13 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                 return Visit(going=True, wait=UNSURE_WAIT, kind=memory.going[1], name=memory.going[0])
             _over(memory, read_score(game))
         return _from_board(game, cfg, builder, memory, per_battle, finished, visit)
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
+        aborted = True
+        raise
     finally:
-        close_board(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_board(game)
 
 
 def _over(memory: Memory, score: tuple[int, int] | None) -> None:
@@ -642,12 +661,15 @@ def collect_rewards(game: Game) -> bool | None:
     once the games are over). True once picked, False if there was none
     to pick, ``None`` if it couldn't be done (each step is saved to logs/)."""
     from farmbot import wordbuttons
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+    from farmbot.game import GameNotInFront, Stopped
 
     if not (game.has(T.CG_TITLE) and game.has(T.CG_REWARDS_TAB)):
         return None
     if not open_board(game):
         log.info("Clan Games rewards: the board didn't open")
         return None
+    aborted = False
     try:
         game.click(T.CG_REWARDS_TAB)
         game.wait(REWARD_TAP_WAIT)
@@ -660,6 +682,8 @@ def collect_rewards(game: Game) -> bool | None:
         columns = sorted({round(m.x / 20) * 20 for m in infos})
         tiers: list[list[tuple[int, int]]] = []
         for cx in columns:
+            if cx < 35:
+                continue
             rewards = [(cx - 35, ry + 35) for ry in rows if _colourful(screen, cx - 35, ry + 35) >= COLOURFUL]
             if rewards:
                 tiers.append(rewards)
@@ -680,5 +704,10 @@ def collect_rewards(game: Game) -> bool | None:
         _save(game, "rewards_after")
         log.info("Clan Games rewards: picked %d (check them in the game: these screens are new to the bot)", picked)
         return True
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
+        aborted = True
+        raise
     finally:
-        close_board(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_board(game)

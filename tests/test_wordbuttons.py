@@ -42,3 +42,15 @@ def test_settle_gets_past_a_new_screen_by_its_words(make_game, monkeypatch):
     game, device = make_game(screens, on_tap=on_tap)
     assert settle(game) is Screen.HOME
     assert any(abs(x - 1100) <= 30 for x, _ in device.taps)
+
+
+def test_tap_safe_word_propagates_abort_exceptions():
+    import pytest
+    from types import SimpleNamespace
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
+    for exc_type in (Stopped, GameNotInFront, DeviceError):
+        g = SimpleNamespace(refresh=lambda e=exc_type: (_ for _ in ()).throw(e("abort")))
+        with pytest.raises(exc_type):
+            wordbuttons.tap_safe_word(g)

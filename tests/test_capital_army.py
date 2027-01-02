@@ -169,3 +169,38 @@ def test_finishing_a_district_counts_as_a_success(tmp_path):
     path = tmp_path / "Ava.raids.json"
     ca.note_result(path, "Skeleton Park", "hogs", ca.share_of_left(85, 100))
     assert ca.choose("Skeleton Park", EVERY, ca.load_history(path)).name == "hogs"
+
+
+def test_cycle46_capital_army_clan_games_popup_and_airzap_single_score(tmp_path, monkeypatch):
+    import json
+    from farmbot.tasks import airzap, clan_games
+
+    # Short screen & 2D grayscale safety + malformed nested history sanitization.
+    assert ca.find_cards(np.zeros((400, 1177, 3), np.uint8), cards()) == {}
+    assert ca.find_cards(np.zeros((920, 1177), np.uint8), cards()) == {}
+    assert not ca.in_colour(np.zeros((920, 1177), np.uint8), (100, 600))
+    bad = tmp_path / "nested" / "bad.raids.json"
+    bad.parent.mkdir()
+    bad.write_text(json.dumps({ca.RESULTS: {"Capital Peak": {"miners": "corrupt", "hogs": [45, True]}}}),
+                   encoding="utf-8")
+    assert ca.load_history(bad) == {"Capital Peak": {"hogs": [45]}}
+
+    # clan_games.read_popup tolerates near-top coordinates without negative slice wrap or cv2.error.
+    blank = np.zeros((720, 1280, 3), np.uint8)
+    assert clan_games.read_popup(blank, (50, 50)) == ("", "")
+    assert clan_games.read_popup(blank, (50, 112)) == ("", "")
+
+    # airzap._check_standing evaluates _template_score once per call when stands is unpatched.
+    calls = 0
+
+    def fake_score(_g, _at):
+        nonlocal calls
+        calls += 1
+        return 0.9
+
+    monkeypatch.setattr(airzap, "_template_score", fake_score)
+    monkeypatch.setattr(airzap, "_core_similarity", lambda _g, _b: 0.95)
+    monkeypatch.setattr(airzap, "_core_mad", lambda _g, _b: 2.0)
+    base = airzap._Baseline(0.9, np.zeros((10, 10, 3), np.uint8), (95, 95, 10, 10))
+    alive, borderline = airzap._check_standing(None, (100, 100), base)
+    assert alive and not borderline and calls == 1

@@ -946,3 +946,38 @@ def test_webdata_village_survives_out_of_range_timestamps_and_webauth_parent_dir
     auth_path.write_text(json.dumps(data), "utf-8")
     reloaded = webauth.Devices(auth_path)
     assert reloaded._wrong_all == 0 and not reloaded.locked
+
+
+def test_cycle46_web_cookie_rfc6265_emoji_people_rewards_wakeup_installed(dashboards, tmp_path):
+    from datetime import datetime
+    from farmbot import installed, rewards, townhall, wakeup, webdata
+
+    # Non-RFC-2109 sibling localhost cookies must not break YunCOC cookie auth.
+    board = dashboards(snapshot, 0)
+    me = Browser(board).sign_in()
+    token_cookie = me.cookie
+    for noisy in (f"foo@bar=1; {token_cookie}", f"bad name=1; {token_cookie}", f'x="y; {token_cookie}'):
+        me.cookie = noisy
+        assert me.get()[0] == 200
+
+    # Symbol/emoji-only names in switch_list remain visible in webdata.people().
+    rows = webdata.people([], [], [(1, "Main", ["Main", "★★★"])], lambda n: tmp_path / f"{n}.village.json",
+                          datetime(2026, 12, 23, 12, 0))
+    assert any(p["name"] == "★★★" for p in rows)
+
+    # rewards.save_kept evicts missing-"at" entries before valid timestamps.
+    rpath = tmp_path / "kept.json"
+    kept = {"broken": {"ended": "claimed"}}
+    for i in range(rewards.MOST_KEPT):
+        kept[f"c{i}"] = {"ended": "claimed", "at": f"2026-12-01T00:00:{i:02d}"}
+    rewards.save_kept(rpath, kept)
+    loaded = rewards.load_kept(rpath)
+    assert "broken" not in loaded and len(loaded) == rewards.MOST_KEPT
+
+    # wakeup.ends ignores unexpected keys in builder_finishing.
+    v = townhall.Village(town_hall=10, builder_finishing={"builders": [200.0], "mystery": [300.0]})
+    assert wakeup.ends(v, 100.0)["bb_builders"] == [200.0]
+
+    # PowerShell uninstallers use -LiteralPath for paths containing [ or ].
+    assert "Test-Path -LiteralPath $App" in installed.UNINSTALLER
+    assert "Remove-Item -LiteralPath $App" in installed.UNINSTALLER_ZH

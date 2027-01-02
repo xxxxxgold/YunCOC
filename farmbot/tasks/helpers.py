@@ -92,6 +92,7 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     """With the list's tab for ``helper`` open: an idle helper is put on
     what's under way with the most time left. True if he was. The list is
     left open."""
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
     from farmbot.game import GameNotInFront, Stopped
 
     if not all(game.has(n) for n in needed(helper)):
@@ -129,7 +130,7 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
         else:
             log.info("%s: couldn't tell he was put to work", helper.name)
         return done
-    except (Stopped, GameNotInFront):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
         aborted = True
         raise
     finally:

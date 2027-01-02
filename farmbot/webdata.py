@@ -135,7 +135,17 @@ def people(names: list[str], rows: list[history.Row], farms: list[tuple[int, str
         by.setdefault(row.account, []).append(row)
     known = {*names, *(now_on for _, now_on, _ in farms), *by} - {""}
     same = {simple(name) for name in known}  # (the game's list is read off the screen: "Max." is Max)
-    listed = {simple(name): name for *_, others in farms for name in others if simple(name) not in same | {""}}
+    listed: dict[str, str] = {}
+    for *_, others in farms:
+        for name in others:
+            if not name or not name.strip():
+                continue
+            key = simple(name)
+            if key:
+                if key not in same:
+                    listed.setdefault(key, name)
+            elif name not in known:
+                listed.setdefault(name, name)
     names = sorted({*known, *listed.values()}, key=str.lower)  # (never played yet: they can be started too)
     return [{"name": name, **earned(by.get(name, []), now.date()), "village": village(village_path(name), now.timestamp()),
              "playing": [n for n, now_on, _ in farms if now_on == name],

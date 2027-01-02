@@ -1445,7 +1445,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self.notifier.alert("stopped", title, text, "on_critical_error", "error", **summary)
             raise
         self._settle_attack(None)
-        if self.playing() == "builder" and self.config.builder.return_home_after and self.left_until is None:
+        if (self.playing() == "builder" and self.config.builder.return_home_after
+                and self.left_until is None and not self.game.stop_event.is_set()):
             try:
                 builder.go_to_home_village(self.game)
             except Exception as exc:  # the bot is stopping anyway

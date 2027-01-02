@@ -53,7 +53,9 @@ def ranked_button(game: Game) -> Match | None:
 def open_menu(game: Game) -> bool:
     """The battle menu, from the home village. True once it shows."""
     game.refresh()
-    if not game.find(T.FIND_MATCH) and not game.click(T.BATTLE):
+    if game.find(T.FIND_MATCH):
+        return True
+    if not game.click(T.BATTLE):
         return False
     deadline = game.clock() + MENU_WAIT
     while game.clock() < deadline:
@@ -79,9 +81,11 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
     to it. Returns how many were made. ``prepare``: run once, from the home
     village, when there's an attack to make (the army made for it)."""
     done = 0
+    need_settle = False
     while done < most:
         if not open_menu(game):
             raise RankedError("the battle menu didn't open; is the home village showing?")
+        need_settle = True
         button = ranked_button(game)
         if button is None:
             log.info("Ranked: %s", "no more attacks to make" if done else
@@ -90,6 +94,7 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
             break
         if prepare is not None:
             screens.settle(game)  # (the battle menu closed: the army is made from the village)
+            need_settle = False
             prepare()
             prepare = None
             continue  # (the menu opened again)
@@ -102,7 +107,9 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
         attack.attack_for_keeps(game, cfg)
         starlog.record(game, cfg, "ranked")
         done += 1
+        need_settle = False
         if screens.settle(game) is not screens.Screen.HOME:
             break
-    screens.settle(game)  # (closes the battle menu, or whatever a tap left open)
+    if need_settle:
+        screens.settle(game)  # (closes the battle menu, or whatever a tap left open)
     return done
