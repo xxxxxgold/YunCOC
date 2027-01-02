@@ -1,86 +1,54 @@
-# Changelog
+# 更新日志
 
-All notable changes to **YunCOC** are documented in this file.
-Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-
----
-
-## [Unreleased]
-
-### Added
-- **AI Trace Latency & Retry Diagnostics (`farmbot/trace.py`)**: Extended `summary.md` with **Performance & Latency Breakdown** (frame capture stats, action timings, top cumulative Vision hotspots, and slow `>=250ms` spikes) and **Notable Retry & Fallback Logs** for single-file AI bottleneck triage.
-
-### Changed
-- **Vision Engine & Region Scoping (`farmbot/vision.py`, `farmbot/villageparts/rewards.py`, `farmbot/tasks/village.py`, `farmbot/tasks/attack.py`, `farmbot/screens.py`, `farmbot/attackparts/pace.py`)**:
-  - Lowered FFT `_masked_scores()` threshold (`MASKED_WORTH = 15,000`) to accelerate cropped masked templates (`buttons/chest_tap/card_event`, `buttons/chest_sword/card_event`) by 2.5–3×, lowered `SIDE_BY_SIDE` from 4 to 2 (~2× faster on 2–3 template folders like `buttons/return_home`, `buttons/end_battle`, `buttons/continue`), and deduplicated identical small-template scale candidates with `_full_level` pre-warming in `passing_scale()`.
-  - Unified `REWARD_BANNER_AREA` (`find_pick_reward`) across `village.py`, `attack.py`, `rewards.py`, and `screens.py` prefetch (cutting `buttons/pick_reward` live from `20.3ms → 4.6ms` avg across 430 calls), added parallel `game.prefetch()` to `village.clear_popups()`, and scoped `buttons/speed_1x`/`speed_4x`, `builder/speed_1x`, `builder/battle_starts`, `builder/battle_ends`, and `builder/return_home` to their fixed regions. Overall live Vision latency dropped 3.9× in Home Village (`29.5s → 7.5s`) and >2× in Builder Base.
-- **Action & Device Efficiency (`farmbot/game.py`, `farmbot/device.py`, `farmbot/botparts/builder_base.py`, `farmbot/botparts/village.py`, `farmbot/tasks/builder.py`, `farmbot/tasks/walk.py`)**: Slowed `recentre()` drags (`RECENTRE_DRAG_MS = 700`) to eliminate 2× emulator fling overshoot and waited for coasting to settle before caching `_zoomed_view`, upgraded `_zoomed_views` to a 4-slot LRU cache (with `<=1.08×` scale check on older entries) so post-battle returns skip redundant 5s pinches across 2-stage battles, recognized `>=1%` scale shrinks (`QUICK_ZOOM_RATIO = 0.99`) in `zoom_out(quick=True)` to eliminate double pinches on slightly-zoomed Stage 2 transitions, removed redundant pre-battle `zoom_out()` in `builder_cycle()`, skipped 5s Home Village `zoom_out()` when storages are full and neither seasonal `"ice"` bubbles nor the Craft Event station are visible, cached static ADB pinch scripts across pinches, and skipped unused full-screen HSV `sight()` scans during Queen Walks without Invisibility Spells or Spirit Fox.
-
-### Fixed
-- **Builder Base Stage 2 Ability Delay (`farmbot/tasks/builder.py`)**: Skipped 0-tap dead/spent troop ability batches immediately instead of sleeping `ability_delay` (~6s each), preventing fresh Stage 2 reinforcement troops from waiting 12+ seconds to fire their abilities.
-- **Auto-Switch Village Transition Wait (`farmbot/bot.py`)**: Skipped the 60–94s `IDLE_WAIT` sleep when `cycle()` actively switched villages (e.g. full Home Village → Builder Base in `auto` mode), sailing over immediately instead of idling.
-- **Queen Walk / Earthquake Entry Side vs Lightning Order (`farmbot/tasks/attack.py`)**: Resolved the single-side `quake_front()` push side before running `airzap.zap()` and `lightning_target` so Lightning Spells always destroy the Air Defenses on the actual entry side first instead of clearing the opposite side and walking into a full-HP Air Defense.
-- **Phantom Spell Card Past Selected Spell (`farmbot/armybar.py`)**: Stopped promoting one-sided uncounted empty slots bleeding off a selected spell's glowing border into phantom `"spell"` cards (eliminating 7s deploy-failure stalls and `tuner` army-mismatch rejections).
-- **Air Defense Rubble Rejection & Template Guard (`farmbot/tasks/airzap.py`, `farmbot/tasks/darkrun.py`)**:
-  - Tightened `CORE_SHIFT` (`4 → 1 px`) and added pre-zap core pixel MAD check (`CORE_MAD_MAX = 24.0`, `SELF_KEEP = 0.50`, `BORDER_SELF = 0.65`) after Round 6 live traces caught scorched rubble mimicking dark AD contrast and wasting bolts #4–#8; verified 100% separation across all 24 live zap samples.
-  - Guarded `game.has(T.AIR_DEFENSE)` in `_capture_baseline()` / `_template_score()` to prevent `FileNotFoundError` aborting Lightning spells, and scaled `darkrun.aim_point()` `DRILL_FEET` by `h / 920` instead of aspect-dependent width.
-- **Full Clan Castle Grey Request Button (`farmbot/tasks/clan.py`)**: Added HSV saturation check (`_request_grey`, `< 15`) before tapping `T.REQUEST` so desaturated full-castle buttons skip wasted taps and 4s Send waits.
-- **Manual-Pause Key Hygiene (`farmbot/manual.py`)**: Ignored OS modifier, lock, media/volume, and IME keys (`IGNORE_KEYS`) while logging triggering PIDs/keys at `DEBUG` level to prevent 3-minute false pauses from `Alt+Tab` or volume keys.
-- **GUI Lifecycle & Localization (`farmbot/guiparts/browser.py`, `farmbot/guiparts/cards.py`, `farmbot/guiparts/home_village.py`, `farmbot/zh_notify.py`, `farmbot/knownfixes.py`, `farmbot/web.py`, `locales/zh-CN.extra.json`)**:
-  - Added `shiboken6.isValid()` guards against deleted Qt C++ objects on window close and restored lazy `gui.notice` lookup in `home_village.py`.
-  - Fixed single-upgrade Chinese notifications leaking English `done Sat 14:20.`, completed `zh-CN` coverage for `v1.18.0` Setup Assistant, `knownfixes.py`, `T.CHEST_SWORD`, and remaining live logs (`Result: 1 star`, `Touchscreen`, `trace.py`, `The boat is behind the Battle button / out of sight`), and preserved exact HTML `<option selected>` markup in English web dashboard mode.
+本文档记录 **YunCOC** 的全部主要变更，格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ---
 
-## [1.18.0-yun.1] - 2027-01-02 (Based on Upstream `BilinP/COCFARM` `v1.18.0` / `639b0f1`)
-
-### Added
-- **Upstream `v1.18.0` Sync (`639b0f1`, 17 commits)**:
-  - **Event Reward Cards Handling**: Added cutout templates (`templates/buttons/chest_sword/`, `templates/buttons/chest_tap/`) and OCR fallback (`"Tap!"`) to automatically open red event reward cards after battles without stalling.
-  - **Granular Upgrade Picks & Ordering**: Added per-item selection, priority ordering, and **"Then upgrade the rest"** for Home Village heroes, Builder Base buildings, and Builder Base research (`farmbot/tasks/upgrade.py`, `farmbot/guiparts/home_village.py`, `farmbot/guiparts/builder_base.py`).
-  - **Setup Assistant & Visual Army Builder**: Added rule-based **Setup assistant** (`farmbot/assistant.py`, `SetupAssistantDialog`) with conflict detection, log diagnostics, and undoable history, plus icon-based **Army builder** (`farmbot/army.py`, `ArmyBuilderDialog`).
-  - **Fill, Then Close & Scheduling**: Added `upgrade.fill_then_pause` (farm until Home Village storages are full before closing the game until the next builder finishes), hourly free Builder Base wall placement, and configurable `bot.obstacles_every_hours` (1–168 h).
-  - **Full `v1.18.0` `zh-CN` Localization & Live Logs**: Merged `locales/en.json` & `locales/zh-CN.json` to 2,032 aligned keys (preserving all AI Diagnostic Recorder & YunCOC custom polish), translated all 13 `v1.18.0` What's New entries (`locales/zh-CN.extra.json`), merged `farmbot/assets/skeletons.json`, and added `v1.18.0` live log rules in `farmbot/zh_log.py`.
-- **AI Diagnostic Flight Recorder (`farmbot/trace.py`, `farmbot/trace_report.py`, `AI_TRACE_GUIDE.md`)**:
-  - Added three-tier runtime recording (`off` / `blackbox` / `full`) via `[trace]` config, capturing deduplicated WebP/PNG keyframes, template match boxes/scores, click/swipe trajectories (`ref` + `dev` coordinates + caller frames), per-farm isolated `DEBUG` logs, and `summary.md` AI triage digests.
-  - Added battle formation and deploy-point tracing (`battle_plan`) across Home Village (`attack.py`), Builder Base (`builder.py`), and Clan Capital (`capital.py`) with offline tactical overlay rendering and privacy-redacted `.zip` export (`farmbot trace list|render|digest|export` and `farmbot run --trace`).
-  - Added **Settings → Help → AI diagnostic recording** controls, Dashboard live recording indicator + one-click **Save snapshot**, and synced `locales/en.json`, `locales/zh-CN.json`, and `farmbot/assets/skeletons.json`.
-- **Repository & Open-Source Infrastructure**: Initialized `YunCOC` dual-branch workflow (`main` stable line + `dev` experimental line) with read-only `upstream` tracking for `BilinP/COCFARM`.
-- **Multilingual Documentation**: Added high-readability documentation in English (`README.md`), Simplified Chinese (`README.zh-CN.md`), Japanese (`README.ja.md`), and Korean (`README.ko.md`), along with `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, and PR templates.
-- **Security & Privacy Hardening**: Added `.gitignore` protections for local AI tool directories (`.trellis/`, `.agent/`, `.codex/`, `AGENTS.md`, etc.), runtime cache JSONs (`rewards.json`, `upgradable.json`, `obstacles.json`), and common secret/key/env files (`.env*`, `*.pem`, `*.key`, `*secret*.json/toml`).
-
-### Changed
-- **Upgrade List Top-Down Search (`farmbot/tasks/build_list.py`)**: Always resets scrolled upgrade lists back to the top before each scan so the dearest upgrades are never skipped (from upstream `v1.18.0`).
-- **Vision & Runtime Performance (`farmbot/vision.py`, `farmbot/villageparts/popups.py`, `farmbot/tasks/builder.py`)**:
-  - Replaced OpenCV's scalar masked loop with exact FFT-backed `TM_CCOEFF_NORMED` (`_masked_scores`) and `_full_level` pre-warming for binary-masked map templates, speeding up `builder/obstacles/map` by 3.6× (`1663ms → 464ms`) and `craft/station` by 3–10× (`437–1406ms → 141ms`) with identical match scores.
-  - Scoped `other_device_reload()`'s loose `buttons/reload` likeness check to the centered dialog region, cutting live latency spikes from `562–1203ms` down to `≤32ms`.
-  - Added per-stage `sped_up` guard in `builder.attack()` to avoid re-scanning `builder/speed_1x` after switching to `4x`.
-
-### Fixed
-- **Upstream `v1.18.0` Stability Fixes (`farmbot/tasks/attack.py`, `farmbot/tasks/builder.py`)**: Folded the left event bar before clicking the Builder Base boat so open events cannot block sailing, and added fallen Minion Prince / Archer Queen card templates so Revive Spells reliably detect every hero.
-- **Builder Base Walls & Hero Logging (`farmbot/tasks/builder.py`, `farmbot/botparts/builder_base.py`)**: Skipped `builder.upgrade_walls()` immediately when `free_builders(game) == 0` (~35s saved per cycle) and fixed `"hero and "` log output when `use_hero=False`.
-- **Build List OCR Rescue (`farmbot/tasks/row_names.py`, `farmbot/tasks/build_list.py`)**: Wired single-row fallback OCR with clean black-on-white ink extraction (`_clean_row_bw`), rescuing 10/10 previously missed `X-Bow x 2` rows during upgrade list surveys.
-- **False Manual-Pause Guard (`farmbot/manual.py`)**: Checked cursor window PID (`WindowFromPoint`) before attributing mouse clicks to the emulator, preventing 3-minute false pauses when clicking other apps while the emulator is still foreground.
-- **Battle Tuner & Recorder Fixes (`farmbot/commander.py`, `farmbot/tasks/attack.py`, `farmbot/trace.py`, `farmbot/trace_report.py`, `farmbot/bot.py`)**: Preserved pre-zap spells for `tuner.same_army()`, prioritized `battle_plan`/`error` frames in overlay rendering, added live 15s `meta.json` refresh, restored zero-arg `Bot._save_error_screen()` compatibility, and closed 25+ Chinese live-log (`zh_log`) translation gaps.
+## [未发布]
 
 ---
 
-## [1.17.0-yun.1] - Based on Upstream `BilinP/COCFARM` (`v1.17.0+` / `fea19a3`)
+## [1.18.0-yun.1] - 2027-01-02
 
-### Added
-- **Full Simplified Chinese (`zh-CN`) Localization**:
-  - Extended desktop GUI, Web Dashboard (`farmbot/web.py`), `v1.17` What's New dialog, Shop free gift, and reward links translations (`locales/zh-CN.json`, `locales/zh-CN.extra.json`).
-  - Built live runtime log translation engine (`farmbot/zh_log.py`) and Clash of Clans glossary (`farmbot/zh_terms.py`).
-- **Windows OCR & Launcher Enhancements**:
-  - Added English-first Windows OCR preference in `farmbot/winocr.py`, `farmbot/ocr.ps1`, and `farmbot/ocr_lines.ps1`.
-  - Added `启动COCFARM.bat` launcher injecting `USE_PS5=1` for hosts running PowerShell 7 alongside Windows PowerShell 5.1.
+### 新增
+- **同步上游 `v1.18.0` 核心功能（基于 `639b0f1`）**：
+  - **战后活动奖励卡自动开启**：内置红色奖励卡裁剪模板与 `"Tap!"` OCR 兜底，战后自动点开活动奖励不卡界面。
+  - **精细升级挑选与顺位控制**：主世界英雄、夜世界建筑与夜世界科技均支持按项勾选、拖拽排序及「之后继续升级其余项」。
+  - **设置助手与可视化配兵编辑器**：新增规则化设置助手（按大本与目标推荐参数、检测配置冲突、解析日志问题并支持历史撤销）与图标化配兵编辑器。
+  - **满库后关闭游戏与周期优化**：新增全工人忙碌时「先打满资源库再关游戏等完工」、每小时自动摆放免费夜世界城墙，以及 1–168 小时可调清障间隔。
+- **AI 诊断录制（黑匣子 / 全量模式）**：
+  - 支持 `off` / `blackbox` / `full` 三档运行录制，留存去重 WebP/PNG 关键帧、模板匹配置信度、点击与滑动轨迹、三大模式战斗布阵叠加图，并生成包含性能热点与重试诊断的 `summary.md` 及一键隐私脱敏 `.zip` 导出包（详见 `AI_TRACE_GUIDE.md`）。
+  - 在「设置 → 帮助」中新增完整 AI 诊断录制面板，主仪表盘支持实时录制指示器与一键「抓取现场」。
+- **全链路简体中文与 YunCOC 专属交付体系**：
+  - 桌面端、局域网 Web 监控面板、`v1.18.0` 更新日志弹窗、设置助手及故障诊断词条全面汉化（`2,032` 条主词条 100% 齐平）；重写 YunCOC 专属中英文 README 与 12 张中文脱敏界面实拍截图。
+  - Windows 发布包、主程序、增量清单、开始菜单快捷方式与卸载项全面统一为 `YunCOC-windows.zip`、`YunCOC.exe`、`YunCOC-files.json` 与 `YunCOC-part-*.zip`。
 
-### Changed
-- **Farming Lightning Utilization**: Automatically casts remaining Lightning Spells onto the next Air Defense during Home Village farming (`farmbot/tasks/attack.py`).
-- **Queen Walk Healer Fallback**: Falls back to the built-in Healer template when custom user captures are unavailable (`farmbot/tasks/walk.py`).
+### 优化
+- **视觉引擎与区域收敛大幅提速**：
+  - 掩码模板匹配改用精确 FFT 并下调触发阈值（`MASKED_WORTH = 15,000`），2–3 图目录启用并行检索、缩放候选去重并预热基准层；统一奖励横幅区域并收敛夜世界/倍速/回村与断线重连检测区域（主世界视觉耗时下降约 `3.9×`，夜世界下降 `>2×`，断线检测压至 `≤32 ms`）。
+- **缩放缓存与动作节奏提效**：
+  - 放慢 `recentre()` 拖屏消除模拟器惯性过冲，升级 4 槽 LRU 缩放缓存（两阶段对战返回免重复 5 秒捏合）、静态 ADB 捏合脚本缓存、满库无季节气泡时跳过冗余缩放，并在无隐形/灵狐的天女滑步中跳过冗余全屏 HSV 追踪。
+  - 升级列表每次扫描前自动回到顶部，避免漏掉最贵升级项。
 
-### Fixed
-- Skipped attempting to deploy an upgrading Builder Base hero (`farmbot/botparts/builder_base.py`).
-- Prevented repeated Clan Castle troop request spam once the castle is already full (`farmbot/botparts/clan.py`, `farmbot/tasks/clan.py`).
-- Fixed post-spell single-troop misclassification on the army bar (`farmbot/armybar.py`, `farmbot/bot.py`).
-- Fixed left-regex mismatch and single-placeholder formatting edge cases in `farmbot/i18n.py` and `farmbot/guiparts/pictures.py`.
+### 修复
+- **进攻与法术稳定性**：
+  - 雷电劈防空前先确定天女/地震进场侧，确保优先劈掉进场侧防空；收紧防空核心匹配平移容差并新增像素 MAD 门禁，根治焦黑废墟误判浪费雷电。
+  - 补齐 `T.AIR_DEFENSE` 模板缺失保护与黑油钻井按高度缩放，拦截选中法术右侧单边发光产生的幻觉空槽，并自动将剩余打鱼雷电全劈下一座防空火箭。
+- **夜世界与双村切换**：
+  - 坐船去夜世界前自动收起左侧活动栏；自动切换村庄后跳过 60–94 秒空闲等待立即出海；夜世界第二阶段跳过 0 点击的空技能批次避免新兵延误 12+ 秒；夜世界无空闲工人或英雄升级中时自动跳过对应流程。
+- **部落、OCR、防误暂停与界面稳定**：
+  - 部落城堡满援按钮变灰时通过 HSV 饱和度检测直接跳过无效点击；建造列表接入单行白底黑字 OCR 救回（漏行 10/10 救回）。
+  - 手动暂停校验鼠标所在窗口 PID 并过滤系统修饰键/音量键/输入法键，消除跨窗口与 `Alt+Tab` 误触发 3 分钟暂停。
+  - 修复关闭窗口后 Qt 异步回调崩溃，补齐复苏法术识别亡灵王子/女皇、单项升级中文通知、拟人化卡片首句及实时日志剩余漏译。
+
+---
+
+## [1.17.0-yun.1] - 2026-12-30
+
+### 新增
+- 完成主界面、局域网 Web 监控面板、商店免费礼物与奖励链接及实时日志中文翻译引擎（`farmbot/zh_log.py`、`farmbot/zh_terms.py`）。
+- 中文 Windows 优先调用英文 OCR（`farmbot/ocr.ps1`、`farmbot/ocr_lines.ps1`），并新增兼容 PowerShell 7 环境的启动脚本。
+
+### 优化与修复
+- 打鱼剩余雷电自动劈下一座防空火箭，天女滑步支持内置天使模板兜底。
+- 修复夜世界英雄升级期误出兵、部落城堡满援重复要兵以及出兵栏法术右侧单格误判问题。

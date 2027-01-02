@@ -98,7 +98,7 @@ def application() -> QApplication:
         import ctypes
 
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("COCFARM.App")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("YunCOC.App")
         except (AttributeError, OSError) as exc:  # (only the taskbar's grouping is lost)
             log.debug("Taskbar: couldn't set COCFARM's own app id: %s", exc)
     area = _work_area() if "QT_SCALE_FACTOR" not in os.environ else None
@@ -166,7 +166,7 @@ class _Splash(QWidget):
                              self.logo, QRectF(self.logo.rect()))
             p.setPen(TEXT)
             p.setFont(QFont("Segoe UI", 18, QFont.Weight.Bold))
-            p.drawText(QRectF(x, top + ASK_TITLE_TOP, width, 34), Qt.AlignmentFlag.AlignCenter, "COCFARM")
+            p.drawText(QRectF(x, top + ASK_TITLE_TOP, width, 34), Qt.AlignmentFlag.AlignCenter, "YunCOC")
             p.setPen(FAINT)
             p.setFont(QFont("Segoe UI", 9))
             p.drawText(QRectF(x, top + ASK_VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter,
@@ -179,7 +179,7 @@ class _Splash(QWidget):
                          self.logo, QRectF(self.logo.rect()))
         p.setPen(TEXT)
         p.setFont(QFont("Segoe UI", 20, QFont.Weight.Bold))
-        p.drawText(QRectF(x, middle + TITLE_TOP, width, 36), Qt.AlignmentFlag.AlignCenter, "COCFARM")
+        p.drawText(QRectF(x, middle + TITLE_TOP, width, 36), Qt.AlignmentFlag.AlignCenter, "YunCOC")
         p.setPen(FAINT)
         p.setFont(QFont("Segoe UI", 9))
         p.drawText(QRectF(x, middle + VERSION_TOP, width, 20), Qt.AlignmentFlag.AlignCenter,

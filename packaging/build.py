@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
-NAME = "COCFARM"
+NAME = "YunCOC"
 APP = DIST / NAME
 
 UNUSED_QT = [f"PySide6.{m}" for m in (
@@ -55,23 +55,18 @@ UNUSED_PYTHON = [
     "numpy.random", "numpy.testing", "numpy.typing",
 ]
 
-START_HERE = """COCFARM
-=======
+START_HERE = """YunCOC 使用说明
+===============
 
-1. Install BlueStacks 5 or LDPlayer 9, and Clash of Clans in it. COCFARM
-   sets the emulator up by itself: 860 x 672 display at 240 DPI, and ADB
-   on. It restarts the emulator once the first time to do that.
-2. Open Clash of Clans in the emulator.
-3. Double-click COCFARM.exe (Windows may warn about an unknown publisher:
-   More info > Run anyway).
-4. The first time, COCFARM opens a short tour: pick your emulator,
-   check the game, choose what to farm, Start.
+1. 安装受支持的安卓模拟器（推荐 MuMu 模拟器 12、雷电模拟器 9/14 或 BlueStacks 5），并登录《部落冲突》。
+2. 将游戏内语言设为 English（游戏设置 → Language），以便视觉模板与 OCR 稳定识别。
+3. 双击 YunCOC.exe 启动（若 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」）。
+4. 首次启动会打开引导：选择模拟器、检查游戏画面与打鱼方案，点击开始即可后台运行。
 
-Your settings (farmbot.toml), button pictures (templates), attack log
-(attacks.csv) and error screenshots (screens) are kept in this folder.
-If the window does not open, look in farmbot.log here.
+配置（farmbot.toml）、模板图片（templates）、进攻记录（attacks.csv）与错误截图（screens）均保存在当前目录。
+若窗口未正常打开，请查看同目录下的 farmbot.log。
 
-Automating Clash of Clans breaks Supercell's Terms of Service.
+使用自动化脚本违反 Supercell 服务条款，请自行评估并承担账号风险。
 """
 
 

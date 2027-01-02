@@ -54,10 +54,10 @@ log = logging.getLogger(__name__)
 TIMEOUT = 15
 CHECK_EVERY = 3600  # seconds between calls to GitHub's API
 MIN_GAP = 60  # "Check now" asks GitHub at most once a minute
-ASSET = "COCFARM-windows.zip"
+ASSET = "YunCOC-windows.zip"
 STATE = Path("update.json")
 WORK = Path("_update")
-EXE = "COCFARM.exe"
+EXE = "YunCOC.exe"
 CHUNK = 1 << 20
 # Never moved or replaced by an update, whatever a release contains.
 KEEP = {"farmbot.toml", "attacks.csv", "screens", "recordings", "logs", "farmbot.log", "update.json", "onboarding.json",
@@ -66,10 +66,10 @@ REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")  # "owner/name": interpolated into api.
 SHA256_RE = re.compile(r"[0-9a-f]{64}")  # a release's checksum, or the download is not trusted
 WATCH = 120  # seconds a new version has to show its window before the installer stops watching it
 MAX_DOWNLOAD = 512 << 20  # bytes: a release zip is ~80 MB; more than this is not the update
-FILES = "COCFARM-files.json"  # the release's list of its files
+FILES = "YunCOC-files.json"  # the release's list of its files
 MAX_LIST = 4 << 20  # bytes: the list is ~100 KB
-PART = "COCFARM-part-{}.zip"
-PART_RE = re.compile(r"COCFARM-part-([a-z0-9][a-z0-9.-]*)\.zip")
+PART = "YunCOC-part-{}.zip"
+PART_RE = re.compile(r"YunCOC-part-([a-z0-9][a-z0-9.-]*)\.zip")
 # The libraries big enough to be parts of their own; the rest of _internal is
 # the "runtime" part. They change only when the build's libraries do.
 LIBRARIES = {"cv2", "PySide6", "numpy", "numpy.libs"}
@@ -115,7 +115,7 @@ Response = tuple[int, dict[str, str], bytes]
 
 def _get(url: str, headers: dict[str, str]) -> Response:
     """GET ``url``: (status, headers, body). HTTP errors are answers too."""
-    request = urllib.request.Request(url, headers={"User-Agent": "COCFARM", **headers})
+    request = urllib.request.Request(url, headers={"User-Agent": "YunCOC", **headers})
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             return response.status, dict(response.headers), response.read()
@@ -268,16 +268,16 @@ def _answer(state: dict, current: str, note: str) -> Check:
         # The remembered answer was tampered with, or written before these
         # checks: fail closed rather than offer an untrusted download.
         log.warning("Update ignoring a remembered release whose download isn't trusted")
-        return Check(None, note or f"You have the newest COCFARM ({current}).")
+        return Check(None, note or f"You have the newest YunCOC ({current}).")
     if release and not _parts_trusted(release):  # the same for its parts: only the whole zip then
         log.warning("Update ignoring a remembered release's parts: they aren't trusted")
         release.files, release.files_size, release.files_sha256, release.parts = "", 0, "", {}
     if release and release.version == state.get("skip"):  # gone back from (farmbot/recovery.py)
-        return Check(None, note or f"COCFARM {release.version} didn't start on this PC, so it isn't offered. "
+        return Check(None, note or f"YunCOC {release.version} didn't start on this PC, so it isn't offered. "
                                "The next version will be.")
     if release and parse_version(release.version) > parse_version(current):
-        return Check(release, note or f"COCFARM {release.version} is out.")
-    return Check(None, note or f"You have the newest COCFARM ({current}).")
+        return Check(release, note or f"YunCOC {release.version} is out.")
+    return Check(None, note or f"You have the newest YunCOC ({current}).")
 
 
 def download(release: Release, folder: Path | None = None, progress: Callable[[int, int], None] | None = None,
@@ -285,14 +285,14 @@ def download(release: Release, folder: Path | None = None, progress: Callable[[i
     """Download the release's zip into ``folder`` and check it. A part
     download left from last time is resumed rather than started over."""
     if not release.download:
-        raise UpdateError("This release has no COCFARM-windows.zip to download.")
+        raise UpdateError(f"This release has no {ASSET} to download.")
     if not _github_url(release.download):
         raise UpdateError("That update's download isn't from GitHub, so it won't be used.")
     if not SHA256_RE.fullmatch(release.sha256 or ""):
         raise UpdateError("That update lists no checksum to check the download against, so it won't be used.")
     folder = folder or WORK
     folder.mkdir(exist_ok=True)
-    zip_path = folder / f"COCFARM-{release.version}.zip"
+    zip_path = folder / f"YunCOC-{release.version}.zip"
     if zip_path.exists() and _matches(zip_path, release.size, release.sha256):
         return zip_path
     if release.size and shutil.disk_usage(folder).free < release.size * 4:
@@ -326,7 +326,7 @@ def _download(url: str, size: int, sha256: str, path: Path, progress, cancel, op
 
 
 def _open(url: str, headers: dict[str, str]):
-    request = urllib.request.Request(url, headers={"User-Agent": "COCFARM", "Accept": "application/octet-stream",
+    request = urllib.request.Request(url, headers={"User-Agent": "YunCOC", "Accept": "application/octet-stream",
                                                    **headers})
     return urllib.request.urlopen(request, timeout=TIMEOUT)
 
@@ -438,7 +438,7 @@ def _stage_changes(release: Release, app: Path, folder: Path, progress, cancel, 
         raise UpdateError("The release's file list isn't trusted.")
     (folder / "parts").mkdir(parents=True, exist_ok=True)
     listing = _download(release.files, release.files_size, release.files_sha256,
-                        folder / "parts" / f"COCFARM-files-{release.files_sha256[:16]}.json", None, cancel,
+                        folder / "parts" / f"YunCOC-files-{release.files_sha256[:16]}.json", None, cancel,
                         opener, MAX_LIST)
     files = _read_listing(listing, release)
     changed = {entry for entry in files if not _same(app / entry[0], entry[1], entry[2])}
@@ -455,12 +455,12 @@ def _stage_changes(release: Release, app: Path, folder: Path, progress, cancel, 
         part = release.parts[name]
         report = (lambda d, t, base=done: progress(base + d, total)) if progress else None
         zips[name] = _download(part["download"], part["size"], part["sha256"],
-                               folder / "parts" / f"COCFARM-part-{name}-{part['sha256'][:16]}.zip",
+                               folder / "parts" / f"YunCOC-part-{name}-{part['sha256'][:16]}.zip",
                                report, cancel, opener)
         done += part["size"]
     target = folder / "new"
     shutil.rmtree(target, ignore_errors=True)
-    staged = target / "COCFARM"
+    staged = target / "YunCOC"
     with ExitStack() as stack:
         archives = {name: stack.enter_context(zipfile.ZipFile(path)) for name, path in zips.items()}
         for entry in files:
@@ -523,12 +523,12 @@ def _read_listing(listing: Path, release: Release) -> list[tuple[str, int, str, 
         seen.add(path.lower())
         files.append((path, size, sha256, name))
     if EXE.lower() not in seen:
-        raise UpdateError("The release's file list has no COCFARM.exe.")
+        raise UpdateError(f"The release's file list has no {EXE}.")
     return files
 
 
 def unpack(zip_path: Path, folder: Path | None = None) -> Path:
-    """Extract the zip into ``folder/new`` and return its COCFARM folder."""
+    """Extract the zip into ``folder/new`` and return its YunCOC folder."""
     target = (folder or WORK) / "new"
     shutil.rmtree(target, ignore_errors=True)
     try:
@@ -536,15 +536,15 @@ def unpack(zip_path: Path, folder: Path | None = None) -> Path:
             names = archive.namelist()
             for name in names:
                 parts = Path(name).parts
-                if not parts or parts[0] != "COCFARM" or ".." in parts or Path(name).is_absolute() or ":" in name:
+                if not parts or parts[0] != "YunCOC" or ".." in parts or Path(name).is_absolute() or ":" in name:
                     raise UpdateError(f"The download has an unexpected file in it ({name}).")
-            if "COCFARM/COCFARM.exe" not in names:
-                raise UpdateError("The download doesn't contain COCFARM.exe.")
+            if f"YunCOC/{EXE}" not in names:
+                raise UpdateError(f"The download doesn't contain {EXE}.")
             archive.extractall(target)
     except zipfile.BadZipFile as exc:
         zip_path.unlink(missing_ok=True)
         raise UpdateError("The download isn't a valid zip. Try again.") from exc
-    return target / "COCFARM"
+    return target / "YunCOC"
 
 
 INSTALLER = r"""
@@ -599,11 +599,11 @@ try {
     $null = $process.Handle  # (or its exit code isn't kept)
     $until = (Get-Date).AddSeconds($Watch)
     while (-not $process.HasExited -and -not (Started) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }
-    # (Exit code 0: it closed on purpose, such as handing over to a COCFARM already open.)
-    if (-not $process.HasExited -or (Started) -or $process.ExitCode -eq 0) { Say "COCFARM $Version started"; exit }
-    Say "COCFARM $Version closed before its window showed (exit code $($process.ExitCode)). Putting the old version back."
+    # (Exit code 0: it closed on purpose, such as handing over to a YunCOC already open.)
+    if (-not $process.HasExited -or (Started) -or $process.ExitCode -eq 0) { Say "YunCOC $Version started"; exit }
+    Say "YunCOC $Version closed before its window showed (exit code $($process.ExitCode)). Putting the old version back."
 } catch {
-    Say "COCFARM $Version couldn't be opened: $_. Putting the old version back."
+    Say "YunCOC $Version couldn't be opened: $_. Putting the old version back."
 }
 Remove-Item Env:COCFARM_WATCHED -ErrorAction SilentlyContinue
 try {
@@ -699,11 +699,12 @@ def finished_install(state_path: Path | None = None, folder: Path | None = None,
     _save(state_path, state)
     for leftover in ("new", "old", "parts"):
         shutil.rmtree(folder / leftover, ignore_errors=True)
-    for zip_path in folder.glob("COCFARM-*.zip"):
-        zip_path.unlink(missing_ok=True)
+    for pattern in ("YunCOC-*.zip", "COCFARM-*.zip"):
+        for zip_path in folder.glob(pattern):
+            zip_path.unlink(missing_ok=True)
     if rolled_back:
-        return (f"COCFARM {rolled_back} couldn't start on this PC, so COCFARM {current} was put back. "
+        return (f"YunCOC {rolled_back} couldn't start on this PC, so YunCOC {current} was put back. "
                 f"{rolled_back} won't be offered again; the next version will be.")
     if installing.get("to") and parse_version(current) >= parse_version(installing["to"]):
-        return f"Updated to COCFARM {current}."
-    return f"The update didn't install, so you still have COCFARM {current}. Details: {folder / 'install.log'}"
+        return f"Updated to YunCOC {current}."
+    return f"The update didn't install, so you still have YunCOC {current}. Details: {folder / 'install.log'}"

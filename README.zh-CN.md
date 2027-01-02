@@ -115,7 +115,7 @@ farmbot gui
 
 ### 方式二：下载 Windows 发布包
 
-前往 [YunCOC Releases](https://github.com/xxxxxgold/YunCOC/releases) 下载最新压缩包，解压至本地目录后双击 `COCFARM.exe` 即可运行。
+前往 [YunCOC Releases](https://github.com/xxxxxgold/YunCOC/releases) 下载 `YunCOC-windows.zip`，解压至本地目录后双击 `YunCOC.exe` 即可运行。
 
 <details>
 <summary><b>常用命令行与快捷键</b></summary>

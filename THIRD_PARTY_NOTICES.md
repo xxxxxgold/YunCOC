@@ -1,7 +1,7 @@
 # Third-party notices
 
-COCFARM is free software under the GNU General Public License v3 or later
-(see [`LICENSE`](LICENSE)). The Windows download (`COCFARM-windows.zip`)
+YunCOC is free software under the GNU General Public License v3 or later
+(see [`LICENSE`](LICENSE)). The Windows download (`YunCOC-windows.zip`)
 also contains the libraries below, each under its own license. Their
 license texts are in the [`licenses`](licenses) folder and in `LICENSE`.
 None of them has been modified.
@@ -51,5 +51,5 @@ None of them has been modified.
 - **Python**: Python Software Foundation License. <https://docs.python.org/3/license.html>
 - **NumPy**: BSD 3-Clause License (text in `licenses/numpy` in the download). <https://numpy.org>
 - **pywin32**: Python Software Foundation License. <https://github.com/mhammond/pywin32>
-- **PyInstaller** bootloader, which starts `COCFARM.exe`: GNU GPL v2 or later
+- **PyInstaller** bootloader, which starts `YunCOC.exe`: GNU GPL v2 or later
   with an exception for the programs it bundles. <https://pyinstaller.org>

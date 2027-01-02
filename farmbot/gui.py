@@ -119,7 +119,7 @@ from farmbot.guiparts.status import StatusMixin
 from farmbot.guiparts.updates import UpdatesMixin
 from farmbot.guiparts.wars_raids import WarsRaidsMixin
 
-APP_NAME = "COCFARM"
+APP_NAME = "YunCOC"
 ASSETS = Path(__file__).parent / "assets"
 DISCORD_URL = "https://discord.gg/sfnU8dwEvR"  # the COCFARM Discord server
 DISCORD_BLURPLE = "#5865F2"  # Discord's own colour, for its logo
