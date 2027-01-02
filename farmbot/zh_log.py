@@ -306,6 +306,8 @@ _BASE_EXACT: dict[str, str] = {
     "Storage full in both villages: stopping": "主世界与夜世界资源库均已满：停止挂机",
     "Builder base hero is upgrading: attacking without a hero": "夜世界英雄正在升级中，本场自动按无英雄阵型下兵",
     "The request didn't go out, though its button is free (Clan Castle full?): waiting before trying again": "部落城堡可能已满，暂停重复要兵（10 分钟或战后再试）",
+    "Folded the event bar: it can cover the boat": "已收起左侧活动栏（防止遮挡夜世界小船）",
+    "Close between upgrades: every builder base builder busy: sailing home to read when they're done": "空闲自动关机：夜世界工人全忙，正坐船回主世界读取完工时间",
 }
 
 _BASE_REGEX: tuple[tuple[str, object], ...] = (
@@ -330,6 +332,37 @@ _BASE_REGEX: tuple[tuple[str, object], ...] = (
      lambda m: f"COCFARM {m.group(1)}（{'打包版' if m.group(2) == 'COCFARM.exe' else '源码运行'}）运行于 {m.group(3)}，Python {m.group(4)}"),
     (r"^Army: (.+): the shared army isn't tried again until it changes$",
      r"配兵方案：\1；在配兵变更前不再重复尝试该共享阵容"),
+    (r"^Close between upgrades: nothing left to start in the builder base \(free builder\(s\): (\d+)\):.*$",
+     r"空闲自动关机：夜世界暂无可开启的升级项目（空闲工人 \1 名），正坐船回主世界"),
+    (r"^Upgrades: (only these|these) (.+?), first to last: (.+?)( \(then the rest\))?$",
+     lambda m: (
+         f"升级检查：{'仅限' if m.group(1) == 'only these' else '优先'}指定"
+         + {"buildings": "建筑", "heroes": "英雄", "research": "科技",
+            "builder base buildings": "夜世界建筑", "builder base research": "夜世界科技"}.get(m.group(2).lower(), m.group(2))
+         + "（按顺序）："
+         + "、".join(zh_terms.zh_entity(x.strip()) for x in m.group(3).split(", "))
+         + ("（其余随后继续）" if m.group(4) else "")
+     )),
+    (r"^Upgrades: no upgrades of (.+?) for (.+?) in the list$",
+     lambda m: (
+         f"升级检查：列表中暂无可用{res_list(m.group(2))}升级的"
+         + {"buildings": "建筑", "heroes": "英雄", "research": "科技",
+            "builder base buildings": "夜世界建筑", "builder base research": "夜世界科技"}.get(m.group(1).lower(), zh_terms.zh_entity(m.group(1)))
+     )),
+    (r"^Upgrades: no upgrade of the (.+?) picked that (.+?) covers$",
+     lambda m: (
+         f"升级检查：当前{res_list(m.group(2))}暂不够升级所选"
+         + {"buildings": "建筑", "heroes": "英雄", "research": "科技",
+            "builder base buildings": "夜世界建筑", "builder base research": "夜世界科技"}.get(m.group(1).lower(), zh_terms.zh_entity(m.group(1)))
+     )),
+    (r"^Upgrades: the (.+?) picked that can be paid for, first to last: (.+)$",
+     lambda m: (
+         "升级检查：当前可负担的所选"
+         + {"buildings": "建筑", "heroes": "英雄", "research": "科技",
+            "builder base buildings": "夜世界建筑", "builder base research": "夜世界科技"}.get(m.group(1).lower(), zh_terms.zh_entity(m.group(1)))
+         + "（按优先级）："
+         + "、".join(zh_terms.zh_entity(x.strip()) for x in m.group(2).split(", "))
+     )),
 )
 
 

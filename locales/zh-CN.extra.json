@@ -39,7 +39,6 @@
   "About one battle in three goes in from one or two neighbouring sides, not all the sides set. Can take less loot from a spread-out base.": "约 1/3 战斗只选相邻一两条边集中推进，不四面铺开（遇到资源分散的阵型可能略少抢一点）。",
   "Hold to deploy": "大部队改用长按滑放",
   "Troop cards of 8 or more units go down as a person mixes it: mostly a held finger that slides along the side, dropping them in a line, sometimes one held on a spot, and bursts of taps in between (held on one spot where the emulator can't slide it). Each card's last few units are always tapped. Needs the card's count to be readable.": "数量≥8 的兵种卡像真人一样混合投放：大多长按沿边滑放排成一线，间或定点长按或点射，最后几个兵逐个点放。",
-
   "Town Hall {th} hasn't unlocked these yet, so they're greyed out and skipped:": "当前 {th} 本尚未解锁以下功能，已自动置灰并跳过：",
   "Town Hall {th}: {reason}": "{th} 本限制：{reason}",
   "Research": "实验室研究",
@@ -70,7 +69,6 @@
   "the Workshop comes at Town Hall 12": "12 本解锁攻城机器工坊",
   "the Builder Base opens at Town Hall 6": "6 本修复大船后解锁夜世界",
   "no hero in the builder base yet (the Battle Machine comes with the Builder Hall)": "夜世界尚未解锁英雄（升到 5 本修好战争机器后可用）",
-
   "bases": "个阵型",
   "attacks": "场进攻",
   "days": "天",
@@ -104,7 +102,6 @@
   "New": "新增",
   "Improved": "优化",
   "Fixed": "修复",
-
   "Running": "运行中",
   "Attacking": "进攻中",
   "Paused": "已暂停",
@@ -172,7 +169,6 @@
   "in the last 7 days": "最近 7 天累计",
   "Gold and elixir an hour": "每小时金水收益",
   "after a few attacks in a row": "连打几场后显示",
-
   "Emulator open": "模拟器已开启",
   "Last played": "上次挂机",
   "no room at this level": "该等级无空位",
@@ -216,7 +212,6 @@
   "what was kept of the merge can't be read": "无法读取合并备份记录",
   "Skip bases whose loot sits deep": "跳过资源藏得太深的阵型",
   "How far out the loot must sit, from the middle (0%) to the edge (100%). 0%: off.": "要求资源分布距阵型中心的最小外偏比例（0% 为中心，100% 为边缘；0% 表示关闭）。",
-
   "What's new in COCFARM": "COCFARM 更新日志",
   "What's new in COCFARM {version}": "COCFARM {version} 更新内容",
   "Version {version}": "版本 {version}",
@@ -247,7 +242,6 @@
   "Pictures and text on the screen are read faster, the window opens its pages sooner, and COCFARM needs less memory and a smaller download.": "找图与屏幕文字识别全面提速，窗口切页更流畅，整体内存占用和安装包体积显著降低。",
   "Claiming the Shop's free gift": "正在领取商店免费礼物",
   "Claiming reward links": "正在领取奖励链接",
-
   "the emulator": "模拟器",
   "MuMu Player": "MuMu 模拟器",
   "LDPlayer": "雷电模拟器",
@@ -264,7 +258,6 @@
   "{emulator} didn't close": "{emulator} 未能正常关闭",
   "Can't connect to {emulator}": "无法连接到 {emulator}",
   "Three rounds in a row failed, though COCFARM closed the game and opened it again after each, so the bot stopped. The last screens it saw are in the screens\\errors folder.": "COCFARM 已在每轮失败后自动重启游戏，但仍连续 3 轮失败，挂机已停止。最近画面已保存至 screens\\errors 文件夹。",
-
   "Updating Clash of Clans": "正在更新《部落冲突》",
   "Storage full ({what}): not attacking, the rest goes on": "资源库已满（{what}）：暂停进攻，其余事务继续",
   "Restarting the game": "正在重启游戏",
@@ -293,7 +286,6 @@
   "Ranked battles": "正在进行排位赛进攻",
   "Filling the clan's war bases": "正在为部落战阵型填兵",
   "Clan war": "正在进行部落战进攻",
-
   "Loading…": "正在加载…",
   "Building the window…": "正在构建主界面…",
   "COCFARM didn't finish starting last time.": "COCFARM 上次未能正常完成启动。",
@@ -325,7 +317,6 @@
   "Update checks are off in the settings, so there's nowhere to get it from.": "设置中已关闭更新检查，无法获取下载地址。",
   "GitHub has no older COCFARM to go back to.": "GitHub 上没有更早的 COCFARM 版本可供回退。",
   "GitHub has no COCFARM release to download.": "GitHub 上暂无可下载的 COCFARM 发布版本。",
-
   "Update checks are off.": "已关闭自动检查更新。",
   "Update checks are off: the repository in settings must look like \"owner/name\".": "更新检查已关闭：设置中的仓库地址格式必须为 “owner/name”。",
   "GitHub asked COCFARM to wait: it checks again after {at}.": "GitHub 接口触发限流：将于 {at} 后再次检查。",
@@ -356,7 +347,6 @@
   "{path} in the download isn't the release's.": "下载包中的 {path} 校验不匹配。",
   "GitHub didn't answer properly. Try again later.": "GitHub 返回异常响应，请稍后再试。",
   "the connection closed at {done} of {size} bytes": "连接提前中断（已下载 {done}/{size} 字节）",
-
   "cannot be negative": "不能为负数",
   "enter a number, e.g. 500k or 1,500,000": "请输入数字，例如 500k 或 1,500,000",
   "enter a whole number": "请输入整数",
@@ -379,7 +369,6 @@
   "Waits between taps grow a little the longer it has played without a break: up to a quarter longer after an hour. A break (How it plays) makes it fresh again.": "连续挂机不休息时，点击间隔会逐渐变慢（一小时后最多慢 25%）；经过一次休息（“运行方式”）后恢复正常手速。",
   "With playing hours set (How it plays), each day it starts 5-25 minutes into the first hour and stops 5-25 minutes before the last one ends.": "开启活跃时段（“运行方式”）后，每天自动晚 5–25 分钟开工、提前 5–25 分钟收工，避开整点机械上下线。",
   "B.O.B: {done} of 4 done · Gear Up {min}/{GEAR_UPS} · troop {troop}/{TROOP_LEVEL} · defense {defense}/{DEFENSE_LEVEL} · heroes {heroes}/{HERO_TOTAL}": "奥仔进度：已完成 {done}/4 · 主世界改装 {min}/{GEAR_UPS} · 夜世界兵种 {troop}/{TROOP_LEVEL} · 夜世界防御 {defense}/{DEFENSE_LEVEL} · 夜世界英雄 {heroes}/{HERO_TOTAL}",
-
   "Use {least} to {most} digits.": "请输入 {least} 至 {most} 位数字。",
   "That one is too easy to guess: pick another.": "该 PIN 码过于简单，请换一个。",
   "Unknown device": "未知设备",
@@ -397,7 +386,6 @@
   "War names": "部落战玩家名",
   "Name": "名称",
   "Yours": "自定义遮挡",
-
   "Activating super troops": "启用超级兵种",
   "Attacking with an obstructed layout": "防御阵型受阻时继续进攻",
   "Battle speed": "战斗倍速切换",
@@ -446,7 +434,6 @@
   "Using snacks and potions": "自动使用零食与药水",
   "Waiting out a battle left midway": "等待中途退出的战斗结束",
   "War and ranked attacks planned by army and base": "按配兵与阵型规划部落战/排位赛",
-
   "1x speed": "1 倍速按钮",
   "1x speed (home)": "1 倍速按钮（主世界）",
   "4x speed (home)": "4 倍速按钮（主世界）",
@@ -679,7 +666,6 @@
   "War map: Enemy": "部落战地图：敌方按钮",
   "War map: Home": "部落战地图：我方按钮",
   "Your Clan Castle's badge": "自家部落城堡徽章",
-
   "\"Another device is connected\" popup: \"Reload\".": "“其他设备正在连接”弹窗中的 \"Reload\" 按钮。",
   "\"Attack Now?\" window: the green \"Attack\".": "“立即进攻？”确认窗中的绿色 \"Attack\" 按钮。",
   "\"Capital Gold storage is full\" question: \"Attack\".": "“都城金币库已满”确认窗中的 \"Attack\" 按钮。",
@@ -900,7 +886,6 @@
   "War map, under the timer at the top: the words \"Battle Day\".": "部落战地图顶部倒计时下方的 \"Battle Day\" 文字。",
   "War map, under the timer at the top: the words \"Preparation Day\".": "部落战地图顶部倒计时下方的 \"Preparation Day\" 文字。",
   "Your clan's war map, right edge: the word \"Enemy\" on the arrow button.": "部落战我方地图右边缘箭头按钮上的 \"Enemy\" 文字。",
-
   "Keep farming as now": "保持当前挂机节奏",
   "Ask for more loot per base (raise the search minimums)": "提高单场目标资源（调高搜鱼最低门槛）",
   "Ask for less loot per base (lower the search minimums): searches take too long": "降低单场目标资源（调低搜鱼门槛，减少搜鱼耗时）",
@@ -917,5 +902,31 @@
   "The model's suggestion wasn't one of the steps it could pick": "模型给出的建议不在可选操作范围内",
   "{title}: doesn't seem to be what you asked for": "{title}：似乎与你的要求无关，已跳过",
   "off": "关",
-  "on": "开"
+  "on": "开",
+  "The new event's reward cards are opened": "自动开启新活动奖励卡（不再卡死）",
+  "After some battles a red card with \"Tap!\" and three swords comes up, and COCFARM got stuck on it. It now taps the card, takes the reward and farms on.": "部分战斗结束后会弹出带“Tap!”和三把剑的红色活动领奖卡，之前容易卡住；现在会自动连点开卡、领取奖励并继续挂机。",
+  "Pick what's upgraded, and in what order": "自由勾选升级项目与优先顺序",
+  "Choose which heroes, Builder Base buildings and Builder Base research are upgraded and which go first. Turn on Then upgrade the rest to go on with everything else after your picks.": "支持指定主世界英雄、夜世界建筑和夜世界科技的升级名单与先后顺序；开启「之后继续升级其余项」后，所选项升完会自动继续升其他项目。",
+  "Reward links claimed for you": "自动领取官方奖励链接",
+  "Turn on Claim them automatically on the Reward links page and each new link is claimed in the game while you farm. Every account has its own switch, and links that are expired or don't work are marked.": "在「奖励链接」页面开启自动领取后，挂机期间会自动在游戏内领完每条新福利链接；每个账号独立开关，过期或无效链接会自动标记。",
+  "The Shop's free gift": "自动领取商店免费礼物",
+  "When the game's Shop button says \"Free!\", the gift is claimed while farming. Nothing with a price is tapped.": "商店图标显示“Free!”时挂机期间自动进入领取免费礼物，绝不点击任何收费或消耗宝石的项目。",
+  "Setup assistant": "内置设置助手",
+  "In Settings, under Help: pick your Town Hall and your goal and it suggests settings. It also finds settings that don't go together and explains problems in the log. History can undo what it changes.": "在「设置 → 帮助」中选择大本营等级与挂机目标即可生成推荐参数，同时检测配置冲突、解析日志问题，改动可在历史记录中一键撤销。",
+  "Fill, then close": "满库后关闭游戏",
+  "A new choice for when every builder is busy: farm until your home storages are full, then close the game until the first upgrade is done.": "全部工人忙碌时的新选项：先将主世界资源库打满，再自动关闭游戏等到首个升级完工再继续。",
+  "Free Builder Base walls are placed": "自动摆放夜世界免费新城墙",
+  "With Builder Base building upgrades on, new walls that cost nothing are looked for once an hour and put down.": "开启夜世界建筑升级后，每小时自动检查一次免费的新解锁城墙并摆放出来。",
+  "Upgrades start with the dearest": "升级列表每次从顶部最贵项搜起",
+  "The upgrade list is always searched from its top, so the dearest upgrades are no longer passed over.": "每次打开建造列表都会先回到顶部再查找，避免因列表停在下方而跳过最贵的升级项。",
+  "Obstacles as often as you like": "障碍物清理周期可自由设置",
+  "Choose how often your home village is checked for obstacles, from every hour to once a week.": "主世界清理障碍物的检查间隔可自由设定，范围从每 1 小时到每 7 天。",
+  "COCFARM opens on your last farm": "启动自动定位上次运行的实例",
+  "With more than one farm it opens on the one that ran last, and a new farm starts with an emulator you have installed.": "多实例启动时自动打开上次运行的实例；新建实例也会默认选用本机已安装的模拟器。",
+  "Snacks and potions are used by default": "默认开启自动使用魔法零食与药水",
+  "Rather keep them? Turn off Use snacks and potions under Home village, Collecting.": "如果更想自己留着，可在「主世界 → 收资源」中关闭“使用魔法零食和药水”。",
+  "Revive Spells find every hero": "复苏法术全面识别倒地英雄",
+  "The Minion Prince and the Archer Queen are now recognised once they fall, so a Revive Spell can bring them back.": "补齐亡灵王子与弓箭女皇倒地后的头像识别，复苏法术现可准确复活所有英雄。",
+  "Builder Base trips with the event bar open": "修复活动栏展开时无法坐船去夜世界",
+  "An open event bar covered the boat, and the Builder Base didn't load. The bar is now folded away first.": "左侧活动栏展开时会挡住前往夜世界的小船，现已改为坐船前先自动收起活动栏。"
 }
