@@ -26,6 +26,7 @@ def android_language(device: Device) -> str | None:
     """Android's language in the emulator, like "fr-FR", or None if it can't be read."""
     if not hasattr(device, "_android_language"):
         found = None
+        failed = False
         shell = getattr(device, "shell", None)
         if shell is not None:
             for prop in PROPS:
@@ -33,10 +34,13 @@ def android_language(device: Device) -> str | None:
                     value = str(shell("getprop", prop)).strip()
                 except Exception as exc:  # noqa: BLE001 - any failure: not known
                     log.debug("Language: couldn't read %s: %s", prop, exc)
+                    failed = True
                     break
                 if value:
                     found = value
                     break
+        if failed:
+            return found
         try:
             device._android_language = found  # read once per device
         except AttributeError:

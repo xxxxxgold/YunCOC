@@ -53,3 +53,20 @@ def test_the_log_warns_at_the_start(caplog):
         language.warn_once(device)
         language.warn_once(device)
     assert [r.getMessage() for r in caplog.records if "Italian" in r.getMessage()].__len__() == 1
+
+
+def test_transient_shell_error_does_not_cache_none():
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        def shell(self, *args):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("adb offline")
+            return "ja-JP\n" if args[-1] == "persist.sys.locale" else ""
+
+    dev = Flaky()
+    assert language.android_language(dev) is None
+    assert language.android_language(dev) == "ja-JP"
+    assert language.android_language(dev) == "ja-JP" and dev.calls == 2

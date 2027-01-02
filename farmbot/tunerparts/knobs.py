@@ -82,4 +82,4 @@ UNRELATED = {"recipe", "army", "army_name", "archetype", "reward_first", "reward
              "end_when_full"}
 # ...and in battles for the Star Bonus, which are fought to their end.
 FARMING_ONLY = {"end_when_no_loot", "no_loot_seconds", "end_at_loot_share", "end_at_damage", "end_at_stars",
-                "battle_timeout", "zap_air_defenses"}
+                "battle_timeout", "stay_for_star"}

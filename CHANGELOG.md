@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **历史收益柱图绘制、星级奖励检测与配置写盘提速**：
+  - `history_view.py` 将 `LootBars.paintEvent()` 内的峰值、列宽、色值与 RTL 计算外提至循环外，对窄柱（`<=2px`）改用 `fillRect` 免除冗余 `QPainterPath` 二次贝塞尔曲线构建（300 天柱图实测仅 `2.61ms/帧`，较此前 `~20.6ms` 提速约 `7.9×`），并预计算 `_star()` 单位星标顶点偏移。
+  - `starbonus.py` 优先复用同帧已缓存的 `T.BATTLE` 匹配结果，未命中时将搜索收敛至左下 1/6 区域（真机帧实测 `T.BATTLE` 定位由 `7.39ms` 降至 `2.32ms`，提速 `3.19×`；同帧复用缓存仅 `0.16ms`）。
+  - `config.py` 对 `clean_army([])` 空列表短路跳过 `.army` 模块导入，并在 `save_config()` 中单次读取文件字节与 `tomllib.loads()` 复用于配置加载及原地 TOML 更新。
 - **部署区检测、红线检测与桌面端帮助/图库页建页帧延迟提速**：
   - `deployzone.py` 在 `building_area()`/`_grass_hull()` 与 `building_cluster()` 中先降采样至半分辨率再执行 `cv2.inRange`、`np.where` 与等比缩放 `_blank_strided()`（4× 像素减负且逐像素完全等价），在 `ground()` 原地合并掩码，并将 `open_ground()`/`texture()` 的 `cv2.blur(float32)` 改为 uint8 `cv2.boxFilter(..., CV_32F)` 省去多份 4.3MB 临时浮点图（真机帧实测 `deployzone.detect()` 由 `102.0ms` 降至 `70.8ms`，提速 `1.44×`；`basescore.reach()` 由 `109.0ms` 降至 `93.2ms`）。
   - `redline.py` 为 `_line_kernel()` 加 `@lru_cache`、为 `picked()` 空列表短路并直接输出 `255`、将 `_keep_field()` 改为原地清零四边（免除每次 1MB 掩码拷贝），并在 `detect()` 跨普通/边缘双通道复用 `cv2.inRange` 掩码（真机帧实测 `redline.detect()` 由 `96.5ms` 降至 `82.8ms`）。
@@ -69,6 +73,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端历史/滑屏/主题/骨架屏边界崩溃、配置校验与原子保存、账号折叠、语言缓存与调参规则修复**：
+  - `history_view.py` 修复 `Veil` 在隐藏父控件下构造后延迟显示触发 `drawPixmap(..., None)` `TypeError`、`LootBars.index_at()` 在零宽度除零、`mouseMoveEvent()` 提示越界、`paintEvent()` 空 `names` 越界、`AttackRows.paint()` 未先 `save()` 污染画笔及 `fit_column()` 缺失表头空指针。
+  - `slide.py` 修复空 `cuts` 索引崩溃、无效底色判断与 `page=None`/已销毁 Qt 控件上的 `step()`/`_move_thumb()`/`paintEvent()` 悬空调用；`look.py` 为 `Tone.of()` 增加 CSS `rgba(r,g,b,a)` 解析（修复 `SUBTLE`/`LINE` 返回无效 `QColor`）并保护 `_in_panel(None)`；`skeleton.py` 保护 `body is None`、按窗口实宽扩展遮罩并在 `_gone()` 移除事件过滤器与还原遮罩。
+  - `config.py` 强化 `validate()` 拦截 `bool` 混入整数、`settle_reads=NaN`、越界 `web.port`、非法 `clan.donate_by` 与非 4 数值 `regions.*`/`deploy_lines.*`；`save_config()` 在建临时文件前先准备内容并自动创建父目录、在 `BaseException` 下清理临时文件；`_updated_toml()` 改用 `_key_of()` 与 `[[...]]` 节头重置以可靠剥离旧版 `web.token`（含带引号键名）。
+  - `identity.py` 在 `names_alike()` 中先比对去标点明文再做 OCR 易混字折叠（修复 `"Sarn."` 与 `"Sam"` 误判 `MARKS` 及 `"Ava!"` 与 `"Ava"` 因 `! -> i` 误判 `OTHER`）；`language.py` 在临时 ADB 错误时不再永久缓存 `_android_language = None`；`starbonus.py` 新增 `_clipped_box()` 修复贴边裁剪导致搜索框向右/下偏移；`upgradeparts/builders.py` 保护 `total <= 0` 返回 `0`；`tunerparts/knobs.py` 将 `stay_for_star` 移入 `FARMING_ONLY` 并将 `zap_air_defenses` 移出（星级奖励战会执行电龙防空）；`tunerparts/judge.py` 允许 `each >= plan` 避免超额样本永久卡在未定状态；`tools/{gui_bench,perf_bench}.py` 补齐空样本与跨版本缺失项守卫。
 - **OpenCV 裁剪构建清单补齐与全仓 4,100+ 用例回归修复**：
   - `cvcheck.py` 补全新增的 8 个 OpenCV 符号（`COLOR_BGR2RGB`、`COLOR_BGRA2RGB`、`COLOR_GRAY2RGB`、`CV_32S`、`REDUCE_SUM`、`bitwise_or`、`boxFilter`、`reduce`，均归属现有 `core`/`imgproc` 裁剪模块），确保发布自检 `cvcheck.missing()` 与 `test_opencv_build.py` 全部通过。
   - `tasks/donate.py` 在 `_give()` 仅对未替换的真实 `read_cards` 与 `ndarray` 帧走 `_refresh_availability()` 快路径并增加非数组守卫；`tasks/attack.py` 为 `_detect_zone()` 增加 `_REAL_ZONE_DETECT` 守卫兼容 2 参桩函数；`tasks/builder.py` 新增 `_battle_area()` 兼容无 `.region()` 轻量对象。

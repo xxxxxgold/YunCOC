@@ -718,3 +718,9 @@ def test_tuner_judge_guards_small_or_extreme_samples_words_missing_gain_and_arch
     assert words.learned(judge.FARM, {"knob": "waves", "value": 2, "gain": float("inf")})
     # Changing attack.archetype metadata must not reset the tuner setup.
     assert "archetype" in knobs.UNRELATED
+    # Star Bonus uses zap_air_defenses (not farming-only) and ignores stay_for_star (farming-only).
+    assert "stay_for_star" in knobs.FARMING_ONLY and "zap_air_defenses" not in knobs.FARMING_ONLY
+    # A trial whose rows already exceed 2 * plan must still conclude rather than stall forever.
+    over = [{"side": judge.OWN if i % 2 == 0 else judge.NEW, "damage": 60.0 if i % 2 == 0 else 80.0, "stars": 2}
+            for i in range(11)]
+    assert judge.verdict("stars", over, plan=4) is not None

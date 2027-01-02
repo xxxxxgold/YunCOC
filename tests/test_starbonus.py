@@ -71,3 +71,11 @@ def test_the_strip_alone_decides_even_right_after_a_claim(monkeypatch):
     assert starbonus.wanted(object()) is None
     shown["stars"] = None  # no strip (the check on Battle, or covered)
     assert starbonus.wanted(object()) is None
+
+
+def test_clipped_box_shrinks_without_shifting_right_or_bottom():
+    # Battle button near top-left edge: clamping raw_l < 0 must keep original right = cx + x + w.
+    box = starbonus._clipped_box(30, 50, (-100, -185, 200, 100), 1177, 920)
+    assert box is None  # bottom = 50 - 185 + 100 = -35 <= 0
+    edge = starbonus._clipped_box(30, 200, (-100, -185, 200, 100), 1177, 920)
+    assert edge is not None and edge.x == 0 and edge.x + edge.w == 130 and edge.y == 14 and edge.y + edge.h == 115

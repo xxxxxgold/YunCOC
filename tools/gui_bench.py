@@ -230,6 +230,8 @@ def report(rows: dict[str, dict[str, float]], before: dict[str, dict[str, float]
         for label, data in (("before", before), ("now", rows)):
             if data:
                 have = [data[n] for n in names if n in data]
+                if not have:
+                    continue
                 print(f"  {label}: worst click {max(r['click'] for r in have):.0f}, freeze "
                       f"{max(r['freeze'] for r in have):.0f}, ready {max(r['ready'] for r in have):.0f}, frame {max(r['frame'] for r in have):.0f}; "
                       f"over target: {sum(bool(missed('', r)) for r in have)} of {len(have)}")

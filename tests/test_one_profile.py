@@ -172,6 +172,8 @@ def test_keys_and_names_compared_as_ocr_misreads_them():
     names = identity.names_alike
     assert names("Ava 1", "ava1") == identity.SAME and names("Ava 1.0", "Ava 10") == identity.MARKS
     assert names("AvaI", "Aval") == identity.LOOKS
+    assert names("Sarn.", "Sam") == identity.LOOKS
+    assert names("Ava!", "Ava") == identity.MARKS
     assert names("Ava 1", "Ava 2") == names("", "") == names("...", "!!") == identity.OTHER
 
 

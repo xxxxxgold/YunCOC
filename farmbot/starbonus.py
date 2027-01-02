@@ -68,28 +68,40 @@ def _middle(screen: np.ndarray, x: int, y: int) -> tuple[float, float]:
     return float(hsv[1]), float(hsv[2])
 
 
+def _clipped_box(cx: int, cy: int, box: tuple[int, int, int, int], w: int, h: int) -> Rect | None:
+    """Even-aligned screen-clipped rectangle offset by ``box`` from ``(cx, cy)``."""
+    raw_l, raw_t = cx + box[0], cy + box[1]
+    right, bottom = min(raw_l + box[2], w), min(raw_t + box[3], h)
+    left, top = max(raw_l, 0) & ~1, max(raw_t, 0) & ~1
+    bw, bh = right - left, bottom - top
+    return Rect(left, top, bw, bh) if bw > 0 and bh > 0 else None
+
+
 def read(game: Game) -> Stars | None:
     """The Star Bonus strip's stars on the home village, or None when no
     strip shows (the day's bonus already received, or the Battle button
     not in sight)."""
     if not game.has(T.STAR_BONUS):
         return None
-    battle = game.find(T.BATTLE)
+    screen = game._current()
+    cached = getattr(game, "_seen", None)
+    if cached is not None and getattr(game, "_seen_on", None) is screen and (T.BATTLE, None, None) in cached:
+        hits = cached[(T.BATTLE, None, None)]
+        battle = hits[0] if hits else None
+    else:
+        w, h = game.size
+        battle_region = Rect(0, (h // 2) & ~1, w // 3, h - ((h // 2) & ~1)) if w >= 6 and h >= 4 else None
+        battle = game.find(T.BATTLE, region=battle_region)
     if battle is None:
         return None
     w, h = game.size
     if game.has(T.STAR_BONUS_DONE):
-        raw_l, raw_t = max(battle.x + BUTTON[0], 0), max(battle.y + BUTTON[1], 0)
-        left, top = raw_l & ~1, raw_t & ~1
-        bw, bh = min(BUTTON[2] + (raw_l - left), max(0, w - left)), min(BUTTON[3] + (raw_t - top), max(0, h - top))
-        if bw > 0 and bh > 0 and game.find(T.STAR_BONUS_DONE, region=Rect(left, top, bw, bh)) is not None:
+        btn_area = _clipped_box(battle.x, battle.y, BUTTON, w, h)
+        if btn_area is not None and game.find(T.STAR_BONUS_DONE, region=btn_area) is not None:
             return Stars(STARS, STARS)  # the day's bonus received
-    raw_l, raw_t = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
-    left, top = raw_l & ~1, raw_t & ~1
-    aw, ah = min(AREA[2] + (raw_l - left), max(0, w - left)), min(AREA[3] + (raw_t - top), max(0, h - top))
-    if aw <= 0 or ah <= 0:
+    area = _clipped_box(battle.x, battle.y, AREA, w, h)
+    if area is None:
         return None
-    area = Rect(left, top, aw, ah)
     found = sorted(game.find_all(T.STAR_BONUS, region=area), key=lambda m: -m.score)
     stars = []
     for m in found:

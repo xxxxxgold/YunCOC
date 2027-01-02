@@ -93,12 +93,12 @@ def verdict(kind: str, rows: list[dict], plan: int | None = None) -> Verdict | N
     """How the trial ends with ``rows`` in, or None: more battles to fight."""
     plan = plan or PLAN[kind]
     each = len(rows) // 2
-    if each < 2 or len(rows) % 2 or each not in (plan // 4, plan // 2, plan):
+    if each < 2 or (each < plan and (len(rows) % 2 or each not in (plan // 4, plan // 2))):
         return None
     if sum(1 for r in rows if r["side"] == OWN) < 2 or sum(1 for r in rows if r["side"] == NEW) < 2:
         return None
     gain, low, high = compare(kind, rows)
-    if each == plan:
+    if each >= plan:
         won = gain >= LEAST[kind] and low > 0 and (kind == FARM or _stars_kept(rows))
         return Verdict("better" if won else "worse" if high < 0 else "same", gain, low, high)
     if high < 0:

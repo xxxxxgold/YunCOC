@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import QScrollArea, QWidget
+from shiboken6 import isValid
 
 EDGE = 14  # px at a section's end that travel with what's below: the lower edge of its box
 FADE = 60  # px over which a section's box comes and goes (as FoldCard.paint_open)
@@ -38,7 +39,7 @@ class Cut:
 
     def showing(self) -> int:
         """How much of it shows now."""
-        return min(max(sum(w.height() for w in self.widgets) - self.header, 0), self.height)
+        return min(max(sum(w.height() for w in self.widgets if isValid(w)) - self.header, 0), self.height)
 
 
 class Slide(QWidget):
@@ -57,7 +58,7 @@ class Slide(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent)  # (so nothing under it is drawn)
         self.parts: list[tuple[int, int, QPixmap]] = []  # from, to (on the page), its picture
         self.back = _behind(page)
-        if self.back.alpha() == 255:
+        if self.cuts and self.back.isValid() and self.back.alpha() == 255:
             self._picture(body, view.height(), page.verticalScrollBar().value(), ends_at)
         self.moving = sum(cut.height for cut in self.cuts)
         self.ends_at, self.reach_full = ends_at, page.overflow()  # (with all of it showing)
@@ -88,7 +89,8 @@ class Slide(QWidget):
                     self.parts.append((a, b, self._grab(body, a, b)))
         finally:
             for w in self.live:
-                w.clearMask()
+                if isValid(w):
+                    w.clearMask()
         self.under = [self._part(QRect(w.mapTo(body, QPoint(0, 0)), w.size())) for w in self.live]
         for cut in self.cuts:
             if cut.edge:
@@ -129,7 +131,7 @@ class Slide(QWidget):
 
     def covers(self) -> bool:
         """Whether everything in view now is in the picture (scrolled away meanwhile, it may not be)."""
-        if not self.parts:
+        if not self.parts or not self.cuts or self.page is None or not isValid(self.page):
             return False
         top = self.page.verticalScrollBar().value()
         end = min(top + self.height(), self.page.widget().height())
@@ -172,9 +174,11 @@ class Slide(QWidget):
         return sum(cut.showing() for cut in self.cuts)
 
     def _move_thumb(self) -> None:
+        if self.page is None or not isValid(self.page):
+            return
         if self._aim is not None:
             self._thumb, self._aim = self._aimed(self._aim), None
-        if self._thumb is None:
+        if self._thumb is None or not isValid(self._bar):
             return
         was, top, end, will, to_top, to_end = self._thumb
         x = (self._shown() - was) / (will - was) if will != was else 1.0
@@ -184,6 +188,8 @@ class Slide(QWidget):
 
     def step(self, *_) -> None:
         """What moves has moved on."""
+        if self.page is None:
+            return
         self._move_thumb()
         if self.covers():
             self.update()
@@ -195,11 +201,13 @@ class Slide(QWidget):
         if self.page is None:
             return
         page, self.page = self.page, None
-        page.viewport().removeEventFilter(self)
-        self._bar._adjustHandleSize()
-        self._bar._adjustHandlePos()
-        if getattr(page, "slide", None) is self:
-            page.slide = None
+        if isValid(page):
+            page.viewport().removeEventFilter(self)
+            if getattr(page, "slide", None) is self:
+                page.slide = None
+        if isValid(self._bar):
+            self._bar._adjustHandleSize()
+            self._bar._adjustHandlePos()
         self.hide()
         self.deleteLater()
 
@@ -240,6 +248,8 @@ class Slide(QWidget):
                 painter.fillRect(QRect(cut.left, cut.top - gone - scrolled, cut.width, shows), faint)
             gone += cut.height - shows
         for w, under in zip(self.live, self.under):
+            if not isValid(w):
+                continue
             at = w.mapTo(self.parentWidget(), QPoint(0, 0))
             if under is not None and at.y() < self.height() and at.y() + w.height() > 0:
                 row = under.copy()  # (on a picture of its own: Qt loses its place in one that's being drawn on)

@@ -11,7 +11,7 @@ def builder_limit(total: int, chosen: int) -> int:
     """How many of ``total`` builders upgrades may keep busy: ``chosen``
     (``upgrade.builders``), or all but one when it's 0; none when it's
     negative (the slider at 0)."""
-    if chosen < 0:
+    if chosen < 0 or total <= 0:
         return 0
     return min(chosen, total) if chosen > 0 else max(total - 1, 1)
 

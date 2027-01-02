@@ -169,9 +169,14 @@ def main() -> int:
     print(f"{'ms':42}" + "".join(f"{label + ' median':>13}{'slowest 5%':>12}{'computing':>11}" for label in copies)
           + (f"{'quicker':>9}{'lighter':>9}" if args.base else ""))
     for name, now in rows["now"].items():
-        line = f"{name:42}" + "".join(f"{rows[c][name]['median']:13.2f}{rows[c][name]['p95']:12.2f}"
-                                      f"{rows[c][name]['cpu']:11.2f}" for c in copies)
-        if args.base:
+        cells = []
+        for c in copies:
+            if name in rows[c]:
+                cells.append(f"{rows[c][name]['median']:13.2f}{rows[c][name]['p95']:12.2f}{rows[c][name]['cpu']:11.2f}")
+            else:
+                cells.append(f"{'-':>13}{'-':>12}{'-':>11}")
+        line = f"{name:42}" + "".join(cells)
+        if args.base and name in rows["base"]:
             was = rows["base"][name]
             line += f"{was['median'] / max(now['median'], 1e-6):8.2f}x{was['cpu'] / max(now['cpu'], 1e-6):8.2f}x"
         print(line + ("" if now["goes"] >= args.least else f"  (only {now['goes']} goes)"))

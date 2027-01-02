@@ -106,3 +106,39 @@ def test_non_ascii_dict_keys_and_commented_table_headers_round_trip(tmp_path):
     older._siege_out_of_main(cfg2.clan)
     assert cfg2.clan.donate_main == ["Dragon"]
     assert cfg2.clan.donate_siege == ["Battle Blimp"]
+
+
+def test_validate_rejects_bool_nan_bad_port_donate_by_and_coords():
+    cfg = Config()
+    for mutate, msg in (
+        (lambda c: setattr(c.search, "settle_reads", float("nan")), "settle_reads"),
+        (lambda c: setattr(c.attack, "waves", True), "waves"),
+        (lambda c: setattr(c.web, "port", 0), "web.port"),
+        (lambda c: setattr(c.web, "port", True), "web.port"),
+        (lambda c: setattr(c.clan, "donate_by", "bogus"), "clan.donate_by"),
+        (lambda c: setattr(c.regions, "loot_gold", [1, 2, 3]), "regions.loot_gold"),
+        (lambda c: c.attack.deploy_lines.__setitem__("ne", [1, True, 3, 4]), "deploy_lines.ne"),
+    ):
+        bad = Config()
+        mutate(bad)
+        with pytest.raises(ValueError, match=msg):
+            bad.validate()
+
+
+def test_save_config_creates_parent_and_strips_web_token_after_array_table(tmp_path):
+    from farmbot.config import Config, clean_army, load_config, save_config
+
+    assert clean_army([]) == []
+    nested = tmp_path / "sub" / "dir" / "farmbot.toml"
+    save_config(Config(), nested)
+    assert nested.is_file()
+
+    legacy = tmp_path / "legacy.toml"
+    legacy.write_text('[web]\n"token" = "secret"\nlan = true\n[[attack.army]]\nid = 4000000\ncount = 10\n', encoding="utf-8")
+    cfg = load_config(legacy)
+    assert cfg.web.lan is False and cfg.attack.army == [{"id": 4000000, "count": 10}]
+    cfg.web.lan = True
+    save_config(cfg, legacy)
+    assert "secret" not in legacy.read_text(encoding="utf-8")
+    reloaded = load_config(legacy)
+    assert reloaded.web.lan is True and reloaded.attack.army == [{"id": 4000000, "count": 10}]

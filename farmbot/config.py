@@ -9,6 +9,7 @@ so the same settings fit phones and 16:9 emulators alike.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import threading
@@ -148,10 +149,12 @@ def clean_army(entries: list) -> list[dict[str, int]]:
     doesn't have, or a count outside 1..ARMY_MAX_COUNT, are left out; repeats
     of a unit add up (first-seen order, ARMY_MAX_COUNT at most); the first
     ARMY_MAX_ENTRIES units are kept."""
+    if not isinstance(entries, list) or not entries:
+        return []
     from .army import kind_of  # army.py reads the game's data; config.py stays light
 
     totals: dict[int, int] = {}
-    for entry in entries if isinstance(entries, list) else []:
+    for entry in entries:
         if not isinstance(entry, dict):
             continue
         unit, count = entry.get("id"), entry.get("count")
@@ -1131,7 +1134,7 @@ class Config:
             raise ValueError(f"attack.recipe is a recipe's name: {RECIPE_NAME_MAX} characters at most")
         self.attack.army = clean_army(self.attack.army)
         self.attack.army_name = " ".join(self.attack.army_name.split())[:RECIPE_NAME_MAX]
-        if self.search.settle_reads < 2:
+        if isinstance(self.search.settle_reads, bool) or not (self.search.settle_reads >= 2):
             raise ValueError("search.settle_reads needs at least 2 (two readings must agree)")
         if self.device.mode not in EMULATORS + ("manual",):
             raise ValueError('device.mode must be "bluestacks", "ldplayer", "mumu" or "manual"')
@@ -1167,11 +1170,11 @@ class Config:
             raise ValueError(f"attack.spell_placement must be one of {SPELL_PLACEMENTS}")
         if self.attack.lightning_target not in LIGHTNING_TARGETS:
             raise ValueError(f"attack.lightning_target must be one of {LIGHTNING_TARGETS}")
-        if not 0 <= self.attack.dark_lightning <= MOST_DARK_LIGHTNING:
+        if isinstance(self.attack.dark_lightning, bool) or not 0 <= self.attack.dark_lightning <= MOST_DARK_LIGHTNING:
             raise ValueError(f"attack.dark_lightning must be from 0 to {MOST_DARK_LIGHTNING}")
         if self.attack.spells not in SPELL_CHOICES:
             raise ValueError(f"attack.spells must be one of {SPELL_CHOICES}")
-        if not 1 <= self.attack.quakes_per_spot <= 20:
+        if isinstance(self.attack.quakes_per_spot, bool) or not 1 <= self.attack.quakes_per_spot <= 20:
             raise ValueError("attack.quakes_per_spot must be from 1 to 20")
         if self.attack.quake_aim not in QUAKE_AIMS:
             raise ValueError(f"attack.quake_aim must be one of {QUAKE_AIMS}")
@@ -1194,7 +1197,7 @@ class Config:
                 raise ValueError(f"attack.{name} must be one of {REWARD_PICKS}")
         if self.attack.hero_walk not in HERO_WALKS:
             raise ValueError(f"attack.hero_walk must be one of {HERO_WALKS}")
-        if not 5 <= self.attack.walk_time <= 120:
+        if isinstance(self.attack.walk_time, bool) or not 5 <= self.attack.walk_time <= 120:
             raise ValueError("attack.walk_time must be from 5 to 120 s")
         if not 0.1 <= self.attack.walk_invisibility_health <= 0.95:
             raise ValueError("attack.walk_invisibility_health must be from 0.1 to 0.95")
@@ -1204,6 +1207,8 @@ class Config:
             raise ValueError(f"attack.spell_spot must be one of {SPELL_SPOTS}")
         if self.attack.star_focus not in STAR_FOCUS:
             raise ValueError(f"attack.star_focus must be one of {STAR_FOCUS}")
+        if self.clan.donate_by not in ("", "same", "level"):
+            raise ValueError('clan.donate_by must be "", "same" or "level"')
         if self.war.donate_by not in ("same", "room"):
             raise ValueError("war.donate_by must be same or room")
         if self.war.target not in WAR_TARGETS:
@@ -1228,14 +1233,25 @@ class Config:
                                    ("builder.upgrade_order", self.builder.upgrade_order, BUILDER_UPGRADE_ORDER)):
             if sorted(order) != sorted(kinds):
                 raise ValueError(f"{name} must list each of {kinds} once")
-        if not 1 <= self.attack.waves <= 3:
+        if isinstance(self.attack.waves, bool) or not 1 <= self.attack.waves <= 3:
             raise ValueError("attack.waves must be 1, 2 or 3")
-        bad_hours = [h for h in self.schedule.active_hours if not 0 <= h <= 23]
+        bad_hours = [h for h in self.schedule.active_hours if isinstance(h, bool) or not 0 <= h <= 23]
         if bad_hours:
             raise ValueError(f"schedule.active_hours must be 0-23, not {bad_hours}")
         missing = [s for s in self.attack.sides if s not in self.attack.deploy_lines]
         if missing:
             raise ValueError(f"no deploy_lines entry for side(s) {missing}")
+        for side, coords in self.attack.deploy_lines.items():
+            if not (isinstance(coords, list) and len(coords) == 4
+                    and all(not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) for v in coords)):
+                raise ValueError(f"attack.deploy_lines.{side} must be 4 numbers")
+        for f in fields(self.regions):
+            coords = getattr(self.regions, f.name)
+            if not (isinstance(coords, list) and len(coords) == 4
+                    and all(not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) for v in coords)):
+                raise ValueError(f"regions.{f.name} must be 4 numbers")
+        if isinstance(self.web.port, bool) or not isinstance(self.web.port, int) or not 1 <= self.web.port <= 65535:
+            raise ValueError("web.port must be from 1 to 65535")
         # Names and addresses that end up in emulator shell commands and web
         # addresses: a shared settings file must not be able to aim them elsewhere.
         if not PACKAGE_RE.fullmatch(self.device.package or ""):
@@ -1265,15 +1281,15 @@ class Config:
             raise ValueError(f"trace.mode must be one of {TRACE_MODES}")
         if self.trace.image_format not in TRACE_FORMATS:
             raise ValueError(f"trace.image_format must be one of {TRACE_FORMATS}")
-        if not 10 <= self.trace.max_mb <= 20000:
+        if isinstance(self.trace.max_mb, bool) or not 10 <= self.trace.max_mb <= 20000:
             raise ValueError("trace.max_mb must be from 10 to 20000")
-        if not 1 <= self.trace.keep_days <= 365:
+        if isinstance(self.trace.keep_days, bool) or not 1 <= self.trace.keep_days <= 365:
             raise ValueError("trace.keep_days must be from 1 to 365")
-        if not 5 <= self.trace.ring_seconds <= 600:
+        if isinstance(self.trace.ring_seconds, bool) or not 5 <= self.trace.ring_seconds <= 600:
             raise ValueError("trace.ring_seconds must be from 5 to 600")
-        if not 10 <= self.trace.ring_max_frames <= 500:
+        if isinstance(self.trace.ring_max_frames, bool) or not 10 <= self.trace.ring_max_frames <= 500:
             raise ValueError("trace.ring_max_frames must be from 10 to 500")
-        if not 30 <= self.trace.image_quality <= 100:
+        if isinstance(self.trace.image_quality, bool) or not 30 <= self.trace.image_quality <= 100:
             raise ValueError("trace.image_quality must be from 30 to 100")
 
 
@@ -1338,20 +1354,18 @@ def _count_font(bar: BarConfig) -> None:
         bar.count_font = BarConfig.count_font
 
 
-def load_config(path: str | Path | None) -> Config:
-    """The settings in ``path`` over the defaults (only the defaults for
-    None), with older settings carried over to their new keys. Raises
-    ValueError for a bad setting."""
+def _load_data(data: dict[str, Any] | None) -> Config:
     config = Config()
-    if path is not None:
-        # utf-8-sig: Notepad (and PowerShell) can save the file with a byte-order mark.
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if data is not None:
         # The page had a password in its address; now it's a PIN, set or not. Without one the whole network
         # could look, so other devices wait until that's chosen.
         if isinstance(page := data.get("web"), dict) and page.get("token"):
-            page["lan"] = False
+            data = {**data, "web": {**page, "lan": False}}
         # One switch for all of it, from before each habit had its own.
-        human_like = data.get("bot", {}).pop("human_like", None) if isinstance(data.get("bot"), dict) else None
+        bot = data.get("bot")
+        human_like = bot.get("human_like") if isinstance(bot, dict) else None
+        if isinstance(bot, dict) and "human_like" in bot:
+            data = {**data, "bot": {k: v for k, v in bot.items() if k != "human_like"}}
         _merge(config, data, "")
         if isinstance(human_like, bool) and "human" not in data:
             config.human.enabled = human_like
@@ -1363,6 +1377,16 @@ def load_config(path: str | Path | None) -> Config:
     _two_spell_choices(config.attack)
     config.validate()
     return config
+
+
+def load_config(path: str | Path | None) -> Config:
+    """The settings in ``path`` over the defaults (only the defaults for
+    None), with older settings carried over to their new keys. Raises
+    ValueError for a bad setting."""
+    if path is None:
+        return _load_data(None)
+    # utf-8-sig: Notepad (and PowerShell) can save the file with a byte-order mark.
+    return _load_data(tomllib.loads(Path(path).read_text(encoding="utf-8-sig")))
 
 
 def dump_config(config: Config) -> str:
@@ -1388,54 +1412,67 @@ def save_config(config: Config, path: str | Path) -> None:
     config.validate()
     path = Path(path)
     text = None
+    ending = "\n"
     if path.is_file():
         backup_settings(path)
+        raw = path.read_bytes()
+        # Keep the file's own line endings (Python would write CRLF on Windows).
+        ending = "\r\n" if b"\r\n" in raw else "\n"
         try:
-            text = _updated_toml(path.read_text(encoding="utf-8-sig"), load_config(path), config)
-        except (ValueError, TypeError, tomllib.TOMLDecodeError):
+            existing = raw.decode("utf-8-sig")
+            old_data = tomllib.loads(existing)
+            text = _updated_toml(existing, _load_data(old_data), config, old_data=old_data)
+        except (UnicodeDecodeError, ValueError, TypeError, tomllib.TOMLDecodeError):
             text = None  # something the simple editor can't handle: write it all out
-    # Keep the file's own line endings (Python would write CRLF on Windows).
-    ending = "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
+    content = text if text is not None else dump_config(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Written beside it, then put in its place: a crash or a full disk mid-save
     # leaves the old file whole, never a cut-off one that won't load.
     temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
     try:
         with temp.open("w", encoding="utf-8", newline=ending) as fh:
-            fh.write(text if text is not None else dump_config(config))
+            fh.write(content)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(temp, path)
-    except OSError:
+    except BaseException:
         temp.unlink(missing_ok=True)
         raise
 
 
-def _updated_toml(text: str, saved: Config, config: Config) -> str | None:
+def _updated_toml(text: str, saved: Config, config: Config, *, old_data: dict[str, Any] | None = None) -> str | None:
     """``text`` (which loads as ``saved``) edited to load as ``config``;
     ``None`` if it can't be done line by line."""
     before, after = _leaves(asdict(saved)), _leaves(asdict(config))
     if set(before) - set(after):
         return None  # an entry was removed from a table such as picture_scales
     changes = {k: v for k, v in after.items() if before.get(k) != v}
+    data = old_data if old_data is not None else tomllib.loads(text)
     obstacle_paths = [("bot", key) for key in ("remove_obstacles", *OBSTACLE_KINDS)]
     if any(path in changes for path in obstacle_paths):
-        bot = tomllib.loads(text).get("bot", {})
+        bot = data.get("bot", {}) if isinstance(data.get("bot"), dict) else {}
         if "remove_obstacles" not in bot:
             # Save the master with the full selection when first editing an older file.
             changes.update({path: after[path] for path in obstacle_paths if path[1] not in bot})
     lines = text.splitlines()
-    if tomllib.loads(text).get("web", {}).get("token"):  # (gone from the file, or loading it would turn lan off again)
+    if isinstance(data.get("web"), dict) and data["web"].get("token"):  # (gone from the file, or loading it would turn lan off again)
         table: tuple[str, ...] | None = ()
         kept = []
         for line in lines:
-            table = _table_of(line) or table
-            if table != ("web",) or line.split("=")[0].strip() != "token":
+            if line.lstrip().startswith("[["):
+                table = None
+            elif (hdr := _table_of(line)) is not None:
+                table = hdr
+            if table != ("web",) or _key_of(line) != "token":
                 kept.append(line)
         lines = kept
         changes["web", "lan"] = config.web.lan
     for path, value in changes.items():
         _set_line(lines, path[:-1], path[-1], value)
     result = "\n".join(lines) + "\n"
+    parsed = tomllib.loads(result)
+    if isinstance(parsed.get("web"), dict) and "token" in parsed["web"]:
+        return None
     check = Config()
-    _merge(check, tomllib.loads(result), "")
+    _merge(check, parsed, "")
     return result if check == config else None

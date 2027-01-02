@@ -5,8 +5,21 @@ the loading screen being up before the rest of COCFARM loads."""
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath
+
+_RGBA = re.compile(r"^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([0-9]*\.?[0-9]+)\s*\)$", re.I)
+
+
+def _parse_colour(spec: str) -> QColor:
+    if m := _RGBA.match(spec.strip()):
+        r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        raw_a = float(m.group(4))
+        a = round(raw_a * 255) if raw_a <= 1.0 else round(raw_a)
+        return QColor(min(r, 255), min(g, 255), min(b, 255), max(0, min(a, 255)))
+    return QColor(spec)
 
 
 class Tone:
@@ -26,7 +39,7 @@ class Tone:
         return format(str(self), spec)
 
     def of(self, dark: bool) -> QColor:
-        return QColor(self.dark if dark else self.light)
+        return _parse_colour(self.dark if dark else self.light)
 
 
 # What's behind: the window (title bar, side bar), a page on it, a panel on that.
@@ -139,7 +152,7 @@ def settings_in(holder) -> list:
 
 def _in_panel(card) -> bool:
     """Whether what ``card`` is in has drawn the panel behind it (a group, or a fold)."""
-    return getattr(card.parentWidget(), "is_panel", False)
+    return card is not None and getattr(card.parentWidget(), "is_panel", False)
 
 
 def _inside_a_card(card) -> bool:

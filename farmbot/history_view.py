@@ -6,7 +6,7 @@ from __future__ import annotations
 from math import cos, pi, sin
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QToolTip, QWidget
 from qfluentwidgets import TableItemDelegate, TableWidget, getFont, isDarkTheme
 
@@ -82,7 +82,10 @@ class LootBars(QWidget):
         """The bar whose column holds ``x`` (the whole height counts), or -1."""
         if self.isRightToLeft():
             x = self.width() - x
-        index = int(x // self._slot()) if self.values and x >= 0 else -1
+        slot = self._slot()
+        if not self.values or slot <= 0 or x < 0:
+            return -1
+        index = int(x // slot)
         return index if index < len(self.values) else -1
 
     def bar(self, index: int) -> QRectF:
@@ -100,7 +103,7 @@ class LootBars(QWidget):
         if index != self.at:
             self.point_at(index)
             self.pointed.emit(index)
-        if index >= 0:
+        if 0 <= index < len(self.tips):
             QToolTip.showText(event.globalPosition().toPoint(), self.tips[index], self)
         else:
             QToolTip.hideText()
@@ -117,37 +120,61 @@ class LootBars(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        for i in range(len(self.values)):
-            box = self.bar(i)
-            if not box.height():
+        count = len(self.values)
+        widget_w = self.width()
+        slot = widget_w / count
+        peak = max(max(self.values), 1)
+        scale = (BARS_HEIGHT - 2) / peak
+        width = min(max(slot - BAR_GAP, 1), BAR_MAX)
+        half_pad = (slot - width) / 2
+        rtl = self.isRightToLeft()
+        grown = self.grown
+        base_fill = self.colour.of(dark)
+        dim_fill = QColor(base_fill)
+        dim_fill.setAlphaF(0.4)
+        at = self.at
+        for i, raw in enumerate(self.values):
+            value = raw if raw > 0 else 0
+            if not value:
                 continue
-            fill = self.colour.of(dark)
-            if self.at >= 0 and i != self.at:
-                fill.setAlphaF(0.4)
-            radius = min(4.0, box.width() / 2, box.height())
+            height = max(value * scale, 2.0) * grown
+            if not height:
+                continue
+            x = i * slot + half_pad
+            if rtl:
+                x = widget_w - x - width
+            top = BARS_HEIGHT - height
+            fill = dim_fill if (at >= 0 and i != at) else base_fill
+            if width <= 2.0 or height <= 2.0:
+                painter.fillRect(QRectF(x, top, width, height), fill)
+                continue
+            radius = min(4.0, width / 2, height)
+            right = x + width
             path = QPainterPath()  # round at the top only: it stands on the line
-            path.moveTo(box.bottomLeft())
-            path.lineTo(box.left(), box.top() + radius)
-            path.quadTo(box.topLeft(), QPointF(box.left() + radius, box.top()))
-            path.lineTo(box.right() - radius, box.top())
-            path.quadTo(box.topRight(), QPointF(box.right(), box.top() + radius))
-            path.lineTo(box.bottomRight())
+            path.moveTo(x, BARS_HEIGHT)
+            path.lineTo(x, top + radius)
+            path.quadTo(QPointF(x, top), QPointF(x + radius, top))
+            path.lineTo(right - radius, top)
+            path.quadTo(QPointF(right, top), QPointF(right, top + radius))
+            path.lineTo(right, BARS_HEIGHT)
             painter.fillPath(path, fill)
         painter.setPen(QPen(look.DIVIDER.of(dark), 1))
-        painter.drawLine(QPointF(0, BARS_HEIGHT + 0.5), QPointF(self.width(), BARS_HEIGHT + 0.5))
+        painter.drawLine(QPointF(0, BARS_HEIGHT + 0.5), QPointF(widget_w, BARS_HEIGHT + 0.5))
+        if not self.names:
+            return
         painter.setPen(look.MUTED.of(dark))
         painter.setFont(getFont(look.HELP_PX))
         metrics = painter.fontMetrics()
         first, last = self.names[0], self.names[-1]
-        under = QRect(0, BARS_HEIGHT + 3, self.width(), LABEL_HEIGHT - 3)
-        start, end = _sides(self.isRightToLeft())
-        if len(self.values) == 1:
+        under = QRect(0, BARS_HEIGHT + 3, widget_w, LABEL_HEIGHT - 3)
+        start, end = _sides(rtl)
+        if count == 1:
             painter.drawText(under, Qt.AlignCenter, first)
-        elif metrics.horizontalAdvance(first) + metrics.horizontalAdvance(last) + 12 <= self.width():
+        elif metrics.horizontalAdvance(first) + metrics.horizontalAdvance(last) + 12 <= widget_w:
             painter.drawText(under, start | Qt.AlignVCenter, first)
             painter.drawText(under, end | Qt.AlignVCenter, last)
         else:  # (weeks' names in a narrow window: when it starts is enough)
-            painter.drawText(under, start | Qt.AlignVCenter, metrics.elidedText(first, Qt.ElideRight, self.width()))
+            painter.drawText(under, start | Qt.AlignVCenter, metrics.elidedText(first, Qt.ElideRight, widget_w))
 
 
 class Veil(QWidget):
@@ -166,6 +193,8 @@ class Veil(QWidget):
             self.picture = view.grab(rect)
             self.setGeometry(rect)
             self.show()
+        else:
+            self.hide()
 
     def leave(self) -> None:
         if self.picture is None:
@@ -180,6 +209,8 @@ class Veil(QWidget):
         motion.run(step, motion.SWAP, self.deleteLater, self)
 
     def paintEvent(self, _event) -> None:  # noqa: N802 (Qt's name)
+        if self.picture is None:
+            return
         painter = QPainter(self)
         painter.setOpacity(self.strength)
         painter.drawPixmap(0, 0, self.picture)
@@ -187,13 +218,15 @@ class Veil(QWidget):
 
 STAR_PX = 14
 STAR_GAP = 3
+_STAR_OFFSETS = tuple(
+    (STAR_PX / 2 + k * (STAR_PX / 2) * sin(i * pi / 5), STAR_PX / 2 - k * (STAR_PX / 2) * cos(i * pi / 5))
+    for i, k in enumerate([1, 0.45] * 5)
+)
 
 
 def _star(x: float, y: float) -> QPolygonF:
     """A star STAR_PX wide whose box starts at ``x``, ``y``."""
-    r = STAR_PX / 2
-    return QPolygonF([QPointF(x + r + k * r * sin(i * pi / 5), y + r - k * r * cos(i * pi / 5))
-                      for i, k in enumerate([1, 0.45] * 5)])
+    return QPolygonF([QPointF(x + dx, y + dy) for dx, dy in _STAR_OFFSETS])
 
 
 class AttackRows(TableItemDelegate):
@@ -211,16 +244,16 @@ class AttackRows(TableItemDelegate):
     def paint(self, painter, option, index) -> None:
         day, loot, stars = index.data(DAY), index.data(LOOT), index.data(STARS)
         rect = QRect(option.rect)
+        dark = isDarkTheme()
         if day is None:
             super().paint(painter, option, index)
-        elif index.row():  # a line over each day but the first
-            painter.setPen(look.DIVIDER.of(isDarkTheme()))
-            painter.drawLine(rect.left() + self.SIDE, rect.top() + 6, rect.right() - self.SIDE, rect.top() + 6)
-        dark = isDarkTheme()
         mirrored = option.direction == Qt.RightToLeft
         start, end = _sides(mirrored)
         inner = rect.adjusted(self.SIDE, 0, -self.SIDE, 0)
         painter.save()
+        if day is not None and index.row():  # a line over each day but the first
+            painter.setPen(look.DIVIDER.of(dark))
+            painter.drawLine(rect.left() + self.SIDE, rect.top() + 6, rect.right() - self.SIDE, rect.top() + 6)
         if day is not None:
             inner.setTop(inner.top() + (12 if index.row() else 0))
             painter.setFont(getFont(self.FONT, QFont.DemiBold))
@@ -277,7 +310,8 @@ def fit_column(table, column: int, least: int = 0) -> None:
     """``column`` as wide as its heading or its longest text needs (``least``: what it draws)."""
     side = 2 * AttackRows.SIDE + 2
     small = QFontMetrics(getFont(look.HELP_PX))
-    heading = max(small.horizontalAdvance(line) for line in table.horizontalHeaderItem(column).text().split("\n"))
+    header = table.horizontalHeaderItem(column)
+    heading = max((small.horizontalAdvance(line) for line in header.text().split("\n")), default=0) if header else 0
     plain = QFontMetrics(getFont(AttackRows.FONT))
     texts = [table.item(r, column) for r in range(table.rowCount())]
     longest = max((plain.horizontalAdvance(i.text()) for i in texts if i is not None and i.data(DAY) is None),

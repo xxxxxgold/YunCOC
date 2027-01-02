@@ -56,11 +56,14 @@ def names_alike(a: str, b: str) -> int:
         return OTHER
     if a == b:
         return SAME
-    a, b = _folded(a), _folded(b)
-    marks_a, marks_b = re.sub(r"[\W_]+", "", a), re.sub(r"[\W_]+", "", b)
+    plain_a, plain_b = re.sub(r"[\W_]+", "", a), re.sub(r"[\W_]+", "", b)
+    if plain_a and plain_a == plain_b:
+        return MARKS
+    fa, fb = _folded(a), _folded(b)
+    marks_a, marks_b = re.sub(r"[\W_]+", "", fa), re.sub(r"[\W_]+", "", fb)
     if not marks_a or marks_a != marks_b:
         return OTHER
-    return LOOKS if a == b else MARKS
+    return LOOKS
 
 
 def words_alike(a: str, b: str) -> bool:

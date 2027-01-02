@@ -16,6 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QRegion
 from PySide6.QtWidgets import QVBoxLayout, QWidget
+from shiboken6 import isValid
 
 from farmbot import look, motion
 
@@ -72,17 +73,24 @@ class Skeleton(QWidget):
 
     def _hide_page(self, hide: bool) -> None:
         """The page's own widgets aren't drawn (a mask rather than hidden: they get their looks as they're made)."""
+        if not isValid(self.page):
+            return
         body = self.page.widget()
+        if body is None or not isValid(body):
+            return
         if not hide:
             body.clearMask()
         elif self.top > 0:
-            body.setMask(QRegion(QRect(0, 0, 4000, self.top)))
+            wide = max(body.width(), self.page.width(), 4000)
+            body.setMask(QRegion(QRect(0, 0, wide, self.top)))
         else:
             body.setMask(QRegion(QRect(-2, -2, 1, 1)))
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt's name)
         if obj is self.page and event.type() == QEvent.Type.Resize:
             self.setGeometry(self.page.rect())
+            if not self.leaving and self.top > 0:
+                self._hide_page(True)
         return False
 
     @property
@@ -125,6 +133,9 @@ class Skeleton(QWidget):
         motion.run(step, motion.SWAP, self._gone, owner=self)
 
     def _gone(self) -> None:
+        self._hide_page(False)
+        if isValid(self.page):
+            self.page.removeEventFilter(self)
         self.hide()
         self.deleteLater()
 
