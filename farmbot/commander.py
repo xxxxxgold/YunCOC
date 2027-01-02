@@ -1594,7 +1594,10 @@ def _begin(game, cfg, mode, how, edges, center, started) -> Commander | None:
     head.town_hall = getattr(game, "town_hall", None)
     if mode != FARMING:
         head.read = attack.read_army_and_base(game, cfg)
-    cards = attack._bar_cards(game, cfg, refresh=head.read is None)
+    from farmbot.attackparts.bar import _bar_cards as _real_bar_cards
+    cards = (attack._bar_cards(game, cfg, refresh=False)
+             if head.read is not None and attack._bar_cards is _real_bar_cards
+             else attack._bar_cards(game, cfg))
     screen = game.screen
     counts = {c: attack.read_count(game, c, cfg) for c in cards if c.kind in ("troop", "spell")}
     if head.read is not None and head.read.kind is None:

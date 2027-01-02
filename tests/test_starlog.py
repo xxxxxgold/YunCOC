@@ -50,3 +50,14 @@ def test_a_log_that_cant_be_written_never_fails_the_battle(monkeypatch, tmp_path
     blocked.write_text("")
     monkeypatch.setattr(starlog, "path", lambda cfg: blocked / "sub" / starlog.NAME)  # (a file where a folder goes)
     assert starlog.record(_game(), Config(), "ranked") is None
+
+
+def test_upgrade_handles_utf8_bom_and_none_stars(tmp_path):
+    target = tmp_path / starlog.NAME
+    target.write_text("time,mode,stars\n2026-01-01T00:00:00,war,3\n", encoding="utf-8-sig")
+    game = SimpleNamespace(size=(860, 672), last_result=Result(None, None), star_plan={})
+    line = starlog.record(game, Config(), "war")
+    assert line is not None and line["stars"] == ""
+    with target.open(encoding="utf-8") as f:
+        header = next(csv.reader(f))
+    assert header[0] == "time" and "commander" in header

@@ -18,19 +18,26 @@ function Await($operation, [Type]$type) {
     $task.Result
 }
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync((Resolve-Path $Path).Path)) ([Windows.Storage.StorageFile])
-$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-$en = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Where-Object { $_.LanguageTag -like 'en-*' } | Select-Object -First 1
-$engine = if ($en) { [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($en) } else { $null }
-if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
-$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-$stream.Dispose()
+$stream = $null
+$bitmap = $null
+try {
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $en = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | Where-Object { $_.LanguageTag -like 'en-*' } | Select-Object -First 1
+    $engine = if ($en) { [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($en) } else { $null }
+    if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
+    $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+} finally {
+    if ($bitmap) { $bitmap.Dispose() }
+    if ($stream) { $stream.Dispose() }
+}
 if (-not $Lines) {
     $result.Text
     exit
 }
 foreach ($line in $result.Lines) {
+    if (-not $line.Words -or $line.Words.Count -eq 0) { continue }
     $boxes = $line.Words | ForEach-Object { $_.BoundingRect }
     $left = ($boxes | ForEach-Object { $_.X } | Measure-Object -Minimum).Minimum
     $top = ($boxes | ForEach-Object { $_.Y } | Measure-Object -Minimum).Minimum

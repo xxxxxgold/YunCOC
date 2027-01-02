@@ -86,7 +86,7 @@ def row(game: Game, mode: str, note: str = "", attack: AttackConfig | None = Non
     battle = times.get("end", 0) - times.get("battle", 0) if "end" in times and "battle" in times else None
     return {
         "time": datetime.now().isoformat(timespec="seconds"), "mode": mode,
-        "stars": found.stars if found else "",
+        "stars": found.stars if found and found.stars is not None else "",
         "damage": found.damage if found and found.damage is not None else "",
         "push": "+".join(plan.get("push") or []) or "spread",
         "army": plan.get("kind") or "",
@@ -104,7 +104,7 @@ def row(game: Game, mode: str, note: str = "", attack: AttackConfig | None = Non
 def _fought_with(plan: dict, attack: AttackConfig | None) -> dict:
     """The army and the plan, for the later columns ("" where not known)."""
     ordered = plan.get("commander") or {}
-    named = strategies.matching(attack) if attack is not None else None
+    named = strategies.matching(attack, town_hall=plan.get("town_hall")) if attack is not None else None
     strategy = named.name if named else ""
     if ordered.get("strategy") not in (None, "", "as set"):
         strategy = ordered["strategy"]
@@ -117,23 +117,25 @@ def _fought_with(plan: dict, attack: AttackConfig | None) -> dict:
     }
 
 
-def upgrade(target: Path) -> None:
+def upgrade(target: Path) -> list[str]:
     """Bring a file written before the later columns up to them: the new
     header, its lines kept with those left empty. Written beside it first,
     then put in its place, so a failure part-way loses nothing."""
-    with target.open(newline="", encoding="utf-8") as f:
+    with target.open(newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         header = [h for h in reader.fieldnames or [] if h]
         if all(name in header for name in FIELDS):
-            return
+            return header
         rows = list(reader)
+    columns = header + [n for n in FIELDS if n not in header]
     fresh = target.with_name(target.name + ".new")
     with fresh.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, header + [n for n in FIELDS if n not in header], restval="", extrasaction="ignore")
+        writer = csv.DictWriter(f, columns, restval="", extrasaction="ignore")
         writer.writeheader()
         writer.writerows(rows)
     fresh.replace(target)
     log.info("%s: brought up to this version's columns", target.name)
+    return columns
 
 
 def record(game: Game, cfg: Config, mode: str, note: str = "") -> dict | None:
@@ -149,11 +151,7 @@ def record(game: Game, cfg: Config, mode: str, note: str = "") -> dict | None:
             return line
         new = not target.exists() or not target.stat().st_size
         target.parent.mkdir(parents=True, exist_ok=True)
-        columns = FIELDS
-        if not new:
-            upgrade(target)
-            with target.open(newline="", encoding="utf-8") as f:
-                columns = next(csv.reader(f))  # (the file's own order)
+        columns = FIELDS if new else (upgrade(target) or FIELDS)
         with target.open("a", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, columns, restval="", extrasaction="ignore")
             if new:

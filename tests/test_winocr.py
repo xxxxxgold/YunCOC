@@ -78,3 +78,21 @@ def test_windows_runtime_is_turned_on_once_and_never_off(monkeypatch):
         with winocr._Read():
             pass
     assert runtime.calls == ["CoIncrementMTAUsage"]
+
+
+def test_empty_image_short_circuits_and_timeout_cancels_async(monkeypatch):
+    import ctypes
+
+    monkeypatch.setattr(winocr, "_failures", 0)
+    monkeypatch.setattr(winocr, "_look", lambda *_: (_ for _ in ()).throw(AssertionError("must not run")))
+    assert winocr.look(np.empty((0, 0, 3), np.uint8)) == ("", [])
+    assert winocr._failures == 0
+
+    cancelled = []
+    read = object.__new__(winocr._Read)
+    read.get = lambda _op, _slot, *_args: ctypes.c_void_p(1)
+    read.number = lambda _info, _slot: winocr._RUNNING
+    monkeypatch.setattr(winocr, "_call", lambda _info, slot, *_a: cancelled.append(slot))
+    with pytest.raises(OSError, match="took too long"):
+        read.finished(ctypes.c_void_p(1), deadline=0.0)
+    assert cancelled == [winocr._ASYNC_CANCEL]

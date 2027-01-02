@@ -91,7 +91,7 @@ class TemplateLibrary:
         target = self.root / name
         # ``name.png``, and any other looks of it in a ``name/`` directory
         # (a button drawn a little differently on another emulator or theme).
-        file = target.with_suffix(".png")
+        file = self.root / f"{name}.png"
         found = [file] if file.exists() else []
         if target.is_dir():
             found += sorted(target.glob("*.png"))
@@ -153,7 +153,8 @@ def match_template(
         if hits is None:
             scores = _masked_scores(area, template, mask)
             if scores is None:
-                scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+                cv_mask = mask if area.ndim == 2 else cv2.merge([mask] * 3)
+                scores = cv2.matchTemplate(area, template, cv2.TM_CCOEFF_NORMED, mask=cv_mask)
                 scores[~np.isfinite(scores)] = -1  # flat spots divide by zero
             ys, xs = np.where(scores >= threshold)
             hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
@@ -251,13 +252,16 @@ class _Level:
         self._planes: list[np.ndarray] | None = None
         self._squares: np.ndarray | None = None
         self._spread: dict[tuple[int, int], np.ndarray] = {}
+        self._lock = threading.Lock()
 
     def _made(self) -> list[np.ndarray]:
-        if self._planes is None:  # (two threads may both make them: the same thing twice)
-            planes = [self.image] if self.image.ndim == 2 else cv2.split(self.image)
-            planes = [p.astype(np.float32) - 128 for p in planes]  # (about 0: small numbers keep their decimals)
-            self._squares = sum(p * p for p in planes)
-            self._planes = planes
+        if self._planes is None:
+            with self._lock:
+                if self._planes is None:
+                    planes = [self.image] if self.image.ndim == 2 else cv2.split(self.image)
+                    planes = [p.astype(np.float32) - 128 for p in planes]  # (about 0: small numbers keep their decimals)
+                    self._squares = sum(p * p for p in planes)
+                    self._planes = planes
         return self._planes
 
     def _varies(self, h: int, w: int) -> np.ndarray:
@@ -265,18 +269,22 @@ class _Level:
         ``h`` x ``w`` px from there on."""
         kept = self._spread.get((h, w))
         if kept is None:
-            planes, rows, cols = self._made(), self.shape[0] - h + 1, self.shape[1] - w + 1
+            planes = self._made()
+            with self._lock:
+                kept = self._spread.get((h, w))
+                if kept is None:
+                    rows, cols = self.shape[0] - h + 1, self.shape[1] - w + 1
 
-            def mean(plane: np.ndarray) -> np.ndarray:
-                return cv2.blur(plane, (w, h), anchor=(0, 0))[:rows, :cols]
+                    def mean(plane: np.ndarray) -> np.ndarray:
+                        return cv2.blur(plane, (w, h), anchor=(0, 0))[:rows, :cols]
 
-            varies = mean(self._squares)
-            for plane in planes:
-                under = mean(plane)
-                varies = varies - under * under
-            kept = np.sqrt(np.maximum(varies, FLAT) * (h * w))
-            if self.image is not None:
-                self._spread[(h, w)] = kept
+                    varies = mean(self._squares)
+                    for plane in planes:
+                        under = mean(plane)
+                        varies = varies - under * under
+                    kept = np.sqrt(np.maximum(varies, FLAT) * (h * w))
+                    if self.image is not None:
+                        self._spread[(h, w)] = kept
         return kept
 
     def look(self, picture: np.ndarray, zeroed: _Zeroed) -> tuple[np.ndarray, np.ndarray | float]:
@@ -352,14 +360,25 @@ def _masked_prep(template: np.ndarray, mask: np.ndarray) -> _MaskedTemplate | ob
                                m, np.float32(1.0 / n), np.float32(math.sqrt(norm_sq)),
                                np.float32(FLAT * n))
 
-    entry = _keep_made(template, ("masked", id(mask), mask.shape), make)
-    if isinstance(entry, _MaskedTemplate) and entry.mask_ref() is not mask:
-        entry = make()
-    return entry
+    return _keep_made_pair(template, "masked", mask, make)
 
 
 MASKED_WORTH = 15_000  # px of area where FFT beats OpenCV's scalar masked loop (2.4-3.2x faster on event regions)
 MASKED_TPL_MIN = 100  # template px below which scalar masked matching is already negligible
+
+
+def _masked_scores_on_level(level: _Level, prep: _MaskedTemplate) -> np.ndarray:
+    planes = level._made()
+    num = cv2.matchTemplate(planes[0], prep.zeroed[0], cv2.TM_CCORR)
+    num += cv2.matchTemplate(planes[1], prep.zeroed[1], cv2.TM_CCORR)
+    num += cv2.matchTemplate(planes[2], prep.zeroed[2], cv2.TM_CCORR)
+    var = cv2.matchTemplate(level._squares, prep.mask_f32, cv2.TM_CCORR)
+    for plane in planes:
+        s = cv2.matchTemplate(plane, prep.mask_f32, cv2.TM_CCORR)
+        var -= (s * s) * prep.inv_n
+    valid = var > prep.flat_var
+    denom = np.sqrt(np.maximum(var, prep.flat_var)) * prep.t_norm
+    return np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
 
 
 def _masked_scores(area: np.ndarray, template: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
@@ -377,18 +396,7 @@ def _masked_scores(area: np.ndarray, template: np.ndarray, mask: np.ndarray) -> 
     if prep is _FLAT_MASK:
         return np.full((area.shape[0] - template.shape[0] + 1, area.shape[1] - template.shape[1] + 1),
                        -1.0, dtype=np.float32)
-    level = _full_level(area)
-    planes = level._made()
-    num = cv2.matchTemplate(planes[0], prep.zeroed[0], cv2.TM_CCORR)
-    num += cv2.matchTemplate(planes[1], prep.zeroed[1], cv2.TM_CCORR)
-    num += cv2.matchTemplate(planes[2], prep.zeroed[2], cv2.TM_CCORR)
-    var = cv2.matchTemplate(level._squares, prep.mask_f32, cv2.TM_CCORR)
-    for plane in planes:
-        s = cv2.matchTemplate(plane, prep.mask_f32, cv2.TM_CCORR)
-        var -= (s * s) * prep.inv_n
-    valid = var > prep.flat_var
-    denom = np.sqrt(np.maximum(var, prep.flat_var)) * prep.t_norm
-    return np.where(valid, np.minimum(num / denom, np.float32(1.0)), np.float32(-1.0))
+    return _masked_scores_on_level(_full_level(area), prep)
 
 
 @dataclass(frozen=True)
@@ -485,10 +493,7 @@ def _masked_coarse_prep(template: np.ndarray, mask: np.ndarray) -> _MaskedCoarse
                              np.float32(1.0 / n), t_norm, np.float32(FLAT * n),
                              keep_rgb, keep_grey, contrast)
 
-    entry = _keep_made(template, ("masked_coarse", id(mask), mask.shape), make)
-    if isinstance(entry, _MaskedCoarse) and entry.mask_ref() is not mask:
-        entry = make()
-    return entry
+    return _keep_made_pair(template, "masked_coarse", mask, make)
 
 
 def _masked_coarse_hits(area: np.ndarray, template: np.ndarray, mask: np.ndarray,
@@ -532,9 +537,7 @@ def _masked_coarse_hits(area: np.ndarray, template: np.ndarray, mask: np.ndarray
                     found_half.add((x0 + bx, y0 + by))
             spots = sorted(found_half)
     if spots is None:
-        sc = _masked_scores(small.image, coarse.half_tpl, coarse.half_mask)
-        if sc is None:
-            return None
+        sc = _masked_scores_on_level(small, coarse.half_prep)
         ys, xs = np.nonzero((sc >= rgb_bar) & (sc == cv2.dilate(sc, _KERNEL)))
         spots = list(zip(xs.tolist(), ys.tolist()))
     if len(spots) > MASKED_COARSE_MAX_SPOTS:
@@ -601,6 +604,37 @@ def _keep_made(image: np.ndarray, what: object, make: Callable[[], object]) -> o
             del _made[next(iter(_made))]
         _made[key] = (weakref.ref(image, forget), value)
     return value
+
+
+def _keep_made_pair(image: np.ndarray, tag: str, mask: np.ndarray, make: Callable[[], object]) -> object:
+    """Like ``_keep_made``, keyed on both ``image`` and ``mask`` object identity."""
+    key = (id(image), (tag, id(mask), mask.shape))
+    with _made_lock:
+        kept = _made.get(key)
+        if kept is not None and kept[0]() is image:
+            mask_ref, val = kept[1]
+            if mask_ref() is mask:
+                return val
+    val = make()
+
+    def forget_img(ref, key=key, made=_made, lock=_made_lock) -> None:
+        with lock:
+            entry = made.get(key)
+            if entry is not None and entry[0] is ref:
+                del made[key]
+
+    def forget_mask(ref, key=key, made=_made, lock=_made_lock) -> None:
+        with lock:
+            entry = made.get(key)
+            if entry is not None and entry[1][0] is ref:
+                del made[key]
+
+    with _made_lock:
+        _made.pop(key, None)
+        while len(_made) >= _MADE_MOST:
+            del _made[next(iter(_made))]
+        _made[key] = (weakref.ref(image, forget_img), (weakref.ref(mask, forget_mask), val))
+    return val
 
 
 def _smaller(template: np.ndarray) -> _Small:

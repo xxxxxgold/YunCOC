@@ -54,7 +54,8 @@ def red_mask(screen: np.ndarray, cfg: RedLineConfig, rims: bool = False, hsv: np
     ``rims``: of the line's colour, keep the rims of thick patches (see
     :func:`thin_line_mask`)."""
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV) if hsv is None else hsv
-    mask = thin_line_mask(hsv, cfg, rims) if cfg.line_hue else np.zeros(screen.shape[:2], np.uint8)
+    mask = (_keep_field(thin_line_mask(hsv, cfg, rims), screen.shape, cfg)
+            if cfg.line_hue else np.zeros(screen.shape[:2], np.uint8))
     if cv2.countNonZero(mask) < cfg.min_points:
         # No faint line: look for the bright red one older versions flash.
         for lo, hi in cfg.hue_ranges:
@@ -62,15 +63,26 @@ def red_mask(screen: np.ndarray, cfg: RedLineConfig, rims: bool = False, hsv: np
     return _on_field(mask, screen.shape, cfg)
 
 
-def _on_field(mask: np.ndarray, shape: tuple, cfg: RedLineConfig) -> np.ndarray:
-    """``mask`` kept to the battlefield, less the red UI, its dots joined up."""
-    field = Rect.from_list(cfg.battlefield).resolve(shape[1], shape[0])
+def _keep_field(mask: np.ndarray, shape: tuple, cfg: RedLineConfig) -> np.ndarray:
+    """``mask`` kept to the battlefield, less the red UI."""
+    h, w = shape[:2]
+    field = Rect.from_list(cfg.battlefield).resolve(w, h)
     keep = np.zeros_like(mask)
-    keep[max(field.y, 0):field.y + field.h, max(field.x, 0):field.x + field.w] = 255
+    y0, y1 = max(field.y, 0), min(max(field.y + field.h, 0), h)
+    x0, x1 = max(field.x, 0), min(max(field.x + field.w, 0), w)
+    keep[y0:y1, x0:x1] = 255
     mask &= keep
     for values in cfg.ignore:
-        r = Rect.from_list(values).resolve(shape[1], shape[0])
-        mask[max(r.y, 0):r.y + r.h, max(r.x, 0):r.x + r.w] = 0
+        r = Rect.from_list(values).resolve(w, h)
+        iy0, iy1 = max(r.y, 0), min(max(r.y + r.h, 0), h)
+        ix0, ix1 = max(r.x, 0), min(max(r.x + r.w, 0), w)
+        mask[iy0:iy1, ix0:ix1] = 0
+    return mask
+
+
+def _on_field(mask: np.ndarray, shape: tuple, cfg: RedLineConfig) -> np.ndarray:
+    """``mask`` kept to the battlefield, less the red UI, its dots joined up."""
+    mask = _keep_field(mask, shape, cfg)
     if cfg.join_px > 1:
         # Merge the dotted line into continuous strokes.
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (cfg.join_px, cfg.join_px))
@@ -95,15 +107,28 @@ def tint_mask(screen: np.ndarray, cfg: RedLineConfig) -> np.ndarray:
     tile grid whose red (against their blue) stands above the ground
     around them. Seen on the ice scenery, where the line keeps the ice's
     hue and neither colour range finds it."""
-    pixels = screen.astype(np.int16)
-    warmth = np.clip(pixels[..., 2] - pixels[..., 0] + 128, 0, 255).astype(np.uint8)
+    h, w = screen.shape[:2]
+    field = Rect.from_list(cfg.battlefield).resolve(w, h)
+    fy0, fy1 = max(field.y, 0), min(max(field.y + field.h, 0), h)
+    fx0, fx1 = max(field.x, 0), min(max(field.x + field.w, 0), w)
+    if fy1 <= fy0 or fx1 <= fx0:
+        return np.zeros((h, w), np.uint8)
+    pad = TINT_AREA // 2
+    py0, py1 = max(fy0 - pad, 0), min(fy1 + pad, h)
+    px0, px1 = max(fx0 - pad, 0), min(fx1 + pad, w)
+    roi = screen[py0:py1, px0:px1]
+    warmth = np.clip(roi[..., 2].astype(np.int16) - roi[..., 0].astype(np.int16) + 128, 0, 255).astype(np.uint8)
+    fh, fw = fy1 - fy0, fx1 - fx0
+    if int(np.count_nonzero(warmth <= TINT_GROUND)) + 3 * (fh + fw) < TINT_SCENERY * (fh * fw) * (41 / 81):
+        return np.zeros((h, w), np.uint8)  # not blue scenery
     ground = cv2.medianBlur(warmth, TINT_AREA)
     blue = ground <= TINT_GROUND
-    field = Rect.from_list(cfg.battlefield).resolve(screen.shape[1], screen.shape[0])
-    if float(blue[max(field.y, 0):field.y + field.h, max(field.x, 0):field.x + field.w].mean()) < TINT_SCENERY:
-        return np.zeros(screen.shape[:2], np.uint8)  # not blue scenery
-    lifted = (warmth.astype(np.int16) - ground.astype(np.int16) >= TINT_LIFT) & blue
-    return _on_field(_strokes(lifted.astype(np.uint8) * 255, cfg), screen.shape, cfg)
+    if float(blue[fy0 - py0:fy1 - py0, fx0 - px0:fx1 - px0].mean()) < TINT_SCENERY:
+        return np.zeros((h, w), np.uint8)  # not blue scenery
+    lifted = ((warmth.astype(np.int16) - ground.astype(np.int16) >= TINT_LIFT) & blue).astype(np.uint8) * 255
+    out = np.zeros((h, w), np.uint8)
+    out[py0:py1, px0:px1] = _strokes(lifted, cfg)
+    return _on_field(out, screen.shape, cfg)
 
 
 RIM_PX = 2  # px of a thick patch's edge kept as its rim
@@ -182,7 +207,9 @@ def _outermost(angles: np.ndarray, radii: np.ndarray, bins: int, band: tuple[flo
         result[side] = []
         for b in range(bins):
             lo = start + b * width
-            in_bin = np.nonzero(usable & (angles >= lo) & (angles < lo + width))[0]
+            hi = lo + width
+            in_upper = (angles <= end) if (b == bins - 1 and end == 180.0) else (angles < hi)
+            in_bin = np.nonzero(usable & (angles >= lo) & in_upper)[0]
             if len(in_bin):
                 result[side].append(int(in_bin[np.argmax(radii[in_bin])]))
     return result

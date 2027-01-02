@@ -630,3 +630,13 @@ def test_foreground_package_prefers_displays_and_caches_fallback(monkeypatch):
     assert dev2.foreground_package() == "com.supercell.clashofclans"
     assert dev2.foreground_package() == "com.supercell.clashofclans"
     assert calls == [("dumpsys", "window", "displays"), ("dumpsys", "window"), ("dumpsys", "window")]
+
+
+def test_touch_rotation_180_and_zero_step_pinch():
+    from farmbot import touch
+
+    ts = touch.TouchScreen("/dev/input/event1", max_x=1000, max_y=2000, rotation=2, slots=True)
+    assert touch._scaled(0, 0, (800, 600), ts) == (1000, 2000)
+    assert touch._scaled(799, 599, (800, 600), ts) == (0, 0)
+    frames, release = touch.pinch_events((400, 300), 200, 80, 0, (800, 600), ts)
+    assert frames and release

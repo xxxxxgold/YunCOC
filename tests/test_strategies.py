@@ -394,3 +394,14 @@ def test_war_strategies_bring_no_army_while_the_army_is_switched_off(monkeypatch
     assert not dragons.brings and strategies.bringing(attack) is None and strategies.army_in_use(attack) == []
     assert strategies.army_for(dragons, army.Have(WAR_UNITS, {"troop": 200, "spell": 6})) == []
     assert "Army recipe" in dragons.tip and barch.brings  # (the farming ones: as released)
+
+
+def test_matching_prefers_army_name_and_town_hall_and_applied_copies_army():
+    barch13 = strategies.named("TH13-15 Farming: Barch")
+    attack = strategies.applied(AttackConfig(army=[{"id": BARB, "count": 50}], army_name=barch13.name), barch13)
+    assert strategies.matching(attack) is barch13
+    unnamed = AttackConfig(**{**barch13.settings, "army_name": ""})
+    assert strategies.matching(unnamed, town_hall=14) is barch13
+    copied = strategies.applied(attack, barch13)
+    copied.army[0]["count"] = 99
+    assert attack.army[0]["count"] == 50

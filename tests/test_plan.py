@@ -928,3 +928,12 @@ def test_a_funnel_with_one_end_refused_counts_what_went(make_game, monkeypatch):
     counts = {card: 16}
     attack.open_funnel(game, cfg, ((600, 300), (900, 300)), [card], [], counts, iter([]), how="troops")
     assert len(battle.deployed) == 2 and counts[card] == 14
+
+
+def test_spaces_zero_count_corner_toward_and_empty_push_spot():
+    assert plan.spaces({"dragon": 0, "giant": 2}) == (0, 10)
+    assert plan.spaces({"dragon": None, "healer": 4}) == (20, 0)
+    edges = {"nw": [(100, 100)], "se": [(500, 500)]}
+    assert plan.focus_sides(edges, RED, ALL, "corner", toward=[(120, 120)]) is None
+    assert plan.push_spot({}, (400, 300), ["nw"], 0.4) == (400, 300)
+    assert plan.push_spot({}, None, ["nw"], 0.4) == (0, 0)

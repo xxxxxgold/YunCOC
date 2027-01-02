@@ -1560,7 +1560,8 @@ def read_army_and_base(game: Game, cfg: Config) -> BaseRead:
     def pictures(name: str) -> list[np.ndarray]:
         return [p for _, p in library.get(name)] if library.has(name) else []
 
-    cards = _bar_cards(game, cfg, refresh=False)
+    from farmbot.attackparts.bar import _bar_cards as _real_bar_cards
+    cards = _bar_cards(game, cfg, refresh=False) if _bar_cards is _real_bar_cards else _bar_cards(game, cfg)
     units = [c for c in cards if c.kind != "spell"]
     kind = (kind_told(game, screen, cards, {c: read_count(game, c, cfg) for c in units if c.kind == "troop"})
             or plan.army_kind(screen, units, pictures(T.AIR_CARDS), pictures(T.GROUND_CARDS), armybar.card_is))

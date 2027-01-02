@@ -7,6 +7,8 @@
 ## [未发布]
 
 ### 优化
+- **视觉内核、红线检测与兵栏识别提速**：
+  - `vision.py` 抽取 `_masked_scores_on_level()` 供 `_masked_coarse_hits()` 复用半分辨率 `_Level` 对象，避免回退 RGB 粗筛时调用 `_full_level(small.image)` 驱逐全屏唯一 17MB 缓存槽；`redline.py` 的 `tint_mask()` 改为裁剪战场并基于 9×9 中值下界提前剪枝，在非冰雪阵型上免除全屏 `medianBlur`；`roles.py` 的 `identify()` 改为每张卡单次裁图并按兵种/法术后缀分桶匹配（避免法术与 30+ 兵种模板互相干扰和冗余比对）。
 - **界面多语言、日志脱敏、帮手/夜世界视觉与桌面端高频交互全面提速**：
   - `guiparts/pictures.py` 缓存 `(画面标识, 裁切框)` 的相似度得分，消除输入模板变体名时每次按键卡顿约 283ms 的全图 `matchTemplate` 扫描；`guiparts/bindings.py` 的 `bind_toggles` 批量设值期间屏蔽单按钮信号并合并为单次回调（点击挂机时段预设由 24 次同步整页校验降为 1 次）；`guiparts/how_it_plays.py` 仅首次写入静态拟人习惯提示并按 `(总开关, 习惯集)` 短路跳过 44 个耗时表格格子的重复刷新；`playmodes.py` 为 `load()` 增加线程安全的 `(mtime_ns, size)` 缓存，`guiparts/history.py` 复用已打开农场窗口并按 `mtime` 缓存未打开农场的历史文件路径，`guiparts/browser.py` 合并单次 `instances.numbers()` 目录扫描（消除 Web 监控每 5 秒轮询的重复 TOML/JSON 读盘）。
   - `logshare.py` 新增 `make_scrubber()` 预编译整组敏感词/玩家名/实例名正则并在 `report()` 与 `trace_report.export_bundle()` 复用（消除逐行反复重编译与重排序造成的约 218ms 界面卡顿）；`builderparts/collecting.py` 将 `_close_window()` 的 `T.CLOSE` 检索收敛至右上象限（扫描像素缩减 75%）；`tasks/helpers.py` 在命中 `T.HELPER_AVAILABLE` 后将 `helper.face` 检索收敛至气泡紧邻区域（`125ms` → ~`3ms`）。
@@ -24,6 +26,12 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **视觉缓存并发、红线/战术边界、策略匹配、星战日志与底层触控/OCR 加固**：
+  - `vision.py` 为 `_Level._made()`/`_varies()` 增加实例锁防并发重复计算，新增 `_keep_made_pair()` 同时绑定模板与掩码弱引用修复掩码地址复用命中过期哨兵的隐患，修复 `TemplateLibrary.paths()` 丢失模板名内点号与灰度带掩码匹配通道不匹配崩溃。
+  - `redline.py` 先将细橙线掩码裁剪至战场再判定亮红回退（避免 HUD 橙色像素压制亮红检测），修复 `_on_field()` 负坐标切片回绕及 `_outermost()` 丢弃精确 `+180°` 边界点。
+  - `plan.py` 修复 `spaces()` 将显式 `0` 兵力误算为 `1`、`focus_sides(how="corner", toward=...)` 无相邻边时误降级为单边，以及 `push_spot()` 空前线除零；`roles.py` 过滤空模板子目录并合并旧目录与 `cards/units/` 同名多视图。
+  - `strategies.py` 优先按 `army_name` 与大本等级消解同设置策略歧义，并在 `applied()` 中深拷贝 `army` 列表；`starlog.py` 以 `utf-8-sig` 读表兼容含 BOM 的 CSV、补齐 `stars=None` 判空并免除升级后的重复读文件。
+  - `touch.py` 补齐 `rotation == 2`（180° 倒置屏）坐标映射与 `pinch_events(steps <= 0)` 除零防护；`winocr.py` 增加空图短路、`_failures` 并发锁、按 `WinDLL` 标识缓存 `combase` 及超时取消 `IAsyncInfo::Cancel`；`ocr.ps1` 与 `ocr_lines.ps1` 为 `$stream`/`$bitmap` 增加 `try/finally` 释放并跳过空词行。
 - **主控恢复/升级调度/排程边界与夜世界防崩全面加固**：
   - `botparts/recovery.py` 修复 `_mend_pinch()` 重开游戏后未先缩屏导致 `_centred()` 用未缩画面污染 `zoom_reference` 与 `_home_view` 的问题；`_centred()` 复用单次 `refresh()` 消除双倍截屏；`recover()` 改走 `use_device()` 并在切设备/重启时完整清理 `_pinch_reopens`、`pinch_pans` 与选中状态，且为 `_check_display()` 的 `stop_app()` 补齐 `DeviceError` 捕获。
   - `botparts/upgrades.py` 修复 `_slots_left()` 忽略 `buildings`/`heroes`/`town_hall` 开关导致已关闭品类卡死“全忙自动休眠/关机”的缺陷；`_village_recent()`、`_leave_until()` 与 `_rest_for_town_hall()` 改按 UTC 时间戳差值与保留时区计算（修复夏令时 ±1 小时偏差与带时区 `TypeError`）；`_wake_on()` 纳入当前村落模式校验、`_bb_slots_wanted()` 计入 B.O.B 英雄需求；`_upgrades()` 在休眠/满库暂停模式下直接跳过冗余存量读屏与点击，且全品类关闭时不再空开建造列表。

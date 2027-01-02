@@ -77,6 +77,7 @@ def focus_sides(edges: dict[str, list[Point]], origins: dict[str, str], sides: l
             pairs = [p for p in pairs if p[0] in usable and p[1] in usable]
             if pairs:
                 return list(max(pairs, key=lambda p: (facing[p[0]] + facing[p[1]], usable[p[0]] + usable[p[1]])))
+            return None
         return [max(usable, key=lambda s: (facing[s], usable[s]))]
     if how == "side":
         options = {(s,): n for s, n in usable.items()}
@@ -98,9 +99,18 @@ def push_spot(edges: dict[str, list[Point]], center: Point | None, sides: list[s
     """The spot ``depth`` of the way in from the middle of ``sides``' points
     towards the base's ``center`` (0: on the deploy line, 1: the centre)."""
     front = [p for s in sides for p in edges.get(s, [])]
-    every = [p for pts in edges.values() for p in pts]
+    if not front:
+        if center is not None:
+            return center
+        front = [p for pts in edges.values() for p in pts]
+        if not front:
+            return (0, 0)
     fx, fy = sum(x for x, _ in front) / len(front), sum(y for _, y in front) / len(front)
-    cx, cy = center or (sum(x for x, _ in every) / len(every), sum(y for _, y in every) / len(every))
+    if center is not None:
+        cx, cy = center
+    else:
+        every = [p for pts in edges.values() for p in pts]
+        cx, cy = sum(x for x, _ in every) / len(every), sum(y for _, y in every) / len(every)
     depth = min(max(depth, 0.0), 1.0)
     return round(fx + (cx - fx) * depth), round(fy + (cy - fy) * depth)
 
@@ -130,7 +140,7 @@ MOST_SPACE = 360  # of housing in the biggest army there is (352: farmbot/tasks/
 def spaces(army: dict[str, int | None]) -> tuple[int, int]:
     """The housing space of ``army`` (troops by name, with their counts) that
     flies and that walks, Healers left out. An unread count is taken for one."""
-    taken = {n: SPACE.get(n, 0) * (c or 1) for n, c in army.items() if n != "healer"}
+    taken = {n: SPACE.get(n, 0) * (1 if c is None else c) for n, c in army.items() if n != "healer"}
     air = sum(v for n, v in taken.items() if n in FLYERS)
     return air, sum(taken.values()) - air
 

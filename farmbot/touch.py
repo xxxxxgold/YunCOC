@@ -113,6 +113,8 @@ def _scaled(x: float, y: float, size: tuple[int, int], touch: TouchScreen) -> tu
     x, y = min(max(x, 0), w - 1), min(max(y, 0), h - 1)
     if touch.rotation == 1:  # the screen's x runs down the touchscreen, its y right to left
         return round((h - 1 - y) * touch.max_x / max(h - 1, 1)), round(x * touch.max_y / max(w - 1, 1))
+    if touch.rotation == 2:
+        return round((w - 1 - x) * touch.max_x / max(w - 1, 1)), round((h - 1 - y) * touch.max_y / max(h - 1, 1))
     if touch.rotation == 3:
         return round(y * touch.max_x / max(h - 1, 1)), round((w - 1 - x) * touch.max_y / max(w - 1, 1))
     return round(x * touch.max_x / max(w - 1, 1)), round(y * touch.max_y / max(h - 1, 1))
@@ -194,6 +196,7 @@ def pinch_events(center: tuple[int, int], start: int, end: int, steps: int, size
     one-finger drag, which pans instead). Returns the frames, each one
     fixed-size block, and the release that lifts both fingers."""
     event = _packer(touch)
+    steps = max(int(steps), 1)
     w, h = size
     cx, cy = center
     frames = bytearray()

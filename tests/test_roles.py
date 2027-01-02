@@ -730,3 +730,21 @@ def test_cast_due_updates_sibling_later_spells_sharing_a_moved_card(monkeypatch)
     assert game.later_spells == [s2, s3]
     assert s2.card is moved and s2.page == 2
     assert s3.card is moved and s3.page == 2
+
+
+def test_empty_unit_dir_skipped_older_merged_and_kind_filtered(tmp_path):
+    from farmbot.vision import TemplateLibrary
+
+    (tmp_path / "cards" / "units" / "empty_unit").mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "cards" / "bat_spell.png"), _pattern(1))
+    cv2.imwrite(str(tmp_path / "cards" / "units" / "bat_spell.png"), _pattern(2))
+    lib = TemplateLibrary(tmp_path)
+    assert roles.names(lib) == ["bat_spell"]
+    assert len(roles.pictures(lib)["bat_spell"]) == 2
+
+    screen, cards = _bar([_pattern(3), _pattern(4)], ["troop", "spell"])
+    troop_art = armybar.card_art(screen, cards[0])
+    spell_art = armybar.card_art(screen, cards[1])
+    # Identical spell picture must not steal margin from a troop card (and vice versa).
+    known = {"giant": [troop_art], "fake_spell": [troop_art], "rage_spell": [spell_art], "fake_troop": [spell_art]}
+    assert roles.identify(screen, cards, known) == {cards[0]: "giant", cards[1]: "rage_spell"}

@@ -245,3 +245,23 @@ def test_a_real_ice_base_is_found_all_round(make_game):
     edges, center = attack.deploy_edges(game, Config())
     assert center is not None
     assert all(game.deploy_origins[s] == "red line" for s in edges)
+
+
+def test_hud_orange_strokes_do_not_block_bright_red_fallback_and_angle_180():
+    screen = base_screen()
+    # Draw faint orange diagonal strokes inside the troop bar (outside battlefield).
+    for y in range(790, 910, 6):
+        cv2.line(screen, (100, y), (400, y + 60), (20, 120, 230), 2)
+    cfg = RedLineConfig()
+    line = redline.detect(screen, cfg)
+    assert line is not None and all(len(line.sides[s]) >= cfg.min_side_points for s in ("nw", "ne", "sw", "se"))
+
+    # Exact +180 deg point (dy=0, dx<0) must not be dropped by _outermost.
+    angles = np.array([180.0, -45.0])
+    radii = np.array([100.0, 100.0])
+    out = redline._outermost(angles, radii, 4, (0.0, np.inf))
+    assert 0 in out["sw"]
+
+    # Out-of-bounds negative battlefield returns empty mask safely without negative slice wrap.
+    oob = RedLineConfig(battlefield=[-50, -50, 20, 20])
+    assert not redline.tint_mask(ice_screen(), oob).any()

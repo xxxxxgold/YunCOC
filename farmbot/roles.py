@@ -108,7 +108,7 @@ def names(library: TemplateLibrary) -> list[str]:
     """Every unit there's a picture of."""
     folder = library.root / UNIT_DIR
     found = {p.stem if p.suffix == ".png" else p.name for p in folder.iterdir()
-             if p.suffix == ".png" or p.is_dir()} if folder.is_dir() else set()
+             if p.suffix == ".png" or (p.is_dir() and library.has(f"{UNIT_DIR}/{p.name}"))} if folder.is_dir() else set()
     found |= {name for name, path in OLDER.items() if library.has(path)}
     return sorted(found)
 
@@ -117,19 +117,27 @@ def pictures(library: TemplateLibrary) -> dict[str, list[np.ndarray]]:
     """Each unit's pictures, by name."""
     out = {}
     for name in names(library):
-        path = OLDER.get(name, f"{UNIT_DIR}/{name}")
-        if not library.has(path):
-            path = f"{UNIT_DIR}/{name}"
-        out[name] = [picture for _, picture in library.get(path)]
+        pics: list[np.ndarray] = []
+        old = OLDER.get(name)
+        if old and library.has(old):
+            pics.extend(picture for _, picture in library.get(old))
+        unit_path = f"{UNIT_DIR}/{name}"
+        if library.has(unit_path):
+            pics.extend(picture for _, picture in library.get(unit_path))
+        if pics:
+            out[name] = pics
     return out
+
+
+def _area_likeness(area: np.ndarray, picture: np.ndarray) -> float:
+    if area.shape[0] < picture.shape[0] or area.shape[1] < picture.shape[1]:
+        return 0.0
+    return float(cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED).max())
 
 
 def likeness(screen: np.ndarray, card: Card, picture: np.ndarray) -> float:
     """How much ``card``'s picture looks like ``picture`` (0 to 1)."""
-    area = armybar.card_art(screen, card, armybar.ART_SLACK)
-    if area.shape[0] < picture.shape[0] or area.shape[1] < picture.shape[1]:
-        return 0.0
-    return float(cv2.matchTemplate(area, picture, cv2.TM_CCOEFF_NORMED).max())
+    return _area_likeness(armybar.card_art(screen, card, armybar.ART_SLACK), picture)
 
 
 def identify(screen: np.ndarray, cards: list[Card], known: dict[str, list[np.ndarray]]) -> dict[Card, str]:
@@ -137,11 +145,19 @@ def identify(screen: np.ndarray, cards: list[Card], known: dict[str, list[np.nda
     unit each is: the best-matching unit, if it matches well (``FLOOR``)
     and better than any other unit by ``MARGIN``. All from ``screen``."""
     found: dict[Card, str] = {}
+    all_items = [(name, pics) for name, pics in known.items() if pics]
+    if not all_items:
+        return found
+    by_kind = {
+        "spell": [(name, pics) for name, pics in all_items if name.endswith("_spell")],
+        "troop": [(name, pics) for name, pics in all_items if not name.endswith("_spell")],
+    }
     for card in cards:
-        if card.kind not in ("troop", "spell") or not known:
+        if card.kind not in ("troop", "spell"):
             continue
-        scores = sorted(((max(likeness(screen, card, p) for p in pics), name) for name, pics in known.items()
-                         if pics), reverse=True)
+        candidates = by_kind[card.kind] or all_items
+        area = armybar.card_art(screen, card, armybar.ART_SLACK)
+        scores = sorted(((max(_area_likeness(area, p) for p in pics), name) for name, pics in candidates), reverse=True)
         if not scores:
             continue
         best, name = scores[0]

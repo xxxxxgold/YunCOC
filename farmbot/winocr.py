@@ -30,6 +30,7 @@ Line = tuple[int, int, int, int, str]  # x, y, w, h, text
 _QUERY, _RELEASE = 0, 2  # every object's own
 _BGRA8, _PREMULTIPLIED = 87, 0  # BitmapPixelFormat, BitmapAlphaMode: what the scripts' decoder gives
 _DONE, _RUNNING = 1, 0  # AsyncStatus
+_ASYNC_CANCEL = 9  # IAsyncInfo::Cancel
 _ASYNC_INFO = "00000036-0000-0000-C000-000000000046"
 _FACTORIES = {
     "Windows.Media.Ocr.OcrEngine": "5BFFA85A-3384-3540-9940-699120D428A8",
@@ -39,6 +40,8 @@ _FACTORIES = {
 
 _GIVE_UP = 3  # failures in a row: the scripts from then on
 _failures = 0
+_failures_lock = threading.Lock()
+_combase_cache: tuple[object, object] | None = None
 
 
 class _Box(ctypes.Structure):
@@ -74,14 +77,25 @@ def _start(runtime) -> None:
             on.append(cookie)
 
 
+def _combase():
+    global _combase_cache
+    loader = ctypes.WinDLL
+    with _started[0]:
+        if _combase_cache is not None and _combase_cache[0] is loader:
+            return _combase_cache[1]
+        runtime = loader("combase")
+        runtime.WindowsGetStringRawBuffer.restype = ctypes.c_void_p
+        runtime.WindowsGetStringRawBuffer.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        runtime.WindowsDeleteString.argtypes = [ctypes.c_void_p]
+        _combase_cache = (loader, runtime)
+        return runtime
+
+
 class _Read:
     """One reading: everything Windows hands over during it is let go of at its end."""
 
     def __init__(self) -> None:
-        self.runtime = ctypes.WinDLL("combase")
-        self.runtime.WindowsGetStringRawBuffer.restype = ctypes.c_void_p
-        self.runtime.WindowsGetStringRawBuffer.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        self.runtime.WindowsDeleteString.argtypes = [ctypes.c_void_p]
+        self.runtime = _combase()
         self.held: list[ctypes.c_void_p] = []
 
     def __enter__(self) -> _Read:
@@ -135,6 +149,10 @@ class _Read:
         info = self.get(operation, _QUERY, _guid(_ASYNC_INFO))
         while (status := self.number(info, 7)) == _RUNNING:
             if time.monotonic() > deadline:
+                try:
+                    _call(info, _ASYNC_CANCEL)
+                except OSError:
+                    pass
                 raise OSError("Windows' OCR: took too long")
             time.sleep(0.002)
         if status != _DONE:
@@ -187,8 +205,11 @@ def look(picture: np.ndarray, timeout: float = 30.0) -> tuple[str, list[Line]] |
     """All the text in ``picture``, and its lines, each with where it is
     (px); or None if it couldn't be asked from here."""
     global _failures
-    if _failures >= _GIVE_UP or sys.platform != "win32":
-        return None
+    if picture is None or picture.size == 0:
+        return "", []
+    with _failures_lock:
+        if _failures >= _GIVE_UP or sys.platform != "win32":
+            return None
     out: list = []
 
     def run() -> None:
@@ -202,8 +223,10 @@ def look(picture: np.ndarray, timeout: float = 30.0) -> tuple[str, list[Line]] |
     worker.start()
     worker.join(timeout + 5)
     if out and not isinstance(out[0], Exception):
-        _failures = 0
+        with _failures_lock:
+            _failures = 0
         return out[0]
-    _failures += 1
+    with _failures_lock:
+        _failures += 1
     log.info("Reading text through PowerShell: %s", out[0] if out else "no answer")
     return None

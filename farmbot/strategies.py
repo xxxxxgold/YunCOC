@@ -165,15 +165,26 @@ def for_level(town_hall: int | None, kind: str) -> Strategy | None:
     return next((s for s in STRATEGIES if s.kind == kind and town_hall in s.levels), None)
 
 
-def matching(attack: AttackConfig) -> Strategy | None:
+def matching(attack: AttackConfig, town_hall: int | None = None) -> Strategy | None:
     """The strategy whose settings ``attack`` holds just as they are, or None."""
-    return next((s for s in STRATEGIES if all(getattr(attack, k) == v for k, v in s.settings.items())), None)
+    matches = [s for s in STRATEGIES if all(getattr(attack, k) == v for k, v in s.settings.items())]
+    if not matches:
+        return None
+    chosen = named(attack.army_name) if attack.army_name else None
+    if chosen in matches:
+        return chosen
+    if town_hall is not None:
+        for s in matches:
+            if town_hall in s.levels:
+                return s
+    return matches[0]
 
 
 def applied(attack: AttackConfig, strategy: Strategy) -> AttackConfig:
     """``attack`` with ``strategy``'s settings over it (a copy)."""
-    attack = replace(attack, sides=list(attack.sides), deploy_lines={k: list(v) for k, v in
-                                                                         attack.deploy_lines.items()})
+    attack = replace(attack, sides=list(attack.sides),
+                     deploy_lines={k: list(v) for k, v in attack.deploy_lines.items()},
+                     army=[dict(e) for e in attack.army])
     _merge(attack, dict(strategy.settings), "attack.")
     return attack
 

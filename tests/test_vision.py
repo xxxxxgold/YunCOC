@@ -405,3 +405,58 @@ def test_halved_odd_region_dimensions_have_no_phase_drift():
     # Odd height (441) and odd width (599) must not shift 2x2 downsampling phase near the bottom-right.
     hits = V.match_template(screen, btn, threshold=0.85, region=Rect(0, 440, 599, 441))
     assert len(hits) == 1 and (hits[0].x, hits[0].y) == (130, 820)
+
+
+def test_template_paths_preserves_dots_and_grayscale_mask_matches(tmp_path):
+    import cv2
+    import numpy as np
+    from farmbot import vision as V
+
+    (tmp_path / "icons").mkdir()
+    img = np.full((20, 20, 3), 120, dtype=np.uint8)
+    assert cv2.imwrite(str(tmp_path / "icons" / "v1.2.png"), img)
+    lib = V.TemplateLibrary(tmp_path)
+    assert lib.has("icons/v1.2") and lib.paths("icons/v1.2") == [tmp_path / "icons" / "v1.2.png"]
+
+    rng = np.random.default_rng(29)
+    gray_screen = rng.integers(0, 255, (120, 140), dtype=np.uint8)
+    gray_tpl = rng.integers(0, 255, (20, 24), dtype=np.uint8)
+    mask = np.zeros((20, 24), dtype=np.uint8)
+    mask[3:17, 4:20] = 255
+    gray_screen[40:60, 50:74][mask > 0] = gray_tpl[mask > 0]
+    hits = V.match_template(gray_screen, gray_tpl, 0.95, mask=mask)
+    assert len(hits) == 1 and (hits[0].x, hits[0].y) == (62, 50)
+
+
+def test_masked_prep_replaces_stale_sentinel_and_coarse_preserves_full_level():
+    import weakref
+    import numpy as np
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(31)
+    ys, xs = np.mgrid[0:48, 0:48]
+    tpl = np.stack([
+        np.clip(80 + 120 * np.sin(xs / 6.0), 0, 255),
+        np.clip(110 + 100 * np.cos(ys / 7.0), 0, 255),
+        np.clip(90 + 90 * np.sin((xs + ys) / 8.0), 0, 255),
+    ], axis=-1).astype(np.uint8)
+    mask = np.zeros((48, 48), dtype=np.uint8)
+    mask[6:42, 6:42] = 255
+    stale = np.zeros((48, 48), dtype=np.uint8)
+    key = (id(tpl), ("masked", id(mask), mask.shape))
+    with V._made_lock:
+        V._made[key] = (weakref.ref(tpl), (weakref.ref(stale), V._NON_BINARY_MASK))
+    prep = V._masked_prep(tpl, mask)
+    assert isinstance(prep, V._MaskedTemplate)
+    assert V._masked_prep(tpl, mask) is prep
+
+    screen = rng.integers(0, 255, (520, 620, 3), dtype=np.uint8)
+    full_before = V._full_level(screen)
+    # Low-contrast grayscale template forces spots is None -> half-res RGB _masked_scores_on_level.
+    low_grey = np.stack([
+        np.clip(128 + 30 * np.sin(xs / 4.0), 0, 255),
+        np.clip(128 - 10 * np.sin(xs / 4.0), 0, 255),
+        np.clip(128 - 20 * np.sin(xs / 4.0), 0, 255),
+    ], axis=-1).astype(np.uint8)
+    V._masked_coarse_hits(screen, low_grey, mask, 0.90)
+    assert V._full_level(screen) is full_before
