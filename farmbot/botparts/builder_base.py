@@ -105,7 +105,7 @@ class BuilderBaseMixin:
                 elif (builder.go_to_builder_base is builder._REAL_GO_TO_BUILDER_BASE
                       and builder._find_scaled is builder._REAL_FIND_SCALED
                       and getattr(self.game, "screen", None) is not None):
-                    boat = builder._find_scaled(self.game, T.BB_HOME_BOAT, refresh=False)
+                    boat = builder._find_scaled(self.game, builder.T.BB_HOME_BOAT, refresh=False)
                     if boat is not None and not builder._behind_battle(self.game, boat):
                         builder.memory(self.game).already_zoomed = True
                 if not builder.memory(self.game).already_zoomed:

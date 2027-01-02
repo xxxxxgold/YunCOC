@@ -186,3 +186,29 @@ def test_tuner_load_caches_and_returns_isolated_copies(tmp_path):
     s1["setups"].append({"id": 2})
     s2 = tuner.load(path)
     assert s2["setups"] == [{"id": 1}]
+
+
+def test_builder_cycle_peeks_home_boat_without_zoom_when_already_clear(monkeypatch):
+    import numpy as np
+    from farmbot.vision import Match
+
+    bot, game = _stub_bot()
+    bot.village = townhall.Village(town_hall=12)
+    bot._left_selected = False
+    game.screen = np.zeros((920, 1177, 3), np.uint8)
+    game.vision = SimpleNamespace(library=SimpleNamespace(get=lambda n: []))
+    game.has = lambda n: n == builder.T.BB_HOME_BOAT
+    game.find = lambda n, region=None: Match(n, 210, 687, 0.96, 40, 40) if n == builder.T.BB_HOME_BOAT else None
+    class _Sailed(Exception):
+        pass
+
+    game.tap = lambda x, y: None
+    game.wait_for = lambda *a, **k: (_ for _ in ()).throw(_Sailed())
+    centred = []
+    monkeypatch.setattr(screens, "settle", lambda g: screens.Screen.HOME)
+    monkeypatch.setattr(builder, "in_builder_base", lambda g: False)
+    monkeypatch.setattr(builder, "_behind_battle", lambda g, pt: False)
+    monkeypatch.setattr(bot, "_centred", lambda zoom=False: centred.append(zoom))
+    with pytest.raises(_Sailed):
+        bot.builder_cycle()
+    assert centred == []
