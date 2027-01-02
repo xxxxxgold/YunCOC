@@ -126,7 +126,13 @@ def _close_window(game: Game, look: bool = True) -> bool:
         return False
     if look or game.screen is None:
         game.refresh()
-    if not game.click(T.CLOSE):
+    reg = None
+    if game.screen is not None:
+        h, w = game.screen.shape[:2]
+        left = (w // 2) & ~1
+        reg = Rect(left, 0, w - left, h // 2)
+    clicked = game.click(T.CLOSE, region=reg) if reg is not None else game.click(T.CLOSE)
+    if not clicked:
         return False
     log.info("Closed a window over the builder base")
     game.wait(WINDOW_CLOSE_WAIT)
@@ -174,7 +180,10 @@ def _cart_tags(game: Game, screen: np.ndarray, area: tuple[int, int, int, int],
     inside = (lambda x, y: x0 <= x <= x1 and y0 <= y <= y1)
     tags = [] if full_only else [m.point for m in game.find_all(T.BB_COLLECT_ELIXIR, threshold=0.75, region=region)
                                  if inside(m.x, m.y)]
+    h, w = screen.shape[:2]
     rx, ry = max(region.x, 0), max(region.y, 0)
-    part = screen[ry:region.y + region.h, rx:region.x + region.w]
-    tags += [(x + rx, y + ry) for kind, x, y in full_tags(part) if kind == "elixir" and inside(x + rx, y + ry)]
+    x2, y2 = min(max(region.x + region.w, 0), w), min(max(region.y + region.h, 0), h)
+    if x2 > rx and y2 > ry:
+        part = screen[ry:y2, rx:x2]
+        tags += [(x + rx, y + ry) for kind, x, y in full_tags(part) if kind == "elixir" and inside(x + rx, y + ry)]
     return tags

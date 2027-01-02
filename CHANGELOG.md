@@ -7,6 +7,8 @@
 ## [未发布]
 
 ### 优化
+- **界面多语言、日志脱敏与帮手/夜世界局部视觉检索提速**：
+  - `logshare.py` 新增 `make_scrubber()` 预编译整组敏感词/玩家名/实例名正则并在 `report()` 与 `trace_report.export_bundle()` 复用（消除逐行反复重编译与重排序造成的约 218ms 界面卡顿）；`builderparts/collecting.py` 将 `_close_window()` 的 `T.CLOSE` 检索收敛至右上象限（扫描像素缩减 75%）；`tasks/helpers.py` 在命中 `T.HELPER_AVAILABLE` 后将 `helper.face` 检索收敛至气泡紧邻区域（`125ms` → ~`3ms`）。
 - **界面多语言与日志翻译热路径提速**：
   - `i18n.py` 为 `Catalog._tr()` 增加有界缓存（4096 项）并预编译分组/冒号正则，`use()` 与 `speak()` 改用单文件存在性/mtime 校验并复用临时目录缓存（消除语言切换时全量重读 90 份 JSON 造成的约 750ms 卡顿）。
   - `gui_lang.py` 缓存 Fluent 控件类型避免高频热路径重复动态导入，通过 `_set_if_changed()` 跳过无变化 Qt 属性写入重排，并将 `RoundMenu.addAction` 翻译钩子由 O(N²) 降为仅处理新增动作。
@@ -21,6 +23,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **快照跨字段恢复、夜世界切片防崩、奖励链接容错与切号列表脱敏**：
+  - `snapshots.py` 修复 `restored()` 按字段逐项校验导致跨字段约束组合（如 `bot.mode='auto'` 与 `bot.stop_when_full`、`*_min` 与 `*_max`）首项静默丢弃的问题（改为整批合并单次校验并在含真非法项时逐项隔离加二次重试）。
+  - `builderparts/collecting.py` 修复 `_cart_tags()` 未裁剪上界与负坐标导致视野移出后触发 OpenCV `cv2.error` 空图崩溃或负切片回绕扫全屏的问题。
+  - `rewards.py` 在 `fetch()` 中补充捕获 `http.client.HTTPException`（避免 `IncompleteRead` 等非 `OSError` 异常跳过镜像回退并击穿主循环），并将 `save_kept()` 改为临时文件原子替换消除与 GUI 读盘竞态。
+  - `logshare.py` 与 `trace.py` 将 `profiles.switch_list` 纳入 `_NAME_KEYS` 脱敏清单，防止多账号切换列表中的玩家名在缺陷报告和录制 `meta.json` 中明文泄漏。
 - **桌面端 GUI 生命周期、内存泄漏、线程安全与性能全面加固**：
   - `guiparts/settings_page.py` 为非模态 `VillageDialog`/`SuggestedDialog` 补齐关闭销毁（`WA_DeleteOnClose` + `deleteLater`）并先关旧窗防泄漏；`_do_fix("logs")` 改用真实日志目录并捕获 `OSError`；`_suggested_minimums()` 批量赋值合并为单次 `_changed()`（4× → 1×）。
   - `guiparts/dashboard.py` 将 `VILLAGE_DATA_OLD` 过期标志纳入 `_upgrades_shown` 缓存键，修复工人全空闲时 26 小时过期提示永不刷新的问题。

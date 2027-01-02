@@ -95,7 +95,7 @@ _OWN_TITLE = re.compile(r"(LDPlayer|Android Device|BlueStacks( App Player)?|MuMu
                         r"([ _-]?\d+)?|(Pie|Nougat|Rvc|Tiramisu)(64|32)?(_\d+)?", re.I)
 # Settings never shown, only whether they're set: they hold addresses or names.
 _SECRET_KEYS = re.compile(r"webhook|token|password|chat_id|secret|serial|adb_path|ollama", re.I)
-_NAME_KEYS = {"profiles.active", "profiles.default"}
+_NAME_KEYS = {"profiles.active", "profiles.default", "profiles.switch_list"}
 
 
 # The log's own lines that say a player's or an instance's name: every name
@@ -183,6 +183,49 @@ def _own_folder(root: Path | None) -> tuple[re.Pattern, str] | None:
     return re.compile(pattern), Path(root).name
 
 
+def make_scrubber(names: Iterable[str] = (), words: Iterable[str] | None = None,
+                  titles: Iterable[str] = (), root: Path | None = None):
+    """Compile a reusable personal-detail scrubber for multi-line reports or traces."""
+    own = _own_folder(root)
+    word_list = sorted({w for w in (private_words() if words is None else words) if w}, key=len, reverse=True)
+    word_re = (re.compile(r"(?i)(?<![\w])(?:" + "|".join(re.escape(w) for w in word_list) + r")(?![\w])")
+               if word_list else None)
+    clean_names = sorted({n.strip() for n in names}, key=len, reverse=True)
+    names_ci = [n for n in clean_names if len(n) >= 4 and not _ACCOUNT.fullmatch(n)]
+    names_cs = [n for n in clean_names if 2 <= len(n) < 4 and not _ACCOUNT.fullmatch(n)]
+    name_ci_re = (re.compile(r"(?i)(?<![\w])(?:" + "|".join(re.escape(n) for n in names_ci) + r")(?![\w])")
+                  if names_ci else None)
+    name_cs_re = (re.compile(r"(?<![\w])(?:" + "|".join(re.escape(n) for n in names_cs) + r")(?![\w])")
+                  if names_cs else None)
+    clean_titles = sorted({t.strip() for t in titles}, key=len, reverse=True)
+    titles_ci = [t for t in clean_titles if len(t) >= 4 and not _OWN_TITLE.fullmatch(t)]
+    titles_cs = [t for t in clean_titles if 2 <= len(t) < 4 and not _OWN_TITLE.fullmatch(t)]
+    title_ci_re = (re.compile(r"(?i)(?<![\w])(?:" + "|".join(re.escape(t) for t in titles_ci) + r")(?![\w])")
+                   if titles_ci else None)
+    title_cs_re = (re.compile(r"(?<![\w])(?:" + "|".join(re.escape(t) for t in titles_cs) + r")(?![\w])")
+                   if titles_cs else None)
+
+    def _run(text: str) -> str:
+        if own is not None:
+            text = own[0].sub(lambda _: own[1], text)
+        for pattern, put in _RULES:
+            text = pattern.sub(put, text)
+        text = _IP.sub(_ip, text)
+        if word_re is not None:
+            text = word_re.sub(USER, text)
+        if name_ci_re is not None:
+            text = name_ci_re.sub(PLAYER, text)
+        if name_cs_re is not None:
+            text = name_cs_re.sub(PLAYER, text)
+        if title_ci_re is not None:
+            text = title_ci_re.sub(INSTANCE, text)
+        if title_cs_re is not None:
+            text = title_cs_re.sub(INSTANCE, text)
+        return text
+
+    return _run
+
+
 def scrub(text: str, names: Iterable[str] = (), words: Iterable[str] | None = None,
           titles: Iterable[str] = (), root: Path | None = None) -> str:
     """``text`` without personal details. ``names``: the accounts' player
@@ -191,26 +234,7 @@ def scrub(text: str, names: Iterable[str] = (), words: Iterable[str] | None = No
     (see :func:`instance_titles`); ``root``: COCFARM's folder (its own
     when not given), its paths shown from it on: "COCFARM\\screens\\x.png",
     not where it is (the Desktop, a user's folder)."""
-    own = _own_folder(root)
-    if own is not None:
-        text = own[0].sub(lambda _: own[1], text)
-    for pattern, put in _RULES:
-        text = pattern.sub(put, text)
-    text = _IP.sub(_ip, text)
-    for word in (private_words() if words is None else words):
-        text = re.sub(rf"(?i)(?<![\w]){re.escape(word)}(?![\w])", USER, text)
-    # Player names: as written, and (4+ letters) in any case: a case variant
-    # of a name is still the name. Shorter ones stay exact (a name like "THE"
-    # mustn't take out every "the"). Longest first (so "Ann 2" goes before "Ann").
-    for name in sorted({n.strip() for n in names}, key=len, reverse=True):
-        if len(name) >= 2 and not _ACCOUNT.fullmatch(name):
-            text = re.sub(rf"(?<![\w]){re.escape(name)}(?![\w])", PLAYER, text,
-                          flags=re.IGNORECASE if len(name) >= 4 else 0)
-    for title in sorted({t.strip() for t in titles}, key=len, reverse=True):
-        if len(title) >= 2 and not _OWN_TITLE.fullmatch(title):
-            text = re.sub(rf"(?<![\w]){re.escape(title)}(?![\w])", INSTANCE, text,
-                          flags=re.IGNORECASE if len(title) >= 4 else 0)
-    return text
+    return make_scrubber(names=names, words=words, titles=titles, root=root)(text)
 
 
 def instance_titles() -> list[str]:
@@ -303,7 +327,10 @@ def settings_section(config: Config) -> list[str]:
         if _SECRET_KEYS.search(key):
             shown = SECRET if value else '""'
         elif path in _NAME_KEYS:
-            shown = PLAYER if value else '""'
+            if isinstance(value, (list, tuple)):
+                shown = str([PLAYER] * len(value))
+            else:
+                shown = PLAYER if value else '""'
         else:
             shown = repr(value) if isinstance(value, str) else str(value)
         changed.append(f"- {path} = {shown}")
@@ -435,7 +462,8 @@ def report(names: Iterable[str] = (), files: list[Path] | None = None, lines: li
 
         crashed = crash_section(files[0].parent / diag.CRASH_FILE) if files else []
         sections += ["", *crashed] if crashed else []
-    above = [scrub(line, names, words, titles) for line in sections]
+    scrubber = make_scrubber(names, words, titles)
+    above = [scrubber(line) for line in sections]
     total = 0
     head = f"COCFARM {__version__} report (personal details removed by COCFARM)"
     fence = "```"
@@ -445,7 +473,7 @@ def report(names: Iterable[str] = (), files: list[Path] | None = None, lines: li
     for chunk in chunks:  # newest day first; within it, from the end
         total += len(chunk)
         for line in reversed(chunk):
-            clean = scrub(line, names, words, titles)
+            clean = scrubber(line)
             if len(clean) + 1 > room:
                 room = 0
                 break

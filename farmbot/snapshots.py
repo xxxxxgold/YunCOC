@@ -141,35 +141,79 @@ def load(file: Path, profile: str, now: float | None = None) -> list[Snapshot]:
 def restored(config: Config, snap: Snapshot) -> tuple[Config, list[str]]:
     """``config`` with the snapshot's settings put back (a copy), and the
     settings it couldn't put back: gone, of another kind, or a value no
-    longer allowed since an update. Each is checked on its own, so the rest
-    still go back; nothing else changes."""
+    longer allowed since an update. Interdependent settings are validated
+    together first so cross-field pairs (e.g. ``bot.mode`` + ``stop_when_full``,
+    or ``*_min`` + ``*_max``) restore cleanly; if the batch fails, each is
+    checked on its own with a retry pass for cross-field pairs."""
     from farmbot.sharing import _as, _checked
 
     new = copy.deepcopy(config)
-    skipped = []
+    skipped: list[str] = []
+    hints_cache: dict[type, dict] = {}
+    parsed: list[tuple[str, str, str, object]] = []
+
+    def _apply_one(target_cfg: Config, section: str, key: str, path: str, value) -> None:
+        current = getattr(getattr(target_cfg, section), key)
+        if is_dataclass(current):
+            if not isinstance(value, dict):
+                raise ValueError(f"{path} isn't a table")
+            put = copy.deepcopy(current)
+            _merge(put, _checked(current, value, f"{path}."), f"{path}.")
+        else:
+            hints = hints_cache[type(getattr(target_cfg, section))]
+            put = _as(hints[key], copy.deepcopy(value), path)
+        setattr(getattr(target_cfg, section), key, put)
+
+    batch = copy.deepcopy(new)
     for path, value in snap.values.items():
         section, _, key = path.partition(".")
         target = getattr(new, section, None)
-        hints = typing.get_type_hints(type(target)) if is_dataclass(target) else {}
+        if is_dataclass(target):
+            t_cls = type(target)
+            if t_cls not in hints_cache:
+                hints_cache[t_cls] = typing.get_type_hints(t_cls)
+            hints = hints_cache[t_cls]
+        else:
+            hints = {}
         if pc_only(path) or key not in hints:
             log.info("Restore: %s skipped (not a setting now)", path)
             skipped.append(path)
             continue
+        try:
+            _apply_one(batch, section, key, path, value)
+        except (ValueError, TypeError) as exc:
+            log.info("Restore: %s skipped (%s)", path, exc)
+            skipped.append(path)
+            continue
+        parsed.append((path, section, key, value))
+    if not parsed:
+        return new, skipped
+    try:
+        _two_spell_choices(batch.attack)
+        batch.validate()
+        return batch, skipped
+    except (ValueError, TypeError):
+        pass
+    # Batch validation failed: isolate bad fields while retrying cross-field pairs after the rest apply.
+    deferred: list[tuple[str, str, str, object, Exception]] = []
+    for path, section, key, value in parsed:
         trial = copy.deepcopy(new)
         try:
-            current = getattr(target, key)
-            if is_dataclass(current):
-                if not isinstance(value, dict):
-                    raise ValueError(f"{path} isn't a table")
-                put = copy.deepcopy(current)
-                _merge(put, _checked(current, value, f"{path}."), f"{path}.")
-            else:
-                put = _as(hints[key], copy.deepcopy(value), path)
-            setattr(getattr(trial, section), key, put)
+            _apply_one(trial, section, key, path, value)
             _two_spell_choices(trial.attack)
             trial.validate()
         except (ValueError, TypeError) as exc:
-            log.info("Restore: %s skipped (%s)", path, exc)
+            deferred.append((path, section, key, value, exc))
+            continue
+        new = trial
+    for path, section, key, value, first_exc in deferred:
+        trial = copy.deepcopy(new)
+        try:
+            _apply_one(trial, section, key, path, value)
+            _two_spell_choices(trial.attack)
+            trial.validate()
+        except (ValueError, TypeError):
+            log.info("Restore: %s skipped (%s)", path, first_exc)
             skipped.append(path)
             continue
         new = trial

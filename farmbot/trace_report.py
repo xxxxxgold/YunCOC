@@ -352,10 +352,11 @@ def export_bundle(
 
     library = TemplateLibrary(str(templates)) if (redact and templates and Path(templates).is_dir()) else None
 
+    scrubber = (logshare.make_scrubber(names=scrub_names, words=scrub_words, titles=scrub_titles)
+                if redact else None)
+
     def _scrub_str(content: str) -> str:
-        if not redact:
-            return content
-        return logshare.scrub(content, names=scrub_names, words=scrub_words, titles=scrub_titles)
+        return scrubber(content) if scrubber is not None else content
 
     def _scrub_obj(obj: Any) -> Any:
         if isinstance(obj, str):

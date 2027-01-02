@@ -199,3 +199,23 @@ def test_names_the_log_says_are_taken_out_even_when_cocfarm_no_longer_knows_them
         assert name not in text, name
     assert "Copying LDPlayer-1 to a new instance, <instance>" in text  # (the emulator's own name stays)
     assert "Searching for <player>'s base, <player>, <player>, <player>" in text
+
+
+def test_switch_list_redacted_in_settings_and_trace_diff_and_compiled_scrubber():
+    from farmbot import trace
+    from farmbot.config import Config
+
+    cfg = Config()
+    cfg.profiles.active = "MainAcc"
+    cfg.profiles.switch_list = ["SecretAlt1", "SecretAlt2"]
+    sec = "\n".join(logshare.settings_section(cfg))
+    assert "SecretAlt1" not in sec and "SecretAlt2" not in sec and "MainAcc" not in sec
+    diff = trace._config_diff(cfg)
+    assert diff["profiles.switch_list"] == [logshare.PLAYER, logshare.PLAYER]
+    assert diff["profiles.active"] == logshare.PLAYER
+
+    scrubber = logshare.make_scrubber(names=["Ann 2", "Ann", "SecretAlt1"], words=["myuser"], titles=["MyFarm"])
+    sample = "myuser played Ann 2, Ann, secretalt1 on MyFarm"
+    assert scrubber(sample) == logshare.scrub(sample, names=["Ann 2", "Ann", "SecretAlt1"],
+                                              words=["myuser"], titles=["MyFarm"])
+    assert "SecretAlt1" not in scrubber(sample) and "Ann" not in scrubber(sample) and "MyFarm" not in scrubber(sample)

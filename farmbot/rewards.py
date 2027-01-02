@@ -7,8 +7,10 @@ Whatever the file says, only Supercell's own links are kept: see :func:`safe`.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -107,7 +109,7 @@ def fetch(get: Callable[[str], bytes] | None = None) -> list[Reward]:
     for base in BASES:
         try:
             return parse((get or _get)(base + PATH))
-        except (OSError, RewardsError):  # (URLError, HTTPError and timeouts are OSErrors)
+        except (OSError, http.client.HTTPException, RewardsError):
             continue
     raise RewardsError("Couldn't get the reward links. Check your internet connection.")
 
@@ -170,9 +172,13 @@ def load_kept(path: Path) -> dict[str, dict]:
 
 def save_kept(path: Path, kept: dict[str, dict]) -> None:
     newest = sorted(kept.items(), key=lambda kv: str(kv[1].get("at")))[-MOST_KEPT:]
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        path.write_text(json.dumps(dict(newest), indent=1), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp.write_text(json.dumps(dict(newest), indent=1), encoding="utf-8")
+        os.replace(temp, path)
     except OSError as exc:
+        temp.unlink(missing_ok=True)
         log.info("Couldn't keep which reward links are claimed: %s", exc)
 
 

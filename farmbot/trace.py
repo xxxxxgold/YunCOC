@@ -216,7 +216,10 @@ def _config_diff(config: Config) -> dict[str, Any]:
         if logshare._SECRET_KEYS.search(key):
             diff[path] = logshare.SECRET if value else ""
         elif path in logshare._NAME_KEYS:
-            diff[path] = logshare.PLAYER if value else ""
+            if isinstance(value, (list, tuple)):
+                diff[path] = [logshare.PLAYER] * len(value)
+            else:
+                diff[path] = logshare.PLAYER if value else ""
         else:
             diff[path] = value
     return diff

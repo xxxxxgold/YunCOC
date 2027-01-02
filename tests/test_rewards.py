@@ -223,3 +223,22 @@ def test_every_reward_has_a_picture(window):
     for keys in [[name] for name in names] + [["gold", "gem", "study_soup", "potion", "elixir"], ["gold", "gem"]]:
         picture = icons.rewards_icon(keys, 44).pixmap(44, 44).toImage()
         assert any(picture.pixelColor(x, y).alpha() for x in range(0, 44, 4) for y in range(0, 44, 4)), keys
+
+
+def test_fetch_falls_back_on_http_exception_and_save_kept_is_atomic(tmp_path):
+    import http.client
+
+    calls = []
+
+    def flaky(url: str) -> bytes:
+        calls.append(url)
+        if len(calls) == 1:
+            raise http.client.IncompleteRead(b"part")
+        return body(item())
+
+    found = rewards.fetch(get=flaky)
+    assert len(calls) == 2 and len(found) == 1
+    out = tmp_path / "sub" / "rewards.json"
+    rewards.save_kept(out, {"abc": {"ended": rewards.CLAIMED, "at": "2027-01-01T00:00:00", "tries": 1}})
+    assert rewards.load_kept(out)["abc"]["ended"] == rewards.CLAIMED
+    assert not list(out.parent.glob("*.tmp"))

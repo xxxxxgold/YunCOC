@@ -143,3 +143,28 @@ def test_every_setting_restores_its_own_value():
                 values[path] = snapshots._plain(getattr(getattr(cfg, section.name), key.name))
     back, skipped = restored(cfg, Snapshot(0, "x", values))
     assert skipped == [] and changes(cfg, back) == []
+
+
+def test_restoring_interdependent_cross_field_settings_succeeds():
+    cur = Config()
+    cur.bot.mode = "home"
+    cur.bot.stop_when_full = []
+    cur.schedule.break_every_min = 5
+    cur.schedule.break_every_max = 10
+
+    want = Snapshot(0, "auto", {
+        "bot.mode": "auto",
+        "bot.stop_when_full": ["gold", "elixir"],
+        "schedule.break_every_min": 20,
+        "schedule.break_every_max": 30,
+    })
+    back, skipped = restored(cur, want)
+    assert skipped == []
+    assert back.bot.mode == "auto" and back.bot.stop_when_full == ["gold", "elixir"]
+    assert (back.schedule.break_every_min, back.schedule.break_every_max) == (20, 30)
+
+    # Even alongside a genuinely invalid key, the fallback retry still restores the valid cross-field pair.
+    mixed = Snapshot(0, "mixed", {**want.values, "attack.spells": "invalid_mode"})
+    back2, skipped2 = restored(cur, mixed)
+    assert skipped2 == ["attack.spells"]
+    assert back2.bot.mode == "auto" and (back2.schedule.break_every_min, back2.schedule.break_every_max) == (20, 30)

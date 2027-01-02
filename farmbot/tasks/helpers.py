@@ -61,7 +61,17 @@ def idle_bubble(game: Game, helper: Helper = APPRENTICE) -> Match | None:
     words = game.find_all(T.HELPER_AVAILABLE)
     if not words:
         return None
-    faces = game.find_all(helper.face)
+    face_reg: Rect | None = None
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        sw, sh = size
+        x1 = max(0, min(w.x for w in words) + FACE_RIGHT[0] - 80) & ~1
+        y1 = max(0, min(w.y for w in words) - FACE_ROW - 80) & ~1
+        x2 = min(sw, max(w.x for w in words) + FACE_RIGHT[1] + 80)
+        y2 = min(sh, max(w.y for w in words) + FACE_ROW + 80)
+        if x2 > x1 and y2 > y1:
+            face_reg = Rect(x1, y1, x2 - x1, y2 - y1)
+    faces = game.find_all(helper.face, region=face_reg) if face_reg is not None else game.find_all(helper.face)
     for word in words:
         for face in faces:
             if FACE_RIGHT[0] <= face.x - word.x <= FACE_RIGHT[1] and abs(face.y - word.y) <= FACE_ROW:

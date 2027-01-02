@@ -30,3 +30,45 @@ def test_a_part_reads_no_name_replaced_on_the_builder_module(path):
 
 def test_every_name_replaced_is_still_on_the_builder_module():
     assert not [name for name in REPLACED if not hasattr(builder, name)]
+
+
+def test_cart_tags_clamps_offscreen_bounds_and_close_window_and_helpers_scope_regions():
+    from types import SimpleNamespace
+    import numpy as np
+
+    from farmbot.builderparts import collecting
+    from farmbot.geometry import Rect
+    from farmbot.tasks import helpers
+
+    screen = np.zeros((920, 1177, 3), dtype=np.uint8)
+    # Paint red inside screen to confirm negative y2 does not wrap around via Python slice indexing.
+    screen[100:800, 700:900] = (0, 0, 255)
+    stub = SimpleNamespace(find_all=lambda *a, **kw: [])
+    assert collecting._cart_tags(stub, screen, (770, -120, 850, -40), full_only=True) == []
+    assert collecting._cart_tags(stub, screen, (770, -132, 850, -52), full_only=True) == []
+    assert collecting._cart_tags(stub, screen, (1250, 100, 1320, 180), full_only=True) == []
+
+    seen_regions = []
+    close_game = SimpleNamespace(
+        screen=screen,
+        has=lambda name: True,
+        refresh=lambda: screen,
+        wait=lambda s: None,
+        click=lambda name, region=None: seen_regions.append(region) or True,
+    )
+    assert collecting._close_window(close_game, look=False) is True
+    assert len(seen_regions) == 1 and isinstance(seen_regions[0], Rect)
+    assert seen_regions[0].x >= 1177 // 2 - 2 and seen_regions[0].y == 0 and seen_regions[0].h <= 920 // 2
+
+    helper_regions = []
+
+    def fake_find_all(name, region=None):
+        if name == helpers.T.HELPER_AVAILABLE:
+            return [SimpleNamespace(x=200, y=300)]
+        helper_regions.append(region)
+        return [SimpleNamespace(x=270, y=302)]
+
+    helper_game = SimpleNamespace(size=(1177, 920), find_all=fake_find_all)
+    assert helpers.idle_bubble(helper_game, helpers.APPRENTICE) is not None
+    assert len(helper_regions) == 1 and isinstance(helper_regions[0], Rect)
+    assert helper_regions[0].w < 300 and helper_regions[0].h < 250
