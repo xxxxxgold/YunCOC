@@ -133,35 +133,40 @@ def read(game: Game) -> Look:
     """The army window as it shows now (nothing is tapped; a row with more cards than fit is swiped along)."""
     for tries in range(READ_TRIES):
         try:
-            screen, _, labels, _ = army._layout(game)
+            screen, lines, labels, bands, raw_glyphs = army._layout_with_glyphs(game)
             break
-        except (army.ArmyReadError, cv2.error, ArithmeticError, LookupError, ValueError) as exc:
+        except (army.ArmyReadError, FileNotFoundError, cv2.error, ArithmeticError, LookupError, ValueError) as exc:
             log.info("The army window can't be read (%s)", exc)
             if tries < READ_TRIES - 1:
                 game.wait(READ_GAP)
     else:
         return Look()
-    found = _glyphs(screen, game)
+    found = _parse_glyphs(raw_glyphs)
     asleep = bool(game.has(T.SUPER_ACTIVATE) and game.find(T.SUPER_ACTIVATE))
-    castle = holds(screen, game.find(T.CASTLE_ROW), found)
+    castle_icon = game.find(T.CASTLE_ROW) if game.has(T.CASTLE_ROW) else None
+    castle = holds(screen, castle_icon, found)
     # (A label counts only as its digits read: the OCR alone takes one for another now and then.)
     rows = {row: (n, room) for row, (rect, n, room) in labels.items()
             if 0 <= n <= room and room and any((n, room) == said and _overlap(rect, at) for at, said in found)}
     if "hero" in rows and len(army._hero_columns(screen, labels["troop"][0])) != rows["hero"][0]:
         del rows["hero"]
     try:
-        held = tuple((e["id"], e["count"]) for e in army.read_army(game, heroes=False)[0])
-    except (army.ArmyReadError, cv2.error, ArithmeticError, LookupError, ValueError) as exc:
+        held = tuple((e["id"], e["count"]) for e in army.read_army(
+            game, heroes=False, layout=(screen, lines, labels, bands))[0])
+    except (army.ArmyReadError, FileNotFoundError, cv2.error, ArithmeticError, LookupError, ValueError) as exc:
         log.info("The army's units can't be read (%s)", exc)
         held = None
     return Look(rows, held, asleep, castle)
 
 
+def _parse_glyphs(raw: list[tuple[Rect, str]]) -> list[tuple[Rect, tuple[int, int]]]:
+    said = ((rect, army.LABEL.match(re.sub(r"\s+", "", text))) for rect, text in raw)
+    return [(rect, (int(m.group(1)), int(m.group(2)))) for rect, m in said if m]
+
+
 def _glyphs(screen: np.ndarray, game: Game) -> list[tuple[Rect, tuple[int, int]]]:
     """Every "n/m" on ``screen``, read from its digits."""
-    said = ((rect, army.LABEL.match(re.sub(r"\s+", "", text)))
-            for rect, text in army._glyph_labels(screen, getattr(game, "vision", None)))
-    return [(rect, (int(m.group(1)), int(m.group(2)))) for rect, m in said if m]
+    return _parse_glyphs(army._glyph_labels(screen, getattr(game, "vision", None)))
 
 
 def _overlap(a: Rect, b: Rect) -> bool:

@@ -860,10 +860,9 @@ def _hero(game: Game, column: Rect, troop: Rect, pictures) -> int | None:
 # ---------------------------------------------------------------------------
 
 
-def _layout(game: Game) -> tuple[np.ndarray, list[tuple[Rect, str]], dict[str, tuple[Rect, int, int]], dict[str, Rect]]:
-    """My Army as it shows now: the screen, the OCR's lines, each row's
-    label (its rect, n and room; the heroes' too, as "hero", when read)
-    and where each row's cards are."""
+def _layout_with_glyphs(game: Game) -> tuple[np.ndarray, list[tuple[Rect, str]], dict[str, tuple[Rect, int, int]],
+                                             dict[str, Rect], list[tuple[Rect, str]]]:
+    """My Army as it shows now, including the raw glyph labels so callers don't scan them twice."""
     from farmbot import wordbuttons
 
     screen = game.refresh()
@@ -877,7 +876,15 @@ def _layout(game: Game) -> tuple[np.ndarray, list[tuple[Rect, str]], dict[str, t
     read = _label_lines(_with_glyph_labels(lines, screen, vision, glyphs), screen.shape[0])
     read = _glyph_counts(read, screen, vision, glyphs)
     labels = {row: (rect, room) for row, (rect, _, room) in read.items() if row != "hero"}
-    return screen, lines, read, _bands(labels, screen.shape[1])
+    return screen, lines, read, _bands(labels, screen.shape[1]), glyphs
+
+
+def _layout(game: Game) -> tuple[np.ndarray, list[tuple[Rect, str]], dict[str, tuple[Rect, int, int]], dict[str, Rect]]:
+    """My Army as it shows now: the screen, the OCR's lines, each row's
+    label (its rect, n and room; the heroes' too, as "hero", when read)
+    and where each row's cards are."""
+    screen, lines, read, bands, _ = _layout_with_glyphs(game)
+    return screen, lines, read, bands
 
 
 def library_root(game: Game | None) -> Path:
@@ -890,16 +897,19 @@ def _library_pictures(game: Game):
     return _pictures(str(library_root(game)))
 
 
-def read_army(game: Game, heroes: bool = True) -> tuple[list[Entry], dict[str, int]]:
+def read_army(game: Game, heroes: bool = True,
+              layout: tuple[np.ndarray, list[tuple[Rect, str]], dict[str, tuple[Rect, int, int]], dict[str, Rect]] | None = None
+              ) -> tuple[list[Entry], dict[str, int]]:
     """The army on My Army (the army window open on it, with no picker or
     Select Hero window open: an open one dims the rest of the window, and
     the heroes' taps would close it rather than open theirs): its troops,
     spells and siege machines with their counts, then its heroes (one
     each; left out with ``heroes=False``, which taps nothing), and each
     row's room. Raises ArmyReadError naming what couldn't be read."""
-    if game.find(T.CASTLE_ROW) is None:  # (the Clan Castle's row, under the army: what clan._open_army waits for)
+    has = getattr(game, "has", None)
+    if (has is not None and not has(T.CASTLE_ROW)) or game.find(T.CASTLE_ROW) is None:  # (the Clan Castle's row, under the army: what clan._open_army waits for)
         raise ArmyReadError("the army window isn't open")
-    screen, lines, read, bands = _layout(game)
+    screen, lines, read, bands = layout if layout is not None else _layout(game)
     vision = getattr(game, "vision", None)
     space = {row: room for row, (_, _, room) in read.items() if row != "hero"}
     pictures = _library_pictures(game)

@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 
 BOOST_PRICE = 25_000  # dark elixir to boost a super troop for 3 days (events can make it less)
 MAX_BOOSTS = 2  # super troops boosted at a time
-NEEDED = (T.SUPER_ACTIVATE, T.SUPER_BOOST_TITLE, T.SUPER_BOOST_DARK, T.CLOSE)
+NEEDED = (T.SUPER_ACTIVATE, T.SUPER_BOOST_TITLE, T.SUPER_BOOST_DARK, T.CLOSE, T.GEM)
 
 # Timings, in seconds.
 BOOST_TIMEOUT = 3  # for the Boost window to open
@@ -34,7 +34,8 @@ def activate_super_troops(game: Game, dark: int | None) -> int:
         return 0
     done = 0
     for _ in range(MAX_BOOSTS):
-        game.refresh()
+        if done > 0 or game.screen is None:
+            game.refresh()
         activate = game.find(T.SUPER_ACTIVATE)
         if activate is None:
             break
@@ -81,7 +82,8 @@ def _close(game: Game) -> None:
     leaving the army screen."""
     for _ in range(2):
         game.refresh()
-        if game.find(T.SUPER_BOOST_TITLE) is None and not asks_for_gems(game, game.screen.shape[0] - 80):
+        if game.find(T.SUPER_BOOST_TITLE) is None and not (
+                game.has(T.GEM) and asks_for_gems(game, game.screen.shape[0] - 80)):
             return
         close = game.find_all(T.CLOSE)
         if not close:

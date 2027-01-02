@@ -48,7 +48,8 @@ COPY_POLL = 0.5  # between looks at the clipboard
 
 
 @contextlib.contextmanager
-def _one_at_a_time(path: str | None = None, wait: float = LOCK_WAIT) -> Iterator[bool]:
+def _one_at_a_time(path: str | None = None, wait: float = LOCK_WAIT,
+                   sleep: Callable[[float], None] = time.sleep) -> Iterator[bool]:
     """Farms playing side by side share the PC's clipboard: one export at a
     time. Yields False if another farm's took too long."""
     path = path or os.path.join(tempfile.gettempdir(), "cocfarm-clipboard.lock")
@@ -67,7 +68,7 @@ def _one_at_a_time(path: str | None = None, wait: float = LOCK_WAIT) -> Iterator
                 log.debug("Clipboard lock %s: couldn't check or clear it: %s", path, exc)
             if time.monotonic() >= end:
                 break
-            time.sleep(LOCK_POLL)
+            sleep(LOCK_POLL)
     try:
         yield fd is not None
     finally:
@@ -86,21 +87,33 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
                  lock: str | None = None) -> str | None:
     """The village export (the game's JSON), or None if it couldn't be had.
     Leaves the village as it found it, with the windows closed."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     clipboard = clipboard or default_clipboard()
     if not can_copy(game, clipboard):
         return None
-    with _one_at_a_time(lock) as mine:
+    wait_fn = (lambda s: game.wait(s, exact=True)) if hasattr(game, "wait") else time.sleep
+    with _one_at_a_time(lock, sleep=wait_fn) as mine:
         if not mine:
             log.info("Village data: another farm is reading its own; next round")
             return None
         before = clipboard.text()
         text = None
+        aborted = False
         try:
             text = _copy(game, clipboard, now)
+        except (Stopped, GameNotInFront, DeviceError):
+            aborted = True
+            raise
         finally:
-            close_all_windows(game)
-            if before is not None and clipboard.text() != before:
-                clipboard.set_text(before)  # what was copied on the PC, back
+            try:
+                if before is not None and clipboard.text() != before:
+                    clipboard.set_text(before)  # what was copied on the PC, back
+            finally:
+                stop = getattr(game, "stop_event", None)
+                if not aborted and not (stop is not None and stop.is_set()):
+                    close_all_windows(game)
         return text
 
 
@@ -135,8 +148,10 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
     game.wait(LIST_REST)
     game.refresh()
     row = game.find(T.DATA_EXPORT) or row
-    width = game.size[0] - row.x
-    copy = game.find(T.EXPORT_COPY, region=Rect(row.x, max(row.y - row.h, 0), width, 2 * row.h))
+    x0 = max(row.x, 0) & ~1
+    y0 = max(row.y - row.h, 0) & ~1
+    width = max(0, game.size[0] - x0)
+    copy = game.find(T.EXPORT_COPY, region=Rect(x0, y0, width, 2 * row.h + (row.y - row.h - y0)))
     if copy is None:
         log.info("Village data: no Copy button in the Data Export row")
         return None

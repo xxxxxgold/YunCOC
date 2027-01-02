@@ -1071,9 +1071,10 @@ class Game:
                 return match
             self.wait(interval, exact=True)  # a poll: see wait()
 
-    def click_when_visible(self, name: str, timeout: float, threshold: float | None = None, leftmost: bool = False) -> bool:
+    def click_when_visible(self, name: str, timeout: float, threshold: float | None = None, leftmost: bool = False,
+                           region: Rect | None = None) -> bool:
         """Waits up to ``timeout`` for the picture ``name``, then taps it. True
         if it was tapped."""
-        if not self.wait_for(name, timeout, threshold=threshold):
+        if not self.wait_for(name, timeout, threshold=threshold, region=region):
             return False
-        return self.click(name, threshold, leftmost=leftmost)
+        return self.click(name, threshold, region=region, leftmost=leftmost)

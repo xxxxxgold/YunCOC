@@ -162,8 +162,19 @@ def parse(text: str | None) -> Village | None:
         data = json.loads(text)
     except ValueError:
         return None
+    return _parse_data(data)
+
+
+def _parse_data(data: object) -> Village | None:
     if not isinstance(data, dict) or not isinstance(data.get("buildings"), list):
         return None
+    try:
+        return _parse_dict(data)
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_dict(data: dict) -> Village | None:
     buildings = _buildings(data)
     hall = buildings.get(TOWN_HALL, (0, 0))[0]
     if hall < 1:
@@ -314,7 +325,7 @@ def _read_kept(path: str | Path | None) -> tuple[dict, Village] | None:
         return None
     if not isinstance(kept, dict):
         return None
-    village = parse(json.dumps(kept.get("export")))
+    village = _parse_data(kept.get("export"))
     return None if village is None else (kept, village)
 
 

@@ -109,3 +109,34 @@ def test_a_cooldown_that_never_ends_gives_up(monkeypatch):
     with pytest.raises(builder.BuilderError, match="cooldown"):
         builder._find_now(game)
     assert game.now <= builder.COOLDOWN_MAX + builder.COOLDOWN_LOOK
+
+
+def test_game_click_when_visible_forwards_region(make_game):
+    from conftest import blank_screen, draw_button
+    from farmbot.geometry import Rect
+
+    def screen(_):
+        s = blank_screen()
+        draw_button(s, "buttons/okay", 900, 500)
+        return s
+
+    game, dev = make_game(screen)
+    assert not game.click_when_visible(T.OKAY, timeout=0.1, region=Rect(0, 0, 200, 200))
+    assert game.click_when_visible(T.OKAY, timeout=0.1, region=Rect(800, 440, 240, 200))
+    assert len(dev.taps) == 1
+
+
+def test_auto_mode_does_not_loop_to_paused_builder_base(make_game):
+    from datetime import timedelta
+    from conftest import blank_screen
+    from farmbot.bot import Bot
+    from farmbot.config import Config
+
+    game, _ = make_game(lambda d: blank_screen())
+    cfg = Config()
+    cfg.bot.mode = "auto"
+    cfg.bot.keep_on_when_full = False
+    bot = Bot(game, cfg)
+    bot._extra_paused["builder"] = bot._now() + timedelta(hours=2)
+    bot._stop_storage_full(["gold", "elixir"])
+    assert bot.auto_village is None and bot.storage_full is True

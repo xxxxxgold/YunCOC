@@ -1263,7 +1263,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         stops. False: no attack this round."""
         cfg = self.config
         self._no_battle()
-        if cfg.bot.mode == "auto" and "builder_base" not in self.locked() and not self._no_boat:
+        if (cfg.bot.mode == "auto" and "builder_base" not in self.locked()
+                and not self._no_boat and not self._extra_off("builder")):
             self._village_full("home")  # on to the builder base (both full: kept on, resting at home)
             return False
         if self._switch_when_full():

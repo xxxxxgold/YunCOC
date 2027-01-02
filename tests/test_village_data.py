@@ -244,6 +244,28 @@ def test_copies_the_export_and_puts_the_clipboard_back(tmp_path):
     assert not (tmp_path / "lock").exists()
 
 
+def test_townhall_parse_handles_malformed_numbers_and_export_restores_clipboard_on_stop(tmp_path, monkeypatch):
+    import pytest
+    from farmbot.game import Stopped
+
+    assert townhall.parse('{"buildings": [{"data": 1000001, "lvl": "bad"}]}') is None
+    assert townhall.parse('{"buildings": [{"data": 1000001, "lvl": 14, "cnt": "oops"}]}') is None
+
+    clip = FakeClipboard("user clipboard")
+    game = FakeGame(clip, copies=_export(th=10))
+    closed = []
+    monkeypatch.setattr(export, "close_all_windows", lambda g: closed.append(1))
+
+    def copy_then_stop(g, c, now):
+        c.set_text(_export(th=10))
+        raise Stopped()
+
+    monkeypatch.setattr(export, "_copy", copy_then_stop)
+    with pytest.raises(Stopped):
+        export.copy_village(game, clip, lock=str(tmp_path / "lock"))
+    assert clip.value == "user clipboard" and closed == [] and not (tmp_path / "lock").exists()
+
+
 def test_an_old_export_on_the_clipboard_is_not_taken(tmp_path):
     clip = FakeClipboard(_export(th=5, stamp=1_000))  # one copied long ago
     game = FakeGame(clip, copies=_export(th=5, stamp=1_000))

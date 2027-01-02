@@ -226,6 +226,24 @@ def test_troops_that_came_end_the_wait(make_game, monkeypatch):
     assert farm.visit(30)  # (used in the first attack: the second doesn't wait)
 
 
+def test_ready_read_handles_missing_castle_row_and_runs_layout_once(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    from farmbot.tasks import army as army_mod
+
+    screen = np.zeros((920, 1177, 3), dtype=np.uint8)
+    layout_calls = []
+
+    def fake_layout_with_glyphs(g):
+        layout_calls.append(1)
+        return screen, [], {}, {}, []
+
+    monkeypatch.setattr(army_mod, "_layout_with_glyphs", fake_layout_with_glyphs)
+    game = SimpleNamespace(has=lambda name: False, find=lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError(a[0])))
+    look = ready.read(game)
+    assert look.castle is None and look.units is None and len(layout_calls) == 1
+
+
 def _stops(cfg):
     cfg.bot.max_attacks = 10
 

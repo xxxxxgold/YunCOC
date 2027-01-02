@@ -79,11 +79,17 @@ def read(game: Game) -> Stars | None:
         return None
     w, h = game.size
     if game.has(T.STAR_BONUS_DONE):
-        left, top = max(battle.x + BUTTON[0], 0), max(battle.y + BUTTON[1], 0)
-        if game.find(T.STAR_BONUS_DONE, region=Rect(left, top, BUTTON[2], BUTTON[3])) is not None:
+        raw_l, raw_t = max(battle.x + BUTTON[0], 0), max(battle.y + BUTTON[1], 0)
+        left, top = raw_l & ~1, raw_t & ~1
+        bw, bh = min(BUTTON[2] + (raw_l - left), max(0, w - left)), min(BUTTON[3] + (raw_t - top), max(0, h - top))
+        if bw > 0 and bh > 0 and game.find(T.STAR_BONUS_DONE, region=Rect(left, top, bw, bh)) is not None:
             return Stars(STARS, STARS)  # the day's bonus received
-    left, top = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
-    area = Rect(left, top, min(AREA[2], w - left), min(AREA[3], h - top))
+    raw_l, raw_t = max(battle.x + AREA[0], 0), max(battle.y + AREA[1], 0)
+    left, top = raw_l & ~1, raw_t & ~1
+    aw, ah = min(AREA[2] + (raw_l - left), max(0, w - left)), min(AREA[3] + (raw_t - top), max(0, h - top))
+    if aw <= 0 or ah <= 0:
+        return None
+    area = Rect(left, top, aw, ah)
     found = sorted(game.find_all(T.STAR_BONUS, region=area), key=lambda m: -m.score)
     stars = []
     for m in found:

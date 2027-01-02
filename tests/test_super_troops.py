@@ -80,3 +80,19 @@ def test_no_super_troop_to_activate_no_taps(real_vision):
     game = Game(device, real_vision, sleep=clock.sleep, clock=clock)
     assert super_troops.activate_super_troops(game, 82_251) == 0
     assert device.taps == []
+
+
+def test_missing_gem_template_skips_super_troop_boost_without_closing_army():
+    from types import SimpleNamespace
+    from farmbot.game import T
+
+    taps = []
+    have = set(super_troops.NEEDED) - {T.GEM}
+    game = SimpleNamespace(
+        has=lambda name: name in have,
+        screen=None,
+        refresh=lambda: (_ for _ in ()).throw(AssertionError("should not refresh without T.GEM")),
+        tap_match=lambda m: taps.append(m),
+    )
+    assert super_troops.activate_super_troops(game, 82_251) == 0
+    assert taps == []

@@ -17,6 +17,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **真机回归、自动模式防死循环与任务/数据层加固**：
+  - `game.click_when_visible()` 补齐 `region` 参数透传（修复 `builder._find_now()` 真机 `TypeError`）；`bot._stop_storage_full()` 补齐 `not self._extra_off("builder")`（修复 `auto` 模式下夜世界暂停 2 小时期间每 60 秒向夜世界空转切换的死循环）。
+  - `super_troops.py` 将 `T.GEM` 纳入 `NEEDED` 并加固 `_close()` 防止缺失宝石模板时误点关闭军队确认页，且首轮复用现成截屏避免冗余 `refresh()`。
+  - `ready.py` 与 `army.py` 补齐缺失 `T.CASTLE_ROW` 的 `FileNotFoundError` 防护，并让 `ready.read()` 复用意一次 `_layout_with_glyphs()`（由 2 次截屏 + 2 次 OCR + 3 次字形扫描压缩为各 1 次，战前读兵提速 >50%）。
+  - `export.py` 改为优先恢复用户电脑剪贴板再按未中止状态关闭窗口，锁等待改为走 `game.wait()` 避免点停止后卡死 60 秒，并偶数对齐复制按钮区域；`townhall.py` 消除 `_read_kept()` 二次 JSON 序列化/反序列化并兜底剪贴板畸形数字字段防崩溃；`starbonus.py` 偶数对齐并裁剪搜索区域防越界。
 - **三大模拟器启停、进程轮询与多开管理加固**：
   - `bluestacks.py` 为 `players()`、`no_unowned_players()` 与 `_player_closed()` 引入 Win32 `CreateToolhelp32Snapshot` 进程快照快路径（实测 `19ms` vs PowerShell `1361ms`，提速约 `70×` 且免频繁拉起 PowerShell）；`_save_conf()` 改为线程隔离临时文件原子替换，`settings_to_change`/`_not_kept` 合并单次读盘，`open_device()` 轮询按 `mtime` 增量重读配置，并补齐 `find_install()` / `_windows_tool()` 的 `OSError` 捕获。
   - `ldplayer.py`、`mumu.py` 与 `bluestacks.py` 统一修复 `launch_emulator=False` 时因自动改配置/清端口先关机再误报「未运行」无法重启的问题；`ldplayer.quit_instance()` 改为真正等待 `_quit()` 停机（消除重启与多开配额交接抢跑）；`ldplayer.py` 为 64 位句柄窗口枚举与关闭补齐私有 `WinDLL("user32")` 完整 `argtypes`/`restype` 并修复 `clear_port()` 自定义目录同为 0 版本误判；`mumu.set_up()` 复用最后一次配置读取消除警告格式化期间多达 13 次重复拉起 `MuMuManager.exe` 及末尾多余等待，并补齐 `parse_info()` `TypeError` 与 `_wait_stopped()` `OSError` 保护。
