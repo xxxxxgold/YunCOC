@@ -127,7 +127,7 @@ class DashboardMixin:
         layout.addLayout(self.upgrades_body)
         self._upgrades_shown: tuple | None = None
         self.upgrades_timer = QTimer(self)
-        self.upgrades_timer.timeout.connect(self._show_upgrades)
+        self.upgrades_timer.timeout.connect(lambda: self._show_upgrades() if self.isVisible() else None)
         self.upgrades_timer.start(60_000)  # (the times left)
         card.hide()
         return card
@@ -243,7 +243,12 @@ class DashboardMixin:
         now = datetime.now().timestamp()
         groups = tracker.groups(village, now, idle=True)
         progress = bob.progress(village)
-        when = datetime.fromtimestamp(village.timestamp) if village and village.timestamp else None
+        when = None
+        if village and village.timestamp:
+            try:
+                when = datetime.fromtimestamp(village.timestamp)
+            except (OSError, OverflowError, ValueError):
+                when = None
         old = when is not None and now - village.timestamp > self.VILLAGE_DATA_OLD
         shown = (tuple(groups), progress, village.timestamp if village else None, old)
         if shown == self._upgrades_shown:
@@ -251,8 +256,9 @@ class DashboardMixin:
         self._upgrades_shown = shown
         while self.upgrades_body.count():
             item = self.upgrades_body.takeAt(0)
-            if item.widget() is not None:
-                item.widget().deleteLater()
+            if (widget := item.widget()) is not None:
+                widget.hide()
+                widget.deleteLater()
         if groups:
             grid_box = QWidget()
             grid = QGridLayout(grid_box)

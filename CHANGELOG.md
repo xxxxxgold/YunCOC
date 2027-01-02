@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **配兵弹窗筛选与缓存、学习卡片及隐藏窗口定时刷新提速**：
+  - `guiparts/dialogs.py` 为 `ArmyBuilderDialog` 的 `_load_unit_icon()` 引入单次目录索引与 `QPixmapCache` 52×52 缩放图缓存，创建 `_UnitTile` 时直接挂载父容器免去首次 reparent 重排，并在 `_apply_filter()` 去除每键 79 次冗余 `setParent(wrap)`、跳过未变化分组并用 `setUpdatesEnabled(False/True)` 批量重排（连续 3 次可见搜索筛选由 `383.7ms` 降至 `5.9ms`，提速约 `65×`；二次打开节省约 `460ms`）；`DevicesDialog._tick()` 按 `(has_pin, locked)` 去重标题/按钮刷新。
+  - `guiparts/home_village.py` 的 `_show_learned()` 改用去重后的 `card.setContent()` 跳过无变化重排，`_show_battle_end()` 缓存 `fold.said` 消除每次按键重复调用 `HeaderSettingCard.setContent()`；`guiparts/dashboard.py` 与 `guiparts/home_village.py` 对 `upgrades_timer` 和 `busy_timer` 仅在窗口/标签页可见时触发（消除隐藏多开窗口的 60 秒后台控件重建）；`guiparts/army_list.py` 避免延迟建页阶段重复调用 `_show_army()`。
 - **真机录制驱动的零动作重复截屏大幅削减（升级、筛选、帮手、捐兵与夜世界返航）**：
   - `buildlistparts/counters.py` 与 `tasks/{build_list,upgrade,helpers}.py` 为 `free_builders()`、`open_tab()`、`assign_helper()`、`_open_list()` 与 `_list_open()` 补齐 `refresh: bool = True` 复用开关（配合 `_REAL_*` 桩函数守卫），消除读取资源后连续查工人/开列表、`_set_filter()` 跨 3 组静态筛选按钮连截 4 帧及 `_put_helpers_to_work()` 连续空查帮手的冗余 ADB 截屏。
   - `tasks/clan.py` 在 `_scroll_chat()` 与 `_chat_to_newest()` 落定后标记 `fresh_chat = True` 跳过 `_chat_shown()` 的二次截屏，并在 `_close_chat(refresh=False)` 优先复用当前帧上的关窗按钮；`tasks/builder.py` 的 `go_to_home_village()` 仅在真实执行过拖动/回主岛找船时等待 `GLIDE_SETTLE` 并二次寻船（免除未拖动时的 ~1.1 秒空等与重复截屏）。
@@ -77,6 +80,12 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端向导理由错配、小数百分比/非法时间戳崩溃、弹窗事件过滤器泄漏与中文搜兵修复**：
+  - `guiparts/dialogs.py` 修复 `SetupAssistantDialog._show_changes()` 将未排序的 `other_changes` 与按 `SECTION_TITLES` 排序后的 `review_rows()` 错位 `zip` 导致修改理由张冠李戴的问题；在 `BelowTitleBar.done()` 移除挂在主窗体上的 `eventFilter` 并为 `DevicesDialog`/`ArmyDialog` 补齐 `WA_DeleteOnClose` 与关闭释放（彻底消除关闭弹窗后的控件/位图/事件过滤器泄漏）；为 `HistoryDialog` 增加限高滚动区防止多条历史快照撑出屏幕；修复 `ArmyBuilderDialog._apply_filter()` 仅匹配英文键导致中文环境下搜索兵种名（如“飞龙”）无结果的问题，并将 `_UnitTile.set_count()` 改为动态 `tint(..., ACCENT)` 适配深/浅主题切换；`DevicesDialog._tick()` 删行前先 `hide()` 消除单帧重影。
+  - `guiparts/controls.py` 修复 `share()`/`_show_shares()` 遇小数百分比字符串（如 `"12.5"`）抛出 `ValueError` 崩溃，以及 `_holds()` 将数值字符串 `"0"` 与纯空白串判为真导致 `search.lower_after = 0` 时未禁用 `search.lower_by` 的缺陷。
+  - `guiparts/dashboard.py` 为 `_show_upgrades()` 的 `datetime.fromtimestamp(village.timestamp)` 增加越界时间戳异常保护（防止 Windows 下毫秒/负数时间戳抛 `OSError` 阻断界面刷新），移除旧卡片前先 `hide()` 消除单帧重影。
+  - `guiparts/home_village.py`、`guiparts/wars_raids.py` 与 `guiparts/form_state.py` 为 `bot.obstacles_every_hours` 与部落援军 `FoldCard` 补齐自动换行红字错误标签、`self.fold_cards` 错误红点定位与自动展开，解决非法折叠设置锁死“开始”却无可见错误提示的问题；将 `busy_timer` 挂载至 `ups` 防建页回滚泄漏定时器，并将 `_show_advice()` 拆出 `_render_advice()` 绑定 `tint()` 使其随主题切换实时重绘文字色。
+  - `guiparts/cards.py`、`guiparts/checks.py`、`guiparts/settings_page.py` 与 `zh_log_rules/system.py` 修复 `FitCard._fit()` 嵌套于 `MoreCard` 内缩放裁切、`FoldCard._picture()` 空 `cuts` 索引越界、`fix_card` 显隐未触发 `_refit_soon()` 留白/裁切、`update_card` “新版本变化”按钮未纳入 `Card.controls`、`_test_notify()` 异常卡死“正在发送…”、通知提示色残留及连机成功后残留上次失败 `ToolTip` 的问题。
 - **桌面端历史/滑屏/主题/骨架屏边界崩溃、配置校验与原子保存、账号折叠、语言缓存与调参规则修复**：
   - `history_view.py` 修复 `Veil` 在隐藏父控件下构造后延迟显示触发 `drawPixmap(..., None)` `TypeError`、`LootBars.index_at()` 在零宽度除零、`mouseMoveEvent()` 提示越界、`paintEvent()` 空 `names` 越界、`AttackRows.paint()` 未先 `save()` 污染画笔及 `fit_column()` 缺失表头空指针。
   - `slide.py` 修复空 `cuts` 索引崩溃、无效底色判断与 `page=None`/已销毁 Qt 控件上的 `step()`/`_move_thumb()`/`paintEvent()` 悬空调用；`look.py` 为 `Tone.of()` 增加 CSS `rgba(r,g,b,a)` 解析（修复 `SUBTLE`/`LINE` 返回无效 `QColor`）并保护 `_in_panel(None)`；`skeleton.py` 保护 `body is None`、按窗口实宽扩展遮罩并在 `_gone()` 移除事件过滤器与还原遮罩。

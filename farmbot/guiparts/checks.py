@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QLabel
 from farmbot import diag
 from farmbot.form import validate
 from farmbot.friendly import explain
+from farmbot.guiparts.cards import _refit_soon
 from farmbot.guiparts.looks import tint, to_pixmap
 from farmbot.look import BAD, GOOD, MUTED, WARN
 
@@ -41,11 +42,17 @@ class ChecksMixin:
         notifier = Notifier(self.config.notify)
         if not notifier.configured:
             self.notify_result.setText("Set up Discord, Telegram or Windows notifications first.")
+            tint(self.notify_result, BAD)
             return
         self.notify_result.setText("Sending…")
+        tint(self.notify_result, MUTED)
 
         def work() -> None:
-            ok = notifier.test()
+            try:
+                ok = notifier.test()
+            except Exception as exc:  # noqa: BLE001 (never leave "Sending…" stuck forever)
+                log.warning("Couldn't send test message: %s", diag.failure(exc))
+                ok = {}
             self.events.put(("notify", ok))
 
         self._spawn(work)
@@ -60,6 +67,7 @@ class ChecksMixin:
             tint(self.notify_result, BAD)
             return
         self.notify_result.setText("Asking Telegram…")
+        tint(self.notify_result, MUTED)
 
         def work() -> None:
             from farmbot.notify import telegram_chat
@@ -171,6 +179,7 @@ class ChecksMixin:
         self.device_result.setText("Connecting… (opening the emulator can take a minute)")
         tint(self.device_result, MUTED)
         self.fix_card.hide()
+        _refit_soon(self.fix_card)
         self.test_button.setEnabled(False)
         name = self._emulator_name()
         for label in (self.game_installed, self.game_logged_in):
@@ -234,6 +243,7 @@ class ChecksMixin:
     def _show_device(self, ok: bool, message: str) -> None:
         if ok:
             self.device_result.setText(message)
+            self.device_result.setToolTip("")
             tint(self.device_result, GOOD)
             self._onboarding_check()
             return
@@ -252,6 +262,7 @@ class ChecksMixin:
         self.fix_action = action
         self.fix_button.setText(button)
         self.fix_card.show()
+        _refit_soon(self.fix_card)
 
     def _show_game(self, installed: bool | None, logged_in: bool | None, why: str = "") -> None:
         def show(label: QLabel, state: bool | None, yes: str, no: str, pending: str) -> None:
@@ -276,5 +287,6 @@ class ChecksMixin:
             self.test_button.setEnabled(True)
         if installed and logged_in:
             self.fix_card.hide()
+            _refit_soon(self.fix_card)
             self.check_passed = True
         self._onboarding_check()

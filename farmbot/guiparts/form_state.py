@@ -15,8 +15,8 @@ from farmbot import accounts, diag, gamedata, instances, skeleton, townhall, upg
 from farmbot.config import unreachable_minimums, unreachable_note
 from farmbot.form import apply_form, BY_PATH, form_values, used_minimums, validate
 from farmbot.guiparts.bindings import _busy_notes, Binding
-from farmbot.guiparts.cards import (_fold_of, _folded_in, _hide_locked_folds, _show_card, Card, card_title, FoldCard,
-                                    ListCard, MoreCard)
+from farmbot.guiparts.cards import (_fold_of, _folded_in, _hide_locked_folds, _refit_soon, _show_card, Card,
+                                    card_title, FoldCard, ListCard, MoreCard)
 from farmbot.guiparts.looks import tint
 from farmbot.guiparts.pages import Page, TabBadge, TabbedPage
 from farmbot.guiparts.settings_page import THEMES
@@ -93,7 +93,11 @@ class FormStateMixin:
         self._show_battle_end(form)
         self._show_plan(form, values)
         for path, label in self.preset_errors.items():  # (on pages built when first opened)
-            label.setText(f"⚠  {errors[path]}" if path in errors else "")
+            show = path in errors
+            label.setText(f"⚠  {errors[path]}" if show else "")
+            if label.isVisible() != show:
+                label.setVisible(show)
+                _refit_soon(label)
         if hasattr(self, "hours_error"):
             self.hours_error.setText(f"⚠  {errors['schedule.active_hours']}" if "schedule.active_hours" in errors
                                      else "")
@@ -413,10 +417,13 @@ class FormStateMixin:
     def _show_error_places(self, errors: dict[str, str]) -> None:
         """A red badge on each page and tab with a mistake in it (on the side
         bar, and on the tab), so the setting can be found."""
-        cards = [c for path in errors for c in [self.cards.get(path), *self.mirror_cards.get(path, [])] if c]
+        cards = [c for path in errors
+                 for c in [self.cards.get(path), self.fold_cards.get(path), *self.mirror_cards.get(path, [])] if c]
         places = list(dict.fromkeys(p for p in map(self._place_of, cards) if p))
         self.first_error = cards[0] if cards else None
         for card in cards:  # a mistake folded under "More" is opened, so its red text shows
+            if isinstance(card, FoldCard):
+                card.setExpand(True)
             for fold in _folded_in(card):
                 fold.setExpand(True)
         if places == self.error_places:

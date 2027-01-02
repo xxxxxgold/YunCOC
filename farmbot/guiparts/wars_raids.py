@@ -13,7 +13,7 @@ from farmbot.guiparts.cards import _add_expanding, _refit, FoldCard, MoreCard
 from farmbot.guiparts.looks import _muted, _wrapping, tint
 from farmbot.guiparts.pages import _on_resize, badged, Group, Page, Pieces, TabbedPage
 from farmbot.guiparts.pickers import CastleArmies, UnitTile
-from farmbot.look import WARN
+from farmbot.look import BAD, WARN
 
 
 class WarsRaidsMixin:
@@ -246,8 +246,9 @@ class WarsRaidsMixin:
                 QTimer.singleShot(0, card, fit)
 
         _on_resize(card, new_width)
-        error = self.preset_errors[path] = CaptionLabel("")
-        tint(error, WARN)
+        error = self.preset_errors[path] = _wrapping(CaptionLabel(""))
+        tint(error, BAD)
+        error.hide()
         card.viewLayout.addWidget(error)
 
         def level_summary(*_) -> None:

@@ -163,16 +163,19 @@ class ControlsMixin:
         amount = StrongBodyLabel("")
         amount.setFixedWidth(236)  # "70%  ·  14,700,000 elixir" (and Portuguese: "100%  ·  tamanho ainda desconhecido")
         _OffFader(slider, amount)  # greyed out while what it depends on is off
-        self._bind(path, Binding(lambda: str(slider.value()), lambda v: slider.setValue(round(float(v))),
+        self._bind(path, Binding(lambda: str(slider.value()), lambda v: slider.setValue(round(float(v or 0))),
                                  slider.valueChanged.connect, [slider, amount]))
         self.shares.append((path, storage, amount, noun))
         return self._card(group, path, icon, title, help_text, slider, amount)
 
     def _show_shares(self, form: dict[str, Any]) -> None:
         for path, storage, label, noun in self.shares:
-            share = int(form.get(path) or 0)
             try:
-                most = parse_amount(form.get(storage, ""))
+                share = round(float(form.get(path) or 0))
+            except (ValueError, TypeError):
+                share = 0
+            try:
+                most = parse_amount(form.get(storage) or "")
             except ValueError:
                 most = 0
             label.setText(f"{share}%  ·  {round(share / 100 * most):,} {noun}" if most else
@@ -255,8 +258,19 @@ class ControlsMixin:
     @staticmethod
     def _holds(form: dict[str, Any], controller: str | tuple[str, ...], when: Any) -> bool:
         """Whether ``controller`` is what :meth:`shown_when` and :meth:`depends` ask for."""
+        def truthy(value: Any) -> bool:
+            if isinstance(value, str):
+                text = value.strip()
+                if not text:
+                    return False
+                try:
+                    return float(text) != 0.0
+                except ValueError:
+                    return True
+            return bool(value)
+
         def one(value: Any) -> bool:
-            return (bool(value) if when is True else not value if when is False
+            return (truthy(value) if when is True else not truthy(value) if when is False
                     else value in when if isinstance(when, tuple) else value == when)
 
         return any(one(form.get(c)) for c in ((controller,) if isinstance(controller, str) else controller))

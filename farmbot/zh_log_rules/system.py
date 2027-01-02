@@ -176,6 +176,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Couldn't compare the game's version: %s", "未能比对游戏版本：{1}"),
     ("Couldn't connect: %s", "连接失败：{1}"),
     ("Couldn't copy the log: %s", "复制日志失败：{1}"),
+    ("Couldn't send test message: %s", "发送测试消息失败：{1}"),
     ("Couldn't keep a copy of the settings: %s", "未能备份设置文件：{1}"),
     ("Couldn't keep the game's version in %s: %s", "未能将游戏版本写入 {1}：{2}"),
     ("Couldn't keep the profile's earlier name: %s", "未能保存档案曾用名：{1}"),

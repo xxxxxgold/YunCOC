@@ -10,10 +10,11 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
-from PySide6.QtGui import QColor, QIntValidator, QPixmap
+from PySide6.QtGui import QColor, QIntValidator, QPixmap, QPixmapCache
 from PySide6.QtWidgets import QAbstractButton, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from qfluentwidgets import (BodyLabel, CaptionLabel, CheckBox, ComboBox, FluentIcon as FIF, LineEdit, MessageBox, MessageBoxBase,
                             PlainTextEdit, PushButton, SmoothScrollArea, StrongBodyLabel, SubtitleLabel, SwitchButton)
+from shiboken6 import isValid
 
 from farmbot import townhall
 from farmbot.config import Config
@@ -41,8 +42,17 @@ class BelowTitleBar:
         self.setGeometry(0, top, parent.width(), parent.height() - top)
 
     def showEvent(self, e) -> None:
+        win = self.window()
+        if win is not None and isValid(win):
+            win.installEventFilter(self)
         self._fit_below_title_bar()
         super().showEvent(e)
+
+    def done(self, code: int) -> None:
+        win = self.window()
+        super().done(code)
+        if win is not None and isValid(win):
+            win.removeEventFilter(self)
 
     def eventFilter(self, obj, e: QEvent) -> bool:
         if obj is self.window() and e.type() == QEvent.Resize:  # the base class would cover the title bar again
@@ -190,7 +200,8 @@ class DevicesDialog(BelowTitleBar, MessageBoxBase):
 
     def __init__(self, devices, parent: QWidget):
         super().__init__(parent)
-        self.devices, self.shown = devices, None
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.devices, self.shown, self._header_state = devices, None, None
         self.viewLayout.addWidget(SubtitleLabel("PIN and devices"))
         self.about = _wrapping(BodyLabel(""))
         self.viewLayout.addWidget(self.about)
@@ -246,19 +257,25 @@ class DevicesDialog(BelowTitleBar, MessageBoxBase):
         self._tick()
 
     def _tick(self) -> None:
-        now, has = self.devices.list(), self.devices.has_pin
-        self.about.setText(
-            "A PIN is set: each device types it once. Set a new one to sign every device out." if has else
-            "No PIN: any device that can open the page sees it, and only this PC can control the farms. "
-            "Pick one you don't use anywhere else.")
-        self.none_button.setVisible(has)
-        self.locked.setVisible(self.devices.locked)
-        self.allow_button.setVisible(self.devices.locked)
+        now, has, locked = self.devices.list(), self.devices.has_pin, self.devices.locked
+        header_state = (has, locked)
+        if header_state != self._header_state:
+            self._header_state = header_state
+            self.about.setText(
+                "A PIN is set: each device types it once. Set a new one to sign every device out." if has else
+                "No PIN: any device that can open the page sees it, and only this PC can control the farms. "
+                "Pick one you don't use anywhere else.")
+            self.none_button.setVisible(has)
+            self.locked.setVisible(locked)
+            self.allow_button.setVisible(locked)
         if now == self.shown:
             return
         self.shown = now
         while self.rows.count():
-            self.rows.takeAt(0).widget().deleteLater()
+            widget = self.rows.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
         for id_, name, since, _seen in now:
             row = QWidget()
             line = QHBoxLayout(row)
@@ -275,6 +292,7 @@ class DevicesDialog(BelowTitleBar, MessageBoxBase):
     def done(self, code: int) -> None:
         self.timer.stop()
         super().done(code)
+        self.deleteLater()
 
 
 class VillageDialog(BelowTitleBar, MessageBoxBase):
@@ -481,22 +499,36 @@ class HistoryDialog(BelowTitleBar, MessageBoxBase):
             self.viewLayout.addWidget(_wrapping(tint(CaptionLabel(
                 "Your settings before each copy, paste or setup load, kept 7 days. Restore puts back only "
                 "what that one changed, and can be undone here too."), MUTED)))
-        for snap in snaps:
-            row = QHBoxLayout()
-            row.setSpacing(12)
-            words = QVBoxLayout()
-            words.setSpacing(0)
-            words.addWidget(_wrapping(StrongBodyLabel(snap.label)))
-            count = len(snap.values)
-            when = datetime.fromtimestamp(snap.time).strftime("%d %b %H:%M")
-            words.addWidget(tint(CaptionLabel(f"{when} · {count} setting" if count == 1 else
-                                              f"{when} · {count} settings"), MUTED))
-            row.addLayout(words, 1)
-            button = PushButton(FIF.HISTORY, "Restore")
-            button.clicked.connect(lambda _=False, chosen=snap: self._choose(chosen))
-            self.restore_buttons.append(button)
-            row.addWidget(button, 0, Qt.AlignVCenter)
-            self.viewLayout.addLayout(row)
+            scroll = SmoothScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.enableTransparentBackground()
+            scroll.setFrameShape(SmoothScrollArea.NoFrame)
+            WheelScroll(scroll)
+            body = QWidget()
+            body_layout = QVBoxLayout(body)
+            body_layout.setContentsMargins(0, 0, 8, 0)
+            body_layout.setSpacing(10)
+            for snap in snaps:
+                row = QHBoxLayout()
+                row.setSpacing(12)
+                words = QVBoxLayout()
+                words.setSpacing(0)
+                words.addWidget(_wrapping(StrongBodyLabel(snap.label)))
+                count = len(snap.values)
+                when = datetime.fromtimestamp(snap.time).strftime("%d %b %H:%M")
+                words.addWidget(tint(CaptionLabel(f"{when} · {count} setting" if count == 1 else
+                                                  f"{when} · {count} settings"), MUTED))
+                row.addLayout(words, 1)
+                button = PushButton(FIF.HISTORY, "Restore")
+                button.clicked.connect(lambda _=False, chosen=snap: self._choose(chosen))
+                self.restore_buttons.append(button)
+                row.addWidget(button, 0, Qt.AlignVCenter)
+                body_layout.addLayout(row)
+            body_layout.addStretch(1)
+            scroll.setWidget(body)
+            limit = max(200, parent.window().height() - 320) if parent is not None else 420
+            scroll.setFixedHeight(max(140, min(body.sizeHint().height() + 8, limit)))
+            self.viewLayout.addWidget(scroll)
         self.yesButton.setText("Close")
         self.cancelButton.hide()
         self.setClosableOnMaskClicked(True)
@@ -518,6 +550,8 @@ class ArmyDialog(BelowTitleBar, MessageBoxBase):
         from farmbot.tasks.army import picture_name
 
         super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self.finished.connect(self.deleteLater)
         self.pictures: list[QLabel] = []
         self.viewLayout.addWidget(SubtitleLabel("Army"))
         for kind in army.KINDS:
@@ -565,10 +599,12 @@ class ArmyDialog(BelowTitleBar, MessageBoxBase):
 class _UnitTile(QWidget):
     """A clickable unit card in :class:`ArmyBuilderDialog` (left: +1, right: -1, Shift: x5)."""
 
-    def __init__(self, unit_id: int, name: str, cost: int, icon: QPixmap, on_change, missing: bool = False):
-        super().__init__()
+    def __init__(self, unit_id: int, name: str, cost: int, icon: QPixmap, on_change, missing: bool = False,
+                 parent: QWidget | None = None):
+        super().__init__(parent)
         self.unit_id = unit_id
         self.name = name
+        self._search = f"{name}\0{tr(name)}".lower()
         self.cost = cost
         self._on_change = on_change
         self.setObjectName("unitTile")
@@ -581,7 +617,8 @@ class _UnitTile(QWidget):
         layout.setSpacing(2)
         pic = QLabel()
         pic.setFixedSize(52, 52)
-        pic.setPixmap(icon.scaled(52, 52, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        pic.setPixmap(icon if icon.width() <= 52 and icon.height() <= 52
+                      else icon.scaled(52, 52, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         pic.setAlignment(Qt.AlignCenter)
         layout.addWidget(pic, 0, Qt.AlignHCenter)
         self.count_label = StrongBodyLabel("")
@@ -606,12 +643,12 @@ class _UnitTile(QWidget):
         if count > 0:
             self.count_label.setText(f"×{count}")
             tint(self.count_label, ACCENT)
-            self.setStyleSheet(f"#unitTile {{ border: 2px solid {ACCENT.light}; border-radius: 8px; "
-                               "background: rgba(96, 165, 250, 30); }")
+            tint(self, None, lambda: f"#unitTile {{ border: 2px solid {ACCENT}; border-radius: 8px; "
+                 "background: rgba(96, 165, 250, 30); }")
         else:
             self.count_label.setText(f"{self.cost} space")
             tint(self.count_label, MUTED)
-            self.setStyleSheet("#unitTile { border: 1px solid rgba(128, 128, 128, 77); border-radius: 8px; }")
+            tint(self, None, lambda: "#unitTile { border: 1px solid rgba(128, 128, 128, 77); border-radius: 8px; }")
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt's name)
         step = 5 if event.modifiers() & Qt.ShiftModifier else 1
@@ -626,23 +663,35 @@ class _UnitTile(QWidget):
         super().mousePressEvent(event)
 
 
-def _load_unit_icon(unit_id: int, root: Path, bundled: Path) -> QPixmap:
+def _load_unit_icon(unit_id: int, root: Path, bundled: Path, army_index: dict[str, Path] | None = None) -> QPixmap:
     from farmbot.tasks.army import picture_name
 
-    name = f"{picture_name(unit_id)}.png"
-    for candidate in (
-        root / "army" / name,
-        *sorted((root / "army").glob(f"{picture_name(unit_id)}@*.png")),
-        bundled / "army" / name,
-        bundled / "cards" / "units" / name,
-        bundled / "donate" / name,
-    ):
+    key = f"yuncoc:unit_icon:{root}:{bundled}:{unit_id}"
+    cached = QPixmapCache.find(key)
+    if cached is not None and not cached.isNull():
+        return cached
+    slug = picture_name(unit_id)
+    name = f"{slug}.png"
+    candidates: list[Path] = []
+    if army_index is not None:
+        if exact := army_index.get(name):
+            candidates.append(exact)
+        if variant := army_index.get(f"{slug}@"):
+            candidates.append(variant)
+    else:
+        candidates.append(root / "army" / name)
+        candidates.extend(sorted((root / "army").glob(f"{slug}@*.png")))
+    candidates.extend((bundled / "army" / name, bundled / "cards" / "units" / name, bundled / "donate" / name))
+    for candidate in candidates:
         if candidate.is_file():
             pix = QPixmap(str(candidate))
             if not pix.isNull():
-                return pix
+                scaled = pix.scaled(52, 52, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                QPixmapCache.insert(key, scaled)
+                return scaled
     fallback = QPixmap(52, 52)
     fallback.fill(QColor(128, 128, 128, 64))
+    QPixmapCache.insert(key, fallback)
     return fallback
 
 
@@ -754,6 +803,16 @@ class ArmyBuilderDialog(BelowTitleBar, MessageBoxBase):
         body_layout.setContentsMargins(2, 4, 8, 4)
         body_layout.setSpacing(8)
 
+        army_index: dict[str, Path] = {}
+        army_dir = self._root / "army"
+        if army_dir.is_dir():
+            for entry in sorted(army_dir.iterdir()):
+                if entry.suffix == ".png":
+                    army_index.setdefault(entry.name, entry)
+                    if "@" in entry.stem:
+                        army_index.setdefault(entry.stem.split("@", 1)[0] + "@", entry)
+
+        self._section_shown: list[list[int] | None] = []
         for kind in ("troop", "spell", "siege"):
             entries = army.catalog(kind)
             if not entries:
@@ -766,12 +825,13 @@ class ArmyBuilderDialog(BelowTitleBar, MessageBoxBase):
             grid.setSpacing(6)
             tiles: list[_UnitTile] = []
             for uid, name, _k, cost in entries:
-                icon = _load_unit_icon(uid, self._root, self._bundled)
+                icon = _load_unit_icon(uid, self._root, self._bundled, army_index)
                 tile = _UnitTile(uid, name, cost, icon, self._step, missing=units is not None and uid not in units
-                                 and uid not in army.UNCHECKABLE)
+                                 and uid not in army.UNCHECKABLE, parent=wrap)
                 self._tiles[uid] = tile
                 tiles.append(tile)
             self._sections.append((kind, header, wrap, grid, tiles))
+            self._section_shown.append(None)
             body_layout.addWidget(wrap)
 
         body_layout.addStretch()
@@ -849,19 +909,25 @@ class ArmyBuilderDialog(BelowTitleBar, MessageBoxBase):
     def _apply_filter(self, text: str) -> None:
         needle = text.strip().lower()
         cols = 7
-        for _kind, header, wrap, grid, tiles in self._sections:
-            while grid.count():
-                item = grid.takeAt(0)
-                if item.widget() is not None:
-                    item.widget().setParent(wrap)
-            shown = [t for t in tiles if not needle or needle in t.name.lower()]
-            shown_set = set(shown)
-            for t in tiles:
-                t.setVisible(t in shown_set)
-            for i, tile in enumerate(shown):
-                grid.addWidget(tile, i // cols, i % cols)
-            header.setVisible(bool(shown))
-            wrap.setVisible(bool(shown))
+        for idx, (_kind, header, wrap, grid, tiles) in enumerate(self._sections):
+            shown = [t for t in tiles if not needle or needle in t._search]
+            shown_ids = [t.unit_id for t in shown]
+            if self._section_shown[idx] == shown_ids:
+                continue
+            self._section_shown[idx] = shown_ids
+            wrap.setUpdatesEnabled(False)
+            try:
+                while grid.count():
+                    grid.takeAt(0)
+                shown_set = set(shown)
+                for t in tiles:
+                    t.setVisible(t in shown_set)
+                for i, tile in enumerate(shown):
+                    grid.addWidget(tile, i // cols, i % cols)
+                header.setVisible(bool(shown))
+                wrap.setVisible(bool(shown))
+            finally:
+                wrap.setUpdatesEnabled(True)
 
     def _refresh(self) -> None:
         for uid, tile in self._tiles.items():
@@ -1058,7 +1124,9 @@ class SetupAssistantDialog(BelowTitleBar, MessageBoxBase):
         busy = [modes[self._assistant.busy_mode(c)] for c in (self._config, new)]
         if busy[0] != busy[1] or any(c.path in busy_paths for c in all_changes):  # (one choice in the window, three settings)
             lines.append(f"•  {tr('When every builder is busy')}: {tr(busy[0])} → {tr(busy[1])}")
-        other_changes = [c for c in all_changes if c.path not in busy_paths]
+        other_changes = [c for c in all_changes if c.path not in busy_paths and c.path != "attack.army_name"]
+        order = list(SECTION_TITLES)
+        other_changes.sort(key=lambda c: order.index(c.path.split(".")[0]) if c.path.split(".")[0] in order else len(order))
         for change, (_, name, old, now) in zip(other_changes, review_rows(other_changes, self._cards, self._config, new)):
             reason = why.get(change.path, "")
             suffix = f"\n     {tr(reason)}" if reason else ""

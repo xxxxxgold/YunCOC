@@ -24,7 +24,7 @@ from farmbot.guiparts.looks import _muted, _wrapping, ICON_TOOLS, tint
 from farmbot.guiparts.pages import _all, _on_resize, Group, Page, Pieces, SettingSlider, TabbedPage
 from farmbot.guiparts.pickers import LevelTile, Picks, toggle_button
 from farmbot.i18n import tr
-from farmbot.look import ACCENT, GOOD, LINE, MUTED, WARN
+from farmbot.look import ACCENT, BAD, GOOD, LINE, MUTED, WARN
 
 log = logging.getLogger("farmbot.gui")  # (its lines keep the name they had in gui.py)
 
@@ -300,9 +300,8 @@ class HomeVillageMixin:
         if card is None:  # (the tab isn't built yet: shown when it is)
             return
         path = self._learned_file()
-        card.contentLabel.setText("\n".join(tuner.status(path, self.config)))
+        card.setContent("\n".join(tuner.status(path, self.config)))
         self.unlearn_button.setEnabled(bool(tuner.wins(path, self.config)))
-        card._fit_soon()
 
     def _unlearn_last(self) -> None:
         from farmbot import tuner
@@ -586,7 +585,10 @@ class HomeVillageMixin:
         if form.get("attack.end_when_full"):
             said.append(tr("when storages are full"))
         ends = ", ".join(said)
-        fold.card.setContent(tr(f"It ends early: {ends}") if said else "Every battle is fought to its end")
+        text = tr(f"It ends early: {ends}") if said else "Every battle is fought to its end"
+        if text != fold.__dict__.get("said"):
+            fold.said = text
+            fold.card.setContent(text)
 
     def _village_tab(self, page: Page) -> Pieces:
         village = page.add(Group("Collecting"))
@@ -667,6 +669,10 @@ class HomeVillageMixin:
         every_row.addWidget(CaptionLabel("hours"))
         every_row.addStretch()
         obstacles.viewLayout.addLayout(every_row)
+        every_error = self.preset_errors["bot.obstacles_every_hours"] = _wrapping(CaptionLabel(""))
+        tint(every_error, BAD)
+        every_error.hide()
+        obstacles.viewLayout.addWidget(every_error)
         for path in ("bot.remove_obstacles", "bot.obstacles_every_hours", *(f"bot.remove_{kind}" for kind in (
                 "trees", "bushes", "trunks", "mushrooms", "stones", "gem_boxes"))):
             self.fold_cards[path] = obstacles
@@ -723,9 +729,10 @@ class HomeVillageMixin:
 
         self.pickers = getattr(self, "pickers", {})
         # The time left on what's upgrading, kept current.
-        self.busy_timer = QTimer(self)
+        self.busy_timer = QTimer(ups)
         self.busy_timer.setInterval(60_000)
-        self.busy_timer.timeout.connect(lambda: self._grey_done(self.current_village()))
+        self.busy_timer.timeout.connect(
+            lambda: self._grey_done(self.current_village()) if self.isVisible() and ups.isVisible() else None)
         self.busy_timer.start()
         self.pickers["upgrade.only"] = yield from self._picker(exact, "upgrade.only", HOME_BUILDINGS, "Only these buildings",
                                                     ONLY_HELP, "buildings")
@@ -867,12 +874,27 @@ class HomeVillageMixin:
         layout.addWidget(self.advice_note)
         page.add(card)
         self.advice = None
+        self._advice_has_village = False
+        tint(self.advice_text, None, lambda: (self._render_advice(), "")[1])
         self._show_advice(self.current_village())
+
+    def _render_advice(self) -> None:
+        if not hasattr(self, "advice_text"):
+            return
+        import html
+
+        found = getattr(self, "advice", None)
+        tips = found.tips if found is not None else ()
+        lines = [f"<b>{html.escape(tr(t.title))}</b><br><span style='color:{MUTED}'>{html.escape(tr(t.why))}</span>"
+                 for t in tips]
+        self.advice_text.setText("<br><br>".join(lines) if lines else
+                                 "Nothing stands out: every builder and the Laboratory are busy, and no "
+                                 "building is behind the others." if getattr(self, "_advice_has_village", False) else "")
+        self.advice_text.setVisible(bool(lines) or getattr(self, "_advice_has_village", False))
 
     def _show_advice(self, village) -> None:
         if not hasattr(self, "advice_text"):
             return
-        import html
         import time
 
         from farmbot import advice
@@ -885,12 +907,8 @@ class HomeVillageMixin:
         found = advice.recommend(village, path, time.time(),
                                  research_wanted=tuple(self.config.upgrade.research_only or ()))
         self.advice = found
-        lines = [f"<b>{html.escape(tr(t.title))}</b><br><span style='color:{MUTED}'>{html.escape(tr(t.why))}</span>"
-                 for t in found.tips]
-        self.advice_text.setText("<br><br>".join(lines) if lines else
-                                 "Nothing stands out: every builder and the Laboratory are busy, and no "
-                                 "building is behind the others." if village else "")
-        self.advice_text.setVisible(bool(lines) or village is not None)
+        self._advice_has_village = village is not None
+        self._render_advice()
         self.advice_note.setText(found.note)
         self.advice_note.setVisible(bool(found.note))
         self.advice_pick.setEnabled(bool(found.picks or found.research))

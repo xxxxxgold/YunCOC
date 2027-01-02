@@ -17,7 +17,7 @@ from farmbot import __version__, i18n, standard
 from farmbot.form import parse_amount
 from farmbot.glyphs import Glyph
 from farmbot.guiparts.bindings import bind_choice, bind_combo, bind_line, Binding
-from farmbot.guiparts.cards import _add_expanding, Card, ListCard, MoreCard
+from farmbot.guiparts.cards import _add_expanding, _refit_soon, Card, ListCard, MoreCard
 from farmbot.guiparts.dialogs import SuggestedDialog, VillageDialog
 from farmbot.guiparts.looks import _muted, ICON_TOOLS, tint
 from farmbot.guiparts.pages import Group, TabbedPage
@@ -130,6 +130,7 @@ class SettingsPageMixin:
         self.fix_action = ""
         self.fix_card = self._card(group, None, FIF.INFO, "What to do", " ", self.fix_button)
         self.fix_card.hide()
+        _refit_soon(self.fix_card)
 
     def _mirror(self, path: str, binding: Binding, card: Card) -> None:
         """Show the setting ``path`` (bound elsewhere) on a second card too."""
@@ -352,12 +353,11 @@ class SettingsPageMixin:
         self.update_progress = ProgressBar()
         self.update_progress.setFixedWidth(160)
         self.update_progress.hide()
-        self.update_card = self._card(updates, None, FIF.UPDATE, f"COCFARM {__version__}",
-                                      "Updates come from COCFARM's GitHub releases. Your settings and history are kept.",
-                                      self.update_progress, self.update_button)
         news = PushButton(FIF.MEGAPHONE, "What's new")
         news.clicked.connect(lambda: self._whats_new(force=True))
-        self.update_card.hBoxLayout.insertWidget(self.update_card.hBoxLayout.indexOf(self.update_button), news)
+        self.update_card = self._card(updates, None, FIF.UPDATE, f"COCFARM {__version__}",
+                                      "Updates come from COCFARM's GitHub releases. Your settings and history are kept.",
+                                      self.update_progress, news, self.update_button)
         self.switch(updates, "bot.check_updates", FIF.ROBOT, "Look for updates by itself",
                     "Checks GitHub when the window opens, and every hour while it's open.")
         if self.farm == 1:  # (one page for every farm: the main window's)

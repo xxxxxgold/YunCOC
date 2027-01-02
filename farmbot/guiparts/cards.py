@@ -447,7 +447,7 @@ class FoldCard(ExpandSettingCard):
         if page is None or not self.isVisible() or not motion.enabled() or self._inside <= 0:
             return
         shows = self._inside if self.isExpand else 0
-        if page.slide is not None and page.slide.cuts[0].widgets == [self]:
+        if page.slide is not None and page.slide.cuts and page.slide.cuts[0].widgets == [self]:
             page.slide.aim(shows)
             return
         self.setFixedHeight(self.card.height() + self._inside)
@@ -770,6 +770,8 @@ class FitCard(SimpleCardWidget):
             if isinstance(group, SettingCardGroup) and not getattr(group, "_relayout_due", False):
                 group._relayout_due = True
                 QTimer.singleShot(0, lambda: _relayout_group(group))
+            elif _fold_of(self) is not None:
+                _refit_soon(self)
 
 
 class ListCard(FitCard):

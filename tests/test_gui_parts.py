@@ -424,3 +424,84 @@ def test_cycle44_making_undo_prefilled_fold_and_busy_single_changed(tmp_path, mo
         app.processEvents()
     finally:
         window.close()
+
+
+def test_cycle50_gui_fixes_and_dialogs(tmp_path):
+    pytest.importorskip("farmbot.gui")
+    from PySide6.QtCore import Qt
+
+    from farmbot import i18n, snapshots, townhall
+    from farmbot.config import Config
+    from farmbot.gui import FarmbotWindow, create_app
+    from farmbot.guiparts.controls import ControlsMixin
+    from farmbot.guiparts.dialogs import ArmyBuilderDialog, HistoryDialog, SetupAssistantDialog
+
+    app = create_app()
+    assert ControlsMixin._holds({"search.lower_after": "0"}, "search.lower_after", True) is False
+    assert ControlsMixin._holds({"notify.telegram_token": "   "}, "notify.telegram_token", True) is False
+    assert ControlsMixin._holds({"notify.telegram_token": "123:abc"}, "notify.telegram_token", True) is True
+
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        # Float percent string in walls.keep_gold does not crash _show_shares().
+        window.show_page("Home village", "upgrades", soon=False)
+        window._show_shares({"walls.keep_gold": "12.5", "storage.gold": "8500000"})
+
+        # Out-of-range millisecond village.timestamp does not crash _show_upgrades().
+        bad_v = townhall.Village(town_hall=12, timestamp=1700000000000)
+        window._village_cache = {None: bad_v}
+        window.current_village = lambda: bad_v
+        window._show_upgrades()
+
+        # Invalid FoldCard setting (bot.obstacles_every_hours) populates first_error & error label.
+        window.show_page("Home village", "village", soon=False)
+        window.bindings["bot.obstacles_every_hours"].set("999")
+        window._changed(save=False)
+        assert window.first_error is not None and window.error_places
+        assert "bot.obstacles_every_hours" in window.preset_errors and window.preset_errors["bot.obstacles_every_hours"].text()
+        window.bindings["bot.obstacles_every_hours"].set("24")
+        window._changed(save=False)
+
+        # update_card includes "What's new" in its managed controls.
+        window.show_page("Settings", "app", soon=False)
+        assert len(window.update_card.controls) == 3
+
+        # SetupAssistantDialog aligns each change with its own reason across sorted sections.
+        dlg = SetupAssistantDialog(Config(), 12, window.cards, window)
+        dlg.th_box.setCurrentIndex(11)
+        dlg.goal_box.setCurrentIndex(0)
+        dlg.builder_check.setChecked(True)
+        dlg._show_changes()
+        preview = dlg.preview_label.text()
+        why_by_path = {path: reason for path, _, _, reason in dlg.changes}
+        # Verify builder.upgrade and bot.mode each carry their own reason (no cross-section zip mismatch).
+        bullets = [b for b in preview.split("•  ") if b.strip()]
+        mode_bullet = next((b for b in bullets if "auto" in b.lower() and "mode" in b.lower()), "")
+        if mode_bullet and why_by_path.get("bot.mode"):
+            assert why_by_path["bot.mode"] in mode_bullet
+            assert why_by_path.get("builder.upgrade", "") not in mode_bullet
+        upgrade_bullets = [b for b in bullets if "Upgrade" in b]
+        assert any(why_by_path["builder.upgrade"] in b for b in upgrade_bullets)
+        assert preview and dlg.yesButton.isEnabled()
+        dlg.done(0)
+
+        # HistoryDialog with 25 snapshots stays bounded in height.
+        snaps = [snapshots.Snapshot(1700000000 + i * 60, f"Snap {i}", {"a.b": i}) for i in range(25)]
+        hdlg = HistoryDialog(snaps, window)
+        assert hdlg.sizeHint().height() < 800
+        hdlg.done(0)
+
+        # ArmyBuilderDialog searches localized zh-CN names too.
+        prev_lang = i18n.current()
+        try:
+            i18n.use("zh-CN")
+            ab = ArmyBuilderDialog([], None, tmp_path, window)
+            ab._apply_filter("飞龙")
+            visible = [t.name for _k, _h, _w, _g, tiles in ab._sections for t in tiles if not t.isHidden()]
+            assert any("Dragon" in n for n in visible)
+            ab.done(0)
+        finally:
+            i18n.use(prev_lang)
+        app.processEvents()
+    finally:
+        window.close()

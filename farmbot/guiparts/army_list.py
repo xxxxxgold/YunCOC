@@ -64,7 +64,8 @@ class ArmyListMixin:
                                     self.save_army_button, self.rename_army_button, self.delete_army_button)
         self._explain("attack.recipe", "The bot makes the army you pick here at its next visit home. The one you had "
                       "is kept in the list, to go back to.")
-        self._show_army()
+        if "attack.recipe" not in self._pending and not getattr(self, "_loading", False):
+            self._show_army()
         recipe.after_set(self._show_army)
         box.currentIndexChanged.connect(self._pick_army)
         yield
