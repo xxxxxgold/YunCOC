@@ -1508,7 +1508,7 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
         self.save_timer = QTimer(self, singleShot=True, interval=400, timeout=self._autosave)
         self._load()
         for binding in self.bindings.values():
-            binding.connect(lambda *_: self._changed())
+            binding.connect(self._binding_changed)
         self._wired = True  # (settings changed before this aren't saved: they're as loaded)
         self._changed(save=False)
         self._show_ready(validate(self.collect())[0])

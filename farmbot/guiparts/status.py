@@ -80,11 +80,11 @@ class StatusMixin:
         log_top = self.log_view.mapTo(page.widget(), QPoint(0, 0)).y()
         window = page.viewport().height() - 2 * WATCH_MARGIN
         room = window - (log_top - top)
-        height = max(min(LOG_MIN, window), min(room, window))
+        height = max(min(LOG_MIN, window), min(room, window), 40)
         if height != self.log_view.height() or self.log_view.minimumHeight() != height:
             lines = self.log_view.verticalScrollBar()
             at_end = lines.value() >= lines.maximum() - 2
-            self.log_view.setFixedHeight(max(height, 40))
+            self.log_view.setFixedHeight(height)
             if at_end:  # following the newest lines: still on them at the new height
                 QTimer.singleShot(0, lines, lambda: lines.setValue(lines.maximum()))
 
@@ -103,13 +103,20 @@ class StatusMixin:
                                  "pause": "Close the game", "close": "Close COCFARM"})
         busy.set("farm")  # (no setting on: the three below only say when they are)
 
+        connected: list = []
+
+        def connect(cb) -> None:
+            if cb not in connected:
+                connected.append(cb)
+                busy.connect(cb)
+
         def one(value: str) -> Binding:
             def set_(on: Any) -> None:
                 if on:
                     busy.set(value)
                 elif busy.get() == value:
                     busy.set("farm")
-            return Binding(lambda: busy.get() == value, set_, busy.connect, [w])
+            return Binding(lambda: busy.get() == value, set_, connect, [w])
 
         self._bind("upgrade.fill_then_pause", one("fill"))
         self._bind("upgrade.pause_when_idle", one("pause"))
@@ -173,13 +180,16 @@ class StatusMixin:
         if self.state_chip.text() != chip:  # (a new state: let it show)
             _fade_in(self.state_chip, motion.MOVE, 0.25)
         self.state_chip.setText(chip)
-        self.state_chip.setStyleSheet(f"color: {fg}; background: {bg}; border-radius: 11px; padding: 3px 12px; "
-                                      "font-weight: 600;")
+        chip_style = f"color: {fg}; background: {bg}; border-radius: 11px; padding: 3px 12px; font-weight: 600;"
+        if self.state_chip.styleSheet() != chip_style:
+            self.state_chip.setStyleSheet(chip_style)
         self.status_label.setText(status.headline)
         self.status_label.setToolTip(status.detail)
         self.big_state.setText(chip)
         strip = "#6b7280" if status.state in ("ready", "stopped") else bg  # (their chips' grey: too faint here)
-        self.state_strip.setStyleSheet(f"background: {strip}; border-radius: 2px;")
+        strip_style = f"background: {strip}; border-radius: 2px;"
+        if self.state_strip.styleSheet() != strip_style:
+            self.state_strip.setStyleSheet(strip_style)
         self.big_headline.setText(status.headline)
         for n, (box, name, what) in enumerate(self.big_fact):
             box.setVisible(n < len(status.facts))
@@ -284,7 +294,8 @@ class StatusMixin:
                         "attack": ("ATTACK", "#0b2e13", GOOD),
                         "skip": ("Skip", MUTED, SUBTLE)}[kind]
         self.verdict.setText(text)
-        tint(self.verdict, fg, f"background: {bg}; border-radius: 14px; padding: 6px 18px; font-weight: 700;")
+        tint(self.verdict, fg,
+             lambda bg=bg: f"background: {bg}; border-radius: 14px; padding: 6px 18px; font-weight: 700;")
 
     def _tick(self) -> None:
         from farmbot import army

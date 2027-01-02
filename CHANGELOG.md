@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **桌面端脱敏拖拽、图像转码、表单联动与搜索索引全面提速**：
+  - `guiparts/canvas.py` 在 `RedactEditor` 缓存底图 `_base_pixmap`，鼠标拖拽遮罩框期间直接按预渲染预览矩形重绘并将 `redact.cover()` 延迟至松手或调用 `view()` 时执行（拖拽每帧由 `29.4ms` 降至 `<0.2ms`，提速 `>100×`）。
+  - `guiparts/looks.py` 的 `to_pixmap()` 改用延迟导入的 `cv2.cvtColor()` 并去除冗余的 `QImage.copy()` 深拷贝（兼容灰度/4 通道/空图安全返回，截图转码由 `26.17ms` 降至 `5.76ms`，提速 `4.5×`）。
+  - `guiparts/pickers.py` 的 `Picks.enable()` 跳过未变化的启用状态与提示文案写入（消除连续输入期间数千次冗余 `ToolTipChange` 事件）；`guiparts/form_state.py` 在 `_show_locked()` 内按村庄数据/清单文件时间戳缓存 `_grey_done()`、对全解锁大本短路 `_grey_locked()`，并按页面构建状态与变更序号缓存 `settings_index()`（单次搜索按键由 `13.4ms` 降至 `~0ms`）；`guiparts/status.py` 对“工人全忙时操作”3 项共享绑定去重 `_changed()` 回调（单次点击由 3 次整窗重算降为 1 次）并为状态芯片/色条跳过相同样式表重设。
 - **模拟器注册表缓存、诊断导出流式压缩与图标资源缓存提速**：
   - `ldplayer.py` 与 `mumu.py` 为 Windows 卸载表 3 根键扫描增加 60 秒 TTL 缓存（免除多开/前端轮询每轮 ~34ms 同步注册表遍历），`mumu.find_install()` 优先校验显式 `extra` 路径；`ldplayer.py` 缓存 `_user32()` 句柄并把 `EnumWindows` 回调内的 `ctypes` 缓冲区外提，消除每 3 秒上百次重复分配与 `LoadLibraryW` 泄漏。
   - `trace_report.py` 在 `export_bundle()` 中改为有界滑动窗口（`2×workers`）流式落盘图片，大幅降低大录制会话导出时的内存峰值；`trace.py` 的 `list_sessions()` 改为先排序切片 `[:limit]` 再统计目录体积 `_dir_size()`。
@@ -55,6 +59,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **桌面端延迟建页回滚、更新竞态、画布防除零、主题联动与控件生命周期全面加固**：
+  - `guiparts/making.py` 将 `pickers` 与 `preset_errors` 纳入 `_BY_PATH` 追踪与 `_undo_tab()` 清理（修复建页中途异常回滚后遗留悬空已删控件导致后续 `_changed()` 抛出 `RuntimeError`），保护 `_filling()` 与 `build_all_pages()` 对已同步填充 `FoldCard` 的重入崩溃，并在 `_build_pages_idle()` 中单次计算并隔离异常防空闲预建链路中断。
+  - `guiparts/pickers.py` 修复 `CastleArmies._copy_up()` 在最高等级触发 `IndexError`、`binding()` 启用时误激活末级复制按钮以及切回可用大本后 `copy_button` 永久卡灰的缺陷，并为 `_add_menu()` 的 `RoundMenu` 补齐 `WA_DeleteOnClose` 消除点击泄漏。
+  - `guiparts/updates.py` 防止 `_check_for_update()` 并发重入并捕获后台检查异常避免更新按钮永久置灰，下载或已就绪期间忽略迟到检查结果，钳位 `_show_update_progress()` 进度百分比，并为 `_whats_new()` 弹窗补齐 `WA_DeleteOnClose` 与单实例复用关闭防内存泄漏。
+  - `guiparts/canvas.py` 为 `CropCanvas` 与 `RedactEditor` 补齐零尺寸窗口 `_frame()`/`_to_image()`/`paintEvent()` 防除零与 `hit()` 越界 `selected` 防护；`guiparts/pages.py`、`guiparts/form_state.py` 与 `guiparts/side_bar.py` 补齐 `isValid()`、未知标签页键与越界行守卫，修复快速搜索输入扇出重复建页链及 `go_to_setting()` 劫持无关标签页 `.then` 回调的问题；`guiparts/builder_base.py` 与 `guiparts/status.py` 修复浅/深主题切换后徽章背景不刷新及 `_fit_log()` 40px 钳位不一致。
 - **诊断录制防丢包、剪贴板原生内存安全、中文通知/日志补漏、多开互斥锁与模拟器边界加固**：
   - `trace.py` 新增 `_json_default()` 支持 `np.generic`/`np.ndarray`/`Path` 序列化（彻底消除黑匣子转储与全量模式遇非原生 JSON 类型静默中断丢包），修复 `list_sessions()` 遇非字典 `meta.json` 崩溃并改用 `_effective_mtime()` 准确排序，将 `_allocate_dir()` 改为原子 `mkdir(exist_ok=False)`、`write_summary()` 改为原子替换，并在黑匣子渲染期间将目标目录纳入 `_ACTIVE_DIRS` 防止多开并发误删；`trace_report.py` 的 `export_bundle()` 与 `onboarding.py` 同步补齐原子写盘与临时文件清理。
   - `platform/win_clipboard.py` 缓存私有 `WinDLL` 句柄不再篡改全局 `ctypes.windll`，修复 `set_text()` 先清空剪贴板及 `GlobalLock`/`SetClipboardData` 失败泄漏 `HGLOBAL` 原生内存的缺陷；`icons.py` 为 `QPainter` 补齐 `try/finally: painter.end()`。

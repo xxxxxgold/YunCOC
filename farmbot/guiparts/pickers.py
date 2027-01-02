@@ -350,10 +350,17 @@ class Picks:
         """A greyed-out pick that's picked can still be taken off."""
         self.on = on
         for name, b in self.buttons.items():
-            b.setEnabled(on and (name not in self.done or b.isChecked()))
-            b.setToolTip(self.why if name in self.done else "")
+            want = on and (name not in self.done or b.isChecked())
+            parent = b.parentWidget()
+            if (b.isEnabledTo(parent) if parent is not None else b.isEnabled()) != want:
+                b.setEnabled(want)
+            tip = self.why if name in self.done else ""
+            if b.toolTip() != tip:
+                b.setToolTip(tip)
         for w in (self.order, *self.extra):
-            w.setEnabled(on)
+            parent = w.parentWidget()
+            if (w.isEnabledTo(parent) if parent is not None else w.isEnabled()) != on:
+                w.setEnabled(on)
 
     def set_busy(self, busy: dict[str, tuple[str, str]]) -> None:
         """Picks being upgraded: name -> (a short note on its row, a longer one on its tooltip)."""
@@ -499,8 +506,7 @@ class CastleArmies(QWidget):
         self.show_level(self.level)
 
     def binding(self) -> Binding:
-        return Binding(self.get, self.set, self.callbacks.append,
-                       [self.list, self.add_button, self.copy_button, *self.level_buttons.values()])
+        return Binding(self.get, self.set, self.callbacks.append, [self])
 
     def _changed(self) -> None:
         for cb in self.callbacks:
@@ -519,7 +525,7 @@ class CastleArmies(QWidget):
         self.room.setText(f"War bases with room for {c.troops} troop space." if self.by_room else
                           f"Level {level}: room for {c.troops} troop space, {spells}, {siege}. "
                           f"Units donated come at level {c.lab_cap} at most.")
-        self.copy_button.setEnabled(level != list(self.castles)[-1] and self.isEnabled())
+        self.copy_button.setEnabled(level != list(self.castles)[-1])
         self.copied.setText("")
         entries = self.armies[level]
         lst = self.list
@@ -595,6 +601,7 @@ class CastleArmies(QWidget):
         c = self.castles[self.level]
         had = set() if self.by_room else {p[0] for p in map(parse_entry, self.armies[self.level]) if p}
         menu = RoundMenu(parent=self)
+        menu.setAttribute(Qt.WA_DeleteOnClose, True)
         for heading, units in self.groups.items():
             room = {"spell": c.spells, "siege": c.siege}.get(units[0].kind, c.troops) if units else 0
             heading = i18n.tr(heading)
@@ -611,6 +618,8 @@ class CastleArmies(QWidget):
     def _copy_up(self) -> None:
         levels = list(self.castles)
         above = levels[levels.index(self.level) + 1:]
+        if not above:
+            return
         for level in above:
             self.armies[level] = list(self.armies[self.level])
         self._changed()

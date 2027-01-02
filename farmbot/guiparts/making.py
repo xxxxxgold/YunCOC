@@ -87,11 +87,11 @@ class MakingMixin:
             if path in self._pending:
                 self.bindings[path].set(self._pending[path])
                 kept[path] = self._pending.pop(path)
-            self.bindings[path].connect(lambda *_: self._changed())
+            self.bindings[path].connect(self._binding_changed)
             yield
 
     _REGISTERS = ("shown", "dependents", "shares", "fill_later", "fight_choices")
-    _BY_PATH = ("bindings", "cards", "fold_cards", "mirrors", "mirror_cards", "__dict__")
+    _BY_PATH = ("bindings", "cards", "fold_cards", "mirrors", "mirror_cards", "pickers", "preset_errors", "__dict__")
 
     def _making_tab(self, page: TabbedPage, key: str) -> Making:
         """The making of a tab: the one going on, or a new one."""
@@ -123,8 +123,9 @@ class MakingMixin:
     def _undo_tab(self, body: Page, there: int, added: dict[str, list]) -> None:
         """A tab that couldn't be made: nothing of it left, so it can be tried again."""
         for name in self._BY_PATH:
-            for key in added[name]:
-                getattr(self, name).pop(key, None)
+            if (holder := getattr(self, name, None)) is not None:
+                for key in added[name]:
+                    holder.pop(key, None)
         for name in self._REGISTERS:
             getattr(self, name)[:] = [x for x in getattr(self, name) if not any(x is a for a in added[name])]
 
@@ -187,7 +188,11 @@ class MakingMixin:
     def _filling(self, card: FoldCard, then: Callable[[], None] = lambda: None) -> Making:
         going = next((m for m in self._making if m.what is card), None)
         if going is None:
-            going = Making(card, card.filling(), then, lambda exc: None)
+            def steps() -> Pieces:
+                if card.fill is not None:
+                    yield from card.filling()
+
+            going = Making(card, steps(), then, lambda exc: None)
             self._making.append(going)
         going.made = then
         return going
@@ -211,13 +216,15 @@ class MakingMixin:
 
     def _step(self, making: Making) -> None:
         """One piece of it made, and what that put on the window noted."""
-        keys = {name: set(getattr(self, name)) for name in self._BY_PATH if name in making.added}
+        keys = {name: set(getattr(self, name)) for name in self._BY_PATH if name in making.added and hasattr(self, name)}
         ends = {name: len(getattr(self, name)) for name in self._REGISTERS if name in making.added}
         try:
             next(making.steps)
         finally:
-            for name, before in keys.items():
-                making.added[name] += [k for k in getattr(self, name) if k not in before]
+            for name in self._BY_PATH:
+                if name in making.added and hasattr(self, name):
+                    before = keys.get(name, set())
+                    making.added[name] += [k for k in getattr(self, name) if k not in before]
             for name, end in ends.items():
                 making.added[name] += getattr(self, name)[end:]
 
@@ -313,6 +320,9 @@ class MakingMixin:
             self._page_frame(name)
         for page, key in self._unbuilt_tabs():
             page.build_tab(key)
+        for making in [m for m in self._making if isinstance(m.what, FoldCard)]:
+            if making in self._making:
+                self._make_all(making)
         for card in self._unfilled():
             card.fill_now()
 
@@ -334,8 +344,16 @@ class MakingMixin:
         near = [c for c in cards if body is not None and body.isAncestorOf(c)]
         if near:
             return lambda: ahead(self._filling(near[0]))
-        if self._lazy:
-            return lambda: self._page_frame(next(iter(self._lazy)))
+        lazy = [n for n in self._lazy if n not in self._broken]
+        if lazy:
+            def build_lazy(name: str = lazy[0]) -> None:
+                try:
+                    self._page_frame(name)
+                except Exception:
+                    self._broken.add(name)
+                    raise
+
+            return build_lazy
         tabs = [(p, k) for p, k in self._unbuilt_tabs() if id(p.tab_pages[k]) not in self._broken]
         if tabs:
             return lambda: ahead(self._making_tab(*tabs[0]))
@@ -350,7 +368,10 @@ class MakingMixin:
 
     def _build_pages_idle(self) -> None:
         """Make the pages not opened yet ahead, a piece at a time, while nobody uses COCFARM."""
-        if self._closing or (not self._making and self._idle_build() is None):
+        if self._closing:
+            return
+        step = None if self._making else self._idle_build()
+        if not self._making and step is None:
             return
         hub = self.hub or self
         idle = time.monotonic() - hub.last_input
@@ -359,8 +380,11 @@ class MakingMixin:
         elif self._making:
             wait = 60  # (one at a time)
         elif idle >= self.IDLE_BEFORE_PAGES and hub._build_overlay is None:
-            with hub._unseen():
-                self._idle_build()()
+            try:
+                with hub._unseen():
+                    step()
+            except Exception:
+                log.exception("Couldn't make a page's settings")
             wait = 30
         else:
             wait = int(max(self.IDLE_BEFORE_PAGES - idle, 0) * 1000) + 100

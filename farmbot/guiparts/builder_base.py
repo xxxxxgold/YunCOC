@@ -99,7 +99,8 @@ class BuilderBaseMixin:
                    "Second base": ("#0b2e13", GOOD), "Done": ("#0b2e13", GOOD)}
         fg, bg = colours.get(text, (MUTED, SUBTLE))
         self.bb_stage.setText(text)
-        tint(self.bb_stage, fg, f"background: {bg}; border-radius: 11px; padding: 3px 12px; font-weight: 600;")
+        tint(self.bb_stage, fg,
+             lambda bg=bg: f"background: {bg}; border-radius: 11px; padding: 3px 12px; font-weight: 600;")
 
     def _bb_show(self, battle: dict) -> None:
         """Update the builder panel; ``battle`` is the Bot's report on one battle (or empty)."""

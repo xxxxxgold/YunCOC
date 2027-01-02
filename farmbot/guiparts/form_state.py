@@ -64,6 +64,9 @@ class FormStateMixin:
         self._show_learned()
         self._watch_army_file()  # (this account's: only a newer army in it is taken)
 
+    def _binding_changed(self, *_) -> None:
+        self._changed()
+
     def _changed(self, save: bool = True) -> None:
         if self._loading:
             return
@@ -146,6 +149,7 @@ class FormStateMixin:
             self.save_label.setText("Saving…")
             tint(self.save_label, MUTED)
             self.save_timer.start()
+        self._changed_seq = getattr(self, "_changed_seq", 0) + 1
 
     def village_file(self, profile: str | None) -> Path:
         """Where the account's village export is kept (``farmbot/townhall.py``)."""
@@ -239,7 +243,21 @@ class FormStateMixin:
         self._show_upgrades()
         locked = townhall.locked(village)
         self._grey_locked(locked, village.town_hall if village else 0)
-        self._grey_done(village)
+        pickers = getattr(self, "pickers", {})
+        if pickers:
+            try:
+                up_path = upgradable.path_for(self.village_file(self.config.profiles.active or None))
+                st = up_path.stat() if up_path.exists() else None
+                up_stamp = (str(up_path), st.st_mtime_ns, st.st_size) if st else (str(up_path), None, None)
+            except Exception:
+                up_stamp = (None, None, None)
+            done_key = (id(village), village is not None, getattr(village, "town_hall", 0),
+                        len(getattr(village, "levels", ())), tuple(sorted(pickers)), hasattr(self, "advice_text"),
+                        tuple(self.config.upgrade.research_only or ()), form.get("bot.language"), up_stamp)
+            if getattr(self, "_grey_done_key", None) != done_key:
+                self._grey_done_village = village
+                self._grey_done_key = done_key
+                self._grey_done(village)
         self._show_suggested()
         if not locked:
             return
@@ -289,6 +307,9 @@ class FormStateMixin:
     def _grey_locked(self, locked: dict[str, str], th: int) -> None:
         """Pages, tabs and settings this Town Hall hasn't unlocked: greyed
         out, with a notice on top saying why (all back once unlocked)."""
+        if not locked and not getattr(self, "_was_locked", False):
+            return
+        self._was_locked = bool(locked)
         builder = self.pages.get("Builder base")
         if builder is not None:
             builder.show_lock(f"Not available at Town Hall {th}: {locked['builder_base']}. Everything here is "
@@ -433,9 +454,13 @@ class FormStateMixin:
             name, tab = skeleton.measured()["where"].get(path, (None, None))
             if name in self._page_order:
                 self.show_page(name, tab)
-                making = next((m for m in self._making if m.wanted), None)
+                page = self.pages.get(name)
+                body = page.tab_pages.get(tab) if isinstance(page, TabbedPage) and tab else page
+                making = next((m for m in self._making if m.what is body), None)
                 if making is not None:
-                    making.then = lambda: self.go_to_setting(path)
+                    prev = making.then
+                    making.then = ((lambda p=path, prev=prev: (prev(), self.go_to_setting(p)))
+                                   if prev is not None else (lambda p=path: self.go_to_setting(p)))
                     return
             if self._card_of(path) is None:
                 self.build_all_pages()
@@ -446,6 +471,13 @@ class FormStateMixin:
     def settings_index(self) -> list[tuple[str, str, str, QWidget]]:
         """Every setting on the pages made so far, for the search box: (its
         title, its page and tab, its explanation in lower case, its card)."""
+        cache_key = (len(self.pages),
+                     tuple((k, len(p.unbuilt)) for k, p in self.pages.items() if isinstance(p, TabbedPage)),
+                     getattr(self, "_changed_seq", 0))
+        if getattr(self, "_settings_index_key", None) == cache_key:
+            cached = getattr(self, "_settings_index_cache", None)
+            if cached is not None:
+                return cached
         out = []
         for name in self._page_order:
             page = self.pages.get(name)
@@ -464,6 +496,8 @@ class FormStateMixin:
                     title = card_title(card)
                     if title:
                         out.append((title, place, f"{getattr(card, 'help_text', '')} {card.toolTip()}".lower(), card))
+        self._settings_index_key = cache_key
+        self._settings_index_cache = out
         return out
 
     def make_next(self, then: Callable[[], None]) -> bool:
@@ -476,7 +510,11 @@ class FormStateMixin:
         if not tabs:
             return False
         making = self._making_tab(*tabs[0])
-        making.then = then
+        prev = making.then
+        if prev is None:
+            making.then = then
+        elif prev is not then:
+            making.then = lambda prev=prev, then=then: (prev(), then())
         self._want(making)
         return True
 
@@ -496,14 +534,16 @@ class FormStateMixin:
     def _go_to_error(self) -> None:
         """Open the page and tab of the first setting with a mistake, scrolled to it."""
         card = self.first_error
-        place = self._place_of(card) if card is not None else None
+        if card is None or not isValid(card):
+            return
+        place = self._place_of(card)
         if place is None:
             return
         page_key, tab = place
         self.show_page(page_key, tab)
         page = self.pages[page_key]
         body = page.tab_pages[tab] if tab is not None else page
-        QTimer.singleShot(50, body, lambda: body.ensureWidgetVisible(card, 0, 80))
+        QTimer.singleShot(50, body, lambda: isValid(card) and isValid(body) and body.ensureWidgetVisible(card, 0, 80))
 
     def _autosave(self) -> bool:
         self.save_failed = False  # (the file couldn't be written: no mistake in a setting)

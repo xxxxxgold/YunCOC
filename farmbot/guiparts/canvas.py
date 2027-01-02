@@ -52,13 +52,19 @@ class CropCanvas(QWidget):
 
     def _frame(self) -> tuple[QRect, float]:
         """Where the image is drawn, and widget pixels per image pixel."""
+        if self._pixmap is None:
+            return QRect(), 0.0
         iw, ih = self._pixmap.width(), self._pixmap.height()
+        if iw <= 0 or ih <= 0 or self.width() <= 0 or self.height() <= 0:
+            return QRect(), 0.0
         scale = min(self.width() / iw, self.height() / ih)
         w, h = round(iw * scale), round(ih * scale)
         return QRect((self.width() - w) // 2, (self.height() - h) // 2, w, h), scale
 
     def _to_image(self, pos: QPoint) -> QPoint:
         frame, scale = self._frame()
+        if scale <= 0 or self._pixmap is None:
+            return QPoint(0, 0)
         x = min(max(round((pos.x() - frame.x()) / scale), 0), self._pixmap.width())
         y = min(max(round((pos.y() - frame.y()) / scale), 0), self._pixmap.height())
         return QPoint(x, y)
@@ -88,6 +94,8 @@ class CropCanvas(QWidget):
                              tr("Take a screenshot or open one, then drag a box around the button."))
             return
         frame, scale = self._frame()
+        if scale <= 0:
+            return
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
         painter.drawPixmap(frame, self._pixmap)
         if self._box is not None:
@@ -120,6 +128,8 @@ class RedactEditor(QWidget):
         self._empty = empty
         self._view: np.ndarray | None = None  # the screenshot with the boxes blocked out
         self._pixmap: QPixmap | None = None
+        self._base_pixmap: QPixmap | None = None
+        self._dirty = False
         self._drag: tuple[str, QPoint, Rect, bool] | None = None  # (edge or "move", start, box before, a new box)
         self._history: list[tuple[list[tuple[str, Rect]], int | None]] = []
         self.setMinimumHeight(300)
@@ -129,20 +139,25 @@ class RedactEditor(QWidget):
     # ---- what's shown
     def set_image(self, image: np.ndarray, areas: list[tuple[str, Rect]]) -> None:
         self.image, self.areas, self.selected, self._history, self._drag = image, list(areas), None, [], None
+        self._base_pixmap = to_pixmap(image)
+        self._dirty = False
         self._render()
 
     def clear(self) -> None:
         self.image, self.areas, self.selected, self._history, self._drag = None, [], None, [], None
-        self._view, self._pixmap = None, None
+        self._view, self._pixmap, self._base_pixmap, self._dirty = None, None, None, False
         self.update()
 
     def view(self) -> np.ndarray | None:
         """The picture as it will be shared."""
+        if self._dirty:
+            self._render()
         return self._view
 
     def _render(self) -> None:
         from farmbot import redact
 
+        self._dirty = False
         if self.image is not None:
             self._view = redact.cover(self.image.copy(), self.areas)
             self._pixmap = to_pixmap(self._view)
@@ -189,13 +204,19 @@ class RedactEditor(QWidget):
 
     # ---- where things are
     def _frame(self) -> tuple[QRect, float]:
+        if self._pixmap is None:
+            return QRect(), 0.0
         iw, ih = self._pixmap.width(), self._pixmap.height()
+        if iw <= 0 or ih <= 0 or self.width() <= 0 or self.height() <= 0:
+            return QRect(), 0.0
         scale = min(self.width() / iw, self.height() / ih)
         w, h = round(iw * scale), round(ih * scale)
         return QRect((self.width() - w) // 2, (self.height() - h) // 2, w, h), scale
 
     def _to_image(self, pos: QPoint) -> QPoint:
         frame, scale = self._frame()
+        if scale <= 0 or self._pixmap is None:
+            return QPoint(0, 0)
         x = min(max(round((pos.x() - frame.x()) / scale), 0), self._pixmap.width())
         y = min(max(round((pos.y() - frame.y()) / scale), 0), self._pixmap.height())
         return QPoint(x, y)
@@ -203,16 +224,18 @@ class RedactEditor(QWidget):
     def shown(self, r: Rect) -> QRect:
         """Where box ``r`` (in image pixels) is drawn on the widget."""
         frame, scale = self._frame()
+        if scale <= 0:
+            return QRect()
         return QRect(frame.x() + round(r.x * scale), frame.y() + round(r.y * scale),
                      max(round(r.w * scale), 1), max(round(r.h * scale), 1))
 
     def hit(self, pos: QPoint) -> tuple[int | None, str | None]:
         """The box at ``pos`` and what of it: an edge or corner ("t", "br"…)
         or "move" (inside). The picked box first, then the top one."""
-        if self._pixmap is None:
+        if self._pixmap is None or self._frame()[1] <= 0:
             return None, None
         order = list(range(len(self.areas) - 1, -1, -1))
-        if self.selected is not None:
+        if self.selected is not None and 0 <= self.selected < len(self.areas):
             order.remove(self.selected)
             order.insert(0, self.selected)
         h = self.HANDLE
@@ -283,7 +306,8 @@ class RedactEditor(QWidget):
             r = Rect(x0, y0, x1 - x0, y1 - y0)
         what, _ = self.areas[self.selected]
         self.areas[self.selected] = (what, r)
-        self._render()
+        self._dirty = True
+        self.update()
 
     def mouseReleaseEvent(self, event) -> None:
         if self._drag is None:
@@ -322,9 +346,18 @@ class RedactEditor(QWidget):
             painter.setPen(QColor(str(MUTED)))
             painter.drawText(self.rect(), Qt.AlignCenter, tr(self._empty))
             return
-        frame, _ = self._frame()
+        frame, scale = self._frame()
+        if scale <= 0:
+            return
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        painter.drawPixmap(frame, self._pixmap)
+        if self._dirty and self._base_pixmap is not None:
+            painter.drawPixmap(frame, self._base_pixmap)
+            fill = QColor(redact.FILL[2], redact.FILL[1], redact.FILL[0])
+            blur_fill = QColor(redact.FILL[2], redact.FILL[1], redact.FILL[0], 180)
+            for what, r in sorted(self.areas, key=lambda a: a[0] not in redact.BLURRED):
+                painter.fillRect(self.shown(r), blur_fill if what in redact.BLURRED else fill)
+        else:
+            painter.drawPixmap(frame, self._pixmap)
         accent = QColor(str(ACCENT))
         font = painter.font()
         font.setPixelSize(11)

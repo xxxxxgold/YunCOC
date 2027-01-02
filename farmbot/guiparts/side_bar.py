@@ -11,6 +11,7 @@ from PySide6.QtGui import QAction, QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QCompleter, QWidget
 from qfluentwidgets import FluentIcon as FIF, LineEdit, MenuAnimationType, NavigationWidget, TransparentToolButton
 from qfluentwidgets.components.widgets.line_edit import CompleterMenu
+from shiboken6 import isValid
 
 from farmbot import motion
 from farmbot.guiparts.cards import _mirror_text_margins
@@ -84,7 +85,7 @@ class FoundMenu(CompleterMenu):
         if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter):
             row = self.view.currentRow()
             self.close()
-            if row >= 0:
+            if 0 <= row < len(self.items):
                 self.activated.emit(self.items[row])
             else:
                 self.lineEdit.returnPressed.emit()
@@ -238,11 +239,15 @@ class FindSetting(NavigationWidget):
                 self.found.setdefault(label, card)
         self.model.setStringList(list(self.found) or ([tr("No setting found")] if words else []))
         # Pages not opened yet: made one by one, their settings listed as they come.
-        self.looking = bool(words) and self.window_.make_next(self._again)
+        if not words:
+            self.looking = self.entered = False
+        elif not self.looking:
+            self.looking = self.window_.make_next(self._again)
 
     def _again(self) -> None:
+        self.looking = False
         if not self.box.text() or not self.box.isVisible():
-            self.looking = self.entered = False
+            self.entered = False
             return
         self.search(self.box.text())
         if self.entered:  # (Enter was pressed before anything was found)
@@ -260,5 +265,5 @@ class FindSetting(NavigationWidget):
     def _picked(self, label: str) -> None:
         card = self.found.get(label)
         QTimer.singleShot(0, self.box, self.box.clear)  # (after the list has put its text in the box)
-        if card is not None:
+        if card is not None and isValid(card):
             self.window_.go_to_card(card)

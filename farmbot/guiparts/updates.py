@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QAbstractButton
 from qfluentwidgets import FluentIcon as FIF, InfoBar, InfoBarIcon, InfoBarPosition, PrimaryPushButton, PushButton
+from shiboken6 import isValid
 
 from farmbot import diag, splash
 from farmbot.guiparts.dialogs import WhatsNewDialog
@@ -26,8 +27,9 @@ class UpdatesMixin:
         repo = self.config.bot.update_repo
         if self.farm > 1:  # the main window looks for updates for every farm
             return
-        if not repo or self.update_busy or not (force or self.config.bot.check_updates):
+        if not repo or self.update_busy or getattr(self, "_update_checking", False) or not (force or self.config.bot.check_updates):
             return
+        self._update_checking = True
         if force:
             self.update_button.setEnabled(False)
             self._update_note("Asking GitHub…")
@@ -35,16 +37,22 @@ class UpdatesMixin:
         def work() -> None:
             from farmbot import update
 
-            self.events.put(("update", (update.check(repo, force=force), force)))
+            try:
+                checked = update.check(repo, force=force)
+            except Exception as exc:
+                log.warning("Update failed: %s", diag.failure(exc))
+                checked = update.Check(None, f"Something went wrong: {exc}")
+            self.events.put(("update", (checked, force)))
 
         self._spawn(work)
 
     def _show_update(self, check, force: bool) -> None:
         from farmbot.update import can_install
 
-        self.update_button.setEnabled(True)
-        if self.update_staged:
+        self._update_checking = False
+        if self.update_busy or self.update_staged:
             return
+        self.update_button.setEnabled(True)
         release = check.release
         if force or release:
             self._update_note(check.note)
@@ -128,8 +136,9 @@ class UpdatesMixin:
         self._spawn(work)
 
     def _show_update_progress(self, done: int, total: int) -> None:
-        if total:
-            self.update_progress.setValue(int(done * 100 / total))
+        if total > 0 and self.update_release is not None:
+            pct = min(max(int(done * 100 / total), 0), 100)
+            self.update_progress.setValue(pct)
             self._update_note(f"Downloading COCFARM {self.update_release.version}… "
                                         f"{done / 2**20:.0f} of {total / 2**20:.0f} MB")
 
@@ -195,4 +204,12 @@ class UpdatesMixin:
         notes = (whatsnew.latest() if force
                  else whatsnew.unseen(self.config_path.with_name("update.json"), first_run=self.first_run))
         if notes:
-            WhatsNewDialog(notes, self._shown()).show()  # not modal: nothing waits on it
+            old = getattr(self, "_whats_new_dialog", None)
+            if old is not None and isValid(old):
+                old.close()
+                old.deleteLater()
+            dialog = WhatsNewDialog(notes, self._shown())
+            dialog.setAttribute(Qt.WA_DeleteOnClose, True)
+            dialog.finished.connect(dialog.deleteLater)
+            self._whats_new_dialog = dialog
+            dialog.show()  # not modal: nothing waits on it

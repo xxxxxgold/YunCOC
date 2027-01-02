@@ -100,9 +100,20 @@ def _subtitle(text: str) -> BodyLabel:
 
 def to_pixmap(image: np.ndarray) -> QPixmap:
     """A BGR OpenCV image as a QPixmap."""
-    rgb = np.ascontiguousarray(image[:, :, ::-1])
+    if image is None or image.size == 0:
+        return QPixmap()
+    import cv2
+
+    if image.dtype != np.uint8:
+        image = image.astype(np.uint8, copy=False)
+    if image.ndim == 2:
+        rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
+    elif image.shape[2] == 4:
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGRA2RGB)
+    else:
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     h, w = rgb.shape[:2]
-    return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy())
+    return QPixmap.fromImage(QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888))
 
 
 def _muted(label: QLabel) -> QLabel:

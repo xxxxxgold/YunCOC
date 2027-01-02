@@ -279,3 +279,148 @@ def test_playmodes_load_caches_by_mtime_and_pictures_caches_lookalike(tmp_path, 
         app.processEvents()
     finally:
         window.close()
+
+
+def test_cycle44_canvas_to_pixmap_castle_armies_and_pages_safety(monkeypatch):
+    pytest.importorskip("farmbot.gui")
+    import numpy as np
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtWidgets import QLabel, QWidget
+    from shiboken6 import delete
+
+    from farmbot import castle
+    from farmbot.geometry import Rect
+    from farmbot.gui import create_app
+    from farmbot.guiparts.canvas import CropCanvas, RedactEditor
+    from farmbot.guiparts.looks import to_pixmap
+    from farmbot.guiparts.pages import Page, TabbedPage
+    from farmbot.guiparts.pickers import CastleArmies
+
+    app = create_app()  # noqa: F841
+    # to_pixmap handles empty, grayscale, BGR, and BGRA safely.
+    assert to_pixmap(np.zeros((0, 0, 3), dtype=np.uint8)).isNull()
+    assert to_pixmap(np.full((12, 20), 128, dtype=np.uint8)).size().width() == 20
+    assert to_pixmap(np.full((12, 20, 4), 128, dtype=np.uint8)).size().height() == 12
+    assert to_pixmap(np.full((12, 20, 3), 128, dtype=np.uint8)).size().width() == 20
+
+    # CropCanvas and RedactEditor tolerate 0x0 size, out-of-range selected, and defer _render during drag.
+    img = np.full((100, 160, 3), 90, dtype=np.uint8)
+    cc = CropCanvas()
+    cc.resize(0, 0)
+    cc.set_image(img)
+    assert cc._frame()[1] == 0.0 and cc._to_image(QPoint(5, 5)) == QPoint(0, 0)
+
+    ed = RedactEditor()
+    ed.resize(0, 0)
+    ed.set_image(img, [("name", Rect(10, 10, 30, 20))])
+    assert ed._frame()[1] == 0.0 and ed.hit(QPoint(5, 5)) == (None, None)
+    ed.resize(320, 200)
+    ed.selected = 99
+    assert ed.hit(QPoint(5, 5)) == (None, None)
+    renders = 0
+    real_render = ed._render
+
+    def count_render():
+        nonlocal renders
+        renders += 1
+        return real_render()
+
+    monkeypatch.setattr(ed, "_render", count_render)
+    ed.selected = 0
+    ed._drag = ("move", QPoint(10, 10), Rect(10, 10, 30, 20), False)
+    ed.areas[0] = ("name", Rect(20, 20, 30, 20))
+    ed._dirty = True
+    assert renders == 0
+    assert ed.view() is not None and renders == 1
+
+    # CastleArmies: _copy_up on last level is safe; binding enable/disable preserves last-level disabled state
+    # and does not leave copy_button stuck disabled after toggling parent enabled state.
+    ca = CastleArmies(castle.CASTLES[:3], {})
+    last_lv = list(ca.castles)[-1]
+    first_lv = list(ca.castles)[0]
+    ca.show_level(last_lv)
+    ca._copy_up()  # no IndexError
+    b = ca.binding()
+    b.enable(False)
+    ca.show_level(first_lv)
+    b.enable(True)
+    assert ca.copy_button.isEnabled()
+    ca.show_level(last_lv)
+    b.enable(True)
+    assert not ca.copy_button.isEnabled()
+
+    # TabbedPage.show_tab ignores unknown key; Page.follow_to skips deleted widgets.
+    tp = TabbedPage("t", "T", "S")
+    tp.tab("a", "A")
+    tp.show_tab("missing")
+    assert tp.current == "a"
+    page = Page("p", "P")
+    lbl = QLabel("hi")
+    page.layout_.addWidget(lbl)
+    page.follow(lbl)
+    delete(lbl)
+    page.follow_to(0.5)
+
+
+def test_cycle44_making_undo_prefilled_fold_and_busy_single_changed(tmp_path, monkeypatch):
+    pytest.importorskip("farmbot.gui")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+
+    from farmbot.gui import FarmbotWindow, create_app
+    from farmbot.guiparts.cards import FoldCard
+
+    app = create_app()
+    window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
+    try:
+        # _undo_tab removes pickers and preset_errors registered during a failed tab step.
+        window.pickers = getattr(window, "pickers", {})
+        window.pickers["fake.pick"] = object()
+        window.preset_errors["fake.preset"] = QLabel("err")
+        body = window.pages["Dashboard"]
+        added = {k: [] for k in (*window._BY_PATH, *window._REGISTERS)}
+        added["pickers"].append("fake.pick")
+        added["preset_errors"].append("fake.preset")
+        window._undo_tab(body, body.layout_.count(), added)
+        assert "fake.pick" not in window.pickers and "fake.preset" not in window.preset_errors
+
+        # _filling tolerates a FoldCard that was already filled synchronously.
+        fc = FoldCard(window.start_button.icon(), "Test fold")
+        fc.fill = lambda: None
+        making = window._filling(fc)
+        fc.fill_now()
+        window._make_all(making)
+        assert making not in window._making
+
+        # Clicking the "When every builder is busy" segmented control fires _changed() once, not 3x.
+        window.show_page("Home village", "upgrades", soon=False)
+        changed = 0
+        real_changed = window._changed
+
+        def count_changed(*a, **kw):
+            nonlocal changed
+            changed += 1
+            return real_changed(*a, **kw)
+
+        monkeypatch.setattr(window, "_changed", count_changed)
+        seg = window.bindings["upgrade.wake_up"].widgets[0]
+        seg.items["pause"].click()
+        assert changed == 1
+
+        # settings_index() returns cached list between identical states and invalidates after _changed().
+        idx1 = window.settings_index()
+        idx2 = window.settings_index()
+        assert idx1 is idx2
+        window._changed(save=False)
+        assert window.settings_index() is not idx1
+
+        # _whats_new dialog sets WA_DeleteOnClose and replaces any open previous instance.
+        window._whats_new(force=True)
+        first = window._whats_new_dialog
+        assert first is not None and first.testAttribute(Qt.WA_DeleteOnClose)
+        window._whats_new(force=True)
+        assert window._whats_new_dialog is not first
+        window._whats_new_dialog.close()
+        app.processEvents()
+    finally:
+        window.close()

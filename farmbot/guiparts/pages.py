@@ -337,8 +337,11 @@ class Page(SmoothScrollArea):
         widgets, start, _ = self._opening
         self._opening = (widgets, start, x)
         body = self.widget()
-        tops = [w.mapTo(body, QPoint(0, 0)).y() for w in widgets if body.isAncestorOf(w)]
-        ends = [w.mapTo(body, QPoint(0, w.height())).y() for w in widgets if body.isAncestorOf(w)]
+        if not isValid(body):
+            return
+        live = [w for w in widgets if isValid(w) and body.isAncestorOf(w)]
+        tops = [w.mapTo(body, QPoint(0, 0)).y() for w in live]
+        ends = [w.mapTo(body, QPoint(0, w.height())).y() for w in live]
         if not tops:
             return
         to = round(start + (self._middle_of(min(tops), max(ends)) - start) * x)
@@ -479,6 +482,8 @@ class TabbedPage(QWidget):
 
     def show_tab(self, key: str, soon: bool = False) -> None:
         """Show the tab, its settings made first (``soon``: made in pieces once it shows)."""
+        if key not in self.tab_pages:
+            return
         if key in self.unbuilt and not soon:
             self.build_tab(key)
         self.current = key
