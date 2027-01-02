@@ -91,7 +91,7 @@ class Devices:
                 kept = json.loads(self.path.read_text("utf-8"))
                 if pin := kept["pin"]:
                     self._pin = (bytes.fromhex(pin["salt"]).hex(), bytes.fromhex(pin["hash"]).hex())
-                self._wrong_all = int(kept["wrong"])
+                self._wrong_all = max(0, int(kept["wrong"]))
                 self._all = {str(k): {"name": str(d["name"])[:60], "since": float(d["since"]), "seen": float(d["seen"])}
                              for k, d in kept["devices"].items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -102,26 +102,32 @@ class Devices:
     def _save(self) -> None:
         if self.path is None:
             return
-        temp = self.path.with_suffix(".tmp")
+        temp = self.path.with_name(f".{self.path.name}.tmp{os.getpid()}-{threading.get_ident()}")
         pin = {"salt": self._pin[0], "hash": self._pin[1]} if self._pin else None
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             temp.write_text(json.dumps({"pin": pin, "wrong": self._wrong_all, "devices": self._all}), "utf-8")
             os.replace(temp, self.path)
         except OSError as exc:
+            temp.unlink(missing_ok=True)
             log.warning("The dashboard's PIN and devices not saved: %s", exc)
 
     # ---- the PIN
     @property
     def has_pin(self) -> bool:
-        return self._pin is not None
+        with self._lock:
+            return self._pin is not None
 
     def set_pin(self, pin: str) -> str:
         """Makes ``pin`` the PIN ("": none) and signs every device out. Why it can't be, or ""."""
         if pin and (problem := pin_problem(pin)):
             return problem
-        salt = secrets.token_hex(16)
+        hashed = None
+        if pin:
+            salt = secrets.token_hex(16)
+            hashed = (salt, _slow_hash(pin, salt))
         with self._lock:
-            self._pin = (salt, _slow_hash(pin, salt)) if pin else None
+            self._pin = hashed
             self._wrong, self._wrong_all = {}, 0
             self.sign_out_all()
         return ""
@@ -129,7 +135,8 @@ class Devices:
     @property
     def locked(self) -> bool:
         """Too many wrong PINs: none is taken until :meth:`allow`."""
-        return self._pin is not None and self._wrong_all >= WRONG_ALL
+        with self._lock:
+            return self._pin is not None and self._wrong_all >= WRONG_ALL
 
     def allow(self) -> None:
         """PINs are taken again (the button on the PC)."""

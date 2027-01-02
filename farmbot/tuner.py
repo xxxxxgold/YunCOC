@@ -25,6 +25,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import random
 import threading
 import time
@@ -79,9 +80,13 @@ def load(path: Path | None) -> dict:
 
 def _save(path: Path, state: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = path.with_name(path.name + ".new")
-    fresh.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    fresh.replace(path)  # (never half written)
+    fresh = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+    try:
+        fresh.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        fresh.replace(path)  # (never half written)
+    except OSError:
+        fresh.unlink(missing_ok=True)
+        raise
 
 
 # -- the army, and what a trial belongs to -------------------------------------
@@ -176,7 +181,8 @@ def _finish(setup: dict, outcome: str, found: judge.Verdict | None = None) -> No
 def _lost(setup: dict) -> None:
     """The battle begun last wasn't counted. A change that loses many more than the settings do is given up."""
     trial = setup["trial"]
-    trial["lost"][trial["open"]] += 1
+    if trial["open"] in trial["lost"]:
+        trial["lost"][trial["open"]] += 1
     trial["open"] = None
     if trial["lost"][NEW] - trial["lost"][OWN] >= LOST_MORE:
         _finish(setup, "worse")
@@ -277,7 +283,9 @@ class Battle:
         if not 0 < now - self.started < LONGEST:
             return "it took too long"
         if self.setup:
-            knob = BY_NAME[self.knob]
+            knob = BY_NAME.get(self.knob)
+            if knob is None:
+                return "its setting is no longer supported"
             if record.get("settings", {}).get(knob.name, self.value) != self.value:
                 return "it was fought with other settings"
             if not knob.applies(self.base, army):
@@ -356,6 +364,9 @@ def _begin(battle: Battle, game: Game, cfg: Config, path: Path, kind: str, town_
         _save(path, state)
         return  # (this battle shows the army)
     setup = _setup(state, cfg, kind)
+    setup["wins"] = [w for w in setup["wins"] if w.get("knob") in BY_NAME]
+    if setup["trial"] and setup["trial"].get("knob") not in BY_NAME:
+        setup["trial"] = None
     own = _with(cfg.attack, {w["knob"]: w["value"] for w in setup["wins"]})
     if setup["trial"] and setup["trial"]["open"]:
         _lost(setup)  # (it never came back: failed, stopped, or taken over)
@@ -392,14 +403,15 @@ def status(path: Path | None, cfg: Config) -> list[str]:
     settings of the last battles."""
     if planned_by_commander(cfg):
         return [words.on_hold()]
-    state = load(path)
+    with LOCK:
+        state = load(path)
     lines = []
     for kind in (FARM, STARS):
         setup = _current(state, cfg, kind)
         if setup is None:
             continue
-        lines += [words.learned(kind, win) for win in setup["wins"]]
-        if setup["trial"]:
+        lines += [words.learned(kind, win) for win in setup["wins"] if win.get("knob") in BY_NAME]
+        if setup["trial"] and setup["trial"].get("knob") in BY_NAME:
             lines.append(words.trying(kind, setup["trial"]))
         elif setup["done"]:
             lines.append(words.finished(kind, len(setup["done"])))
@@ -416,8 +428,21 @@ def _current(state: dict, cfg: Config, kind: str) -> dict | None:
 
 def wins(path: Path | None, cfg: Config) -> list[dict]:
     """The changes in use, the last learned last."""
-    state = load(path)
-    return [w for kind in (FARM, STARS) for w in (_current(state, cfg, kind) or {}).get("wins", [])]
+    with LOCK:
+        state = load(path)
+    return [w for kind in (FARM, STARS) for w in (_current(state, cfg, kind) or {}).get("wins", [])
+            if w.get("knob") in BY_NAME]
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+    try:
+        fresh.write_bytes(data)
+        fresh.replace(path)
+    except OSError:
+        fresh.unlink(missing_ok=True)
+        raise
 
 
 def _change(path: Path, change: Callable[[dict], None]) -> Callable[[], None]:
@@ -430,7 +455,9 @@ def _change(path: Path, change: Callable[[dict], None]) -> Callable[[], None]:
     def put_back() -> None:
         with LOCK:
             if before is not None:
-                path.write_bytes(before)
+                _write_bytes_atomic(path, before)
+            else:
+                path.unlink(missing_ok=True)
 
     return put_back
 
@@ -438,14 +465,26 @@ def _change(path: Path, change: Callable[[dict], None]) -> Callable[[], None]:
 def undo_last(path: Path, cfg: Config) -> Callable[[], None] | None:
     """The change learned last is no longer used, nor tried again with this
     army. What puts it back; None: there was none."""
-    def drop(state: dict) -> None:
+    with LOCK:
+        before = path.read_bytes() if path.exists() else None
+        state = load(path)
         setups = [s for s in (_current(state, cfg, kind) for kind in (FARM, STARS)) if s and s["wins"]]
+        if not setups:
+            return None
         setup = max(setups, key=lambda s: s["wins"][-1]["at"])
         win = setup["wins"].pop()
-        setup["done"][f"{win['knob']}={win['value']}"]["outcome"] = "undone"
+        setup["done"].setdefault(f"{win['knob']}={win['value']}", {})["outcome"] = "undone"
         setup["trial"] = None  # (it was fought with that change on both sides)
+        _save(path, state)
 
-    return _change(path, drop) if wins(path, cfg) else None
+    def put_back() -> None:
+        with LOCK:
+            if before is not None:
+                _write_bytes_atomic(path, before)
+            else:
+                path.unlink(missing_ok=True)
+
+    return put_back
 
 
 def forget(path: Path) -> Callable[[], None]:

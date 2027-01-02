@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
 import tomllib
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from datetime import date
@@ -1243,13 +1244,19 @@ class Config:
             raise ValueError("device.serial must look like an adb serial (127.0.0.1:5555 or emulator-5554)")
         if self.bot.update_repo and not REPO_RE.fullmatch(self.bot.update_repo):
             raise ValueError('bot.update_repo must look like "owner/name" (or be blank)')
-        if self.notify.discord_webhook and not WEBHOOK_RE.fullmatch(self.notify.discord_webhook.strip()):
-            raise ValueError("notify.discord_webhook must be a Discord webhook address"
-                             " (https://discord.com/api/webhooks/...)")
-        if self.notify.telegram_token and not TELEGRAM_TOKEN_RE.fullmatch(self.notify.telegram_token.strip()):
-            raise ValueError("notify.telegram_token must look like a bot token (123456:ABC...)")
-        if self.ai.ollama_url and not web_address(self.ai.ollama_url):
-            raise ValueError("ai.ollama_url must be a web address (http://localhost:11434)")
+        if self.notify.discord_webhook:
+            self.notify.discord_webhook = self.notify.discord_webhook.strip()
+            if not WEBHOOK_RE.fullmatch(self.notify.discord_webhook):
+                raise ValueError("notify.discord_webhook must be a Discord webhook address"
+                                 " (https://discord.com/api/webhooks/...)")
+        if self.notify.telegram_token:
+            self.notify.telegram_token = self.notify.telegram_token.strip()
+            if not TELEGRAM_TOKEN_RE.fullmatch(self.notify.telegram_token):
+                raise ValueError("notify.telegram_token must look like a bot token (123456:ABC...)")
+        if self.ai.ollama_url:
+            self.ai.ollama_url = self.ai.ollama_url.strip()
+            if not web_address(self.ai.ollama_url):
+                raise ValueError("ai.ollama_url must be a web address (http://localhost:11434)")
         if self.ai.commander not in COMMANDERS:
             raise ValueError(f"ai.commander must be one of {COMMANDERS}")
         if self.ai.commander_by not in COMMANDER_BY:
@@ -1391,7 +1398,7 @@ def save_config(config: Config, path: str | Path) -> None:
     ending = "\r\n" if path.is_file() and b"\r\n" in path.read_bytes() else "\n"
     # Written beside it, then put in its place: a crash or a full disk mid-save
     # leaves the old file whole, never a cut-off one that won't load.
-    temp = path.with_name(f".{path.name}.tmp{os.getpid()}")
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
     try:
         with temp.open("w", encoding="utf-8", newline=ending) as fh:
             fh.write(text if text is not None else dump_config(config))

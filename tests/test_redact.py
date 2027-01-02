@@ -194,3 +194,11 @@ def test_redact_editor_clears_drag_on_mid_drag_delete_undo_and_escape():
     editor.mouseReleaseEvent(mouse(QEvent.MouseButtonRelease, c.x() + 20, c.y() + 15))
     assert editor._drag is None
     editor.close()
+
+
+def test_redact_read_text_and_cover_handle_empty_and_tiny_regions():
+    assert redact.read_text(np.zeros((0, 0, 3), np.uint8), 1.5) is None
+    img = np.full((60, 80, 3), 180, np.uint8)
+    assert redact.read_text(img, 0) is None
+    out = redact.cover(img.copy(), [("war map", Rect(0, 0, 5, 5))])
+    assert out.shape == img.shape

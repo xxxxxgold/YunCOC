@@ -671,3 +671,30 @@ def test_a_farming_change_that_gives_up_wins_for_speed_isnt_better():
 
     assert judge.compare(judge.FARM, rows(1))[0] > 0.1
     assert judge.compare(judge.FARM, rows(0))[0] < -0.1
+
+
+def test_tuner_drops_removed_knobs_and_handles_null_open_and_missing_done(farm):
+    _begun(farm)
+    state = farm.state
+    setup = state["setups"][-1]
+    setup["wins"].append({"knob": "removed_knob", "value": 99, "was": 1, "at": 1.0, "gain": 0.1, "battles": 90})
+    setup["trial"]["knob"] = "removed_knob"
+    setup["trial"]["open"] = None
+    tuner._lost(setup)  # open=None must not raise KeyError
+    tuner._save(farm.path, state)
+    assert tuner.wins(farm.path, farm.cfg) == []
+    assert tuner.status(farm.path, farm.cfg)
+    battle = farm.begin()
+    assert battle.cfg is not None
+    # undo_last with a missing done entry must not raise KeyError, and put_back restores atomically.
+    state = farm.state
+    setup = state["setups"][-1]
+    k = knobs.KNOBS[0]
+    setup["wins"] = [{"knob": k.name, "value": k.tries[0], "was": getattr(farm.cfg.attack, k.name), "at": 2.0,
+                      "gain": 0.1, "battles": 90}]
+    setup["done"].pop(f"{k.name}={k.tries[0]}", None)
+    tuner._save(farm.path, state)
+    put_back = tuner.undo_last(farm.path, farm.cfg)
+    assert put_back is not None and tuner.wins(farm.path, farm.cfg) == []
+    put_back()
+    assert len(tuner.wins(farm.path, farm.cfg)) == 1

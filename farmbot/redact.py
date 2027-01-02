@@ -191,7 +191,9 @@ def read_text(image: np.ndarray, zoom: float) -> list[tuple[Rect, str]] | None:
     import subprocess
     import tempfile
 
-    bigger = cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
+    if image is None or getattr(image, "size", 0) == 0 or zoom <= 0:
+        return None
+    bigger = image if zoom == 1 else cv2.resize(image, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_CUBIC)
     seen = winocr.look(bigger, OCR_TIMEOUT)
     if seen is not None:
         return [(Rect(*(round(v / zoom) for v in line[:4])), line[4].strip()) for line in seen[1]]
@@ -290,19 +292,24 @@ def war_text(screen: np.ndarray) -> list[Rect] | None:
 
     height, width = screen.shape[:2]
     s = height / BASE_HEIGHT
-    gray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
+    left, right = round(WAR_TEXT[0] * s), round(WAR_TEXT[1] * s)
+    room = max(2, round(TEXT_ROOM * s))
+    pad = room + 24
+    x0, x1 = max(0, left - pad), min(width, right + pad)
+    crop = screen[:, x0:x1] if x1 > x0 else screen
+    offset_x = x0 if x1 > x0 else 0
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     raised = cv2.cvtColor(cv2.createCLAHE(clipLimit=6, tileGridSize=(16, 16)).apply(gray), cv2.COLOR_GRAY2BGR)
     with ThreadPoolExecutor(3) as pool:  # (each takes most of a second: side by side)
         reads = [pool.submit(read_lines, image, zoom)
-                 for image, zoom in ((screen, 2), (light_text(screen), 3), (raised, 2))]
+                 for image, zoom in ((crop, 2), (light_text(crop), 3), (raised, 2))]
         reads = [r.result() for r in reads]
     if all(r is None for r in reads):
         return None
-    left, right = round(WAR_TEXT[0] * s), round(WAR_TEXT[1] * s)
     banner = _scaled(WAR_BANNER, height)
-    room = max(2, round(TEXT_ROOM * s))
     boxes = []
-    for r in [line for lines in reads for line in lines or []] + text_marks(screen):
+    ocr_rects = [Rect(r.x + offset_x, r.y, r.w, r.h) for lines in reads for r in (lines or [])]
+    for r in ocr_rects + text_marks(screen):
         middle_x = r.x + r.w / 2
         in_banner = (banner.x <= r.x and r.x + r.w <= banner.x + banner.w
                      and banner.y <= r.y and r.y + r.h <= banner.y + banner.h)
@@ -350,7 +357,8 @@ def cover(image: np.ndarray, areas: list[tuple[str, Rect]]) -> np.ndarray:
         if x1 <= x0 or y1 <= y0:
             continue
         if what in BLURRED:
-            small = cv2.resize(image[y0:y1, x0:x1], None, fx=1 / 12, fy=1 / 12, interpolation=cv2.INTER_AREA)
+            small = cv2.resize(image[y0:y1, x0:x1], (max(1, (x1 - x0) // 12), max(1, (y1 - y0) // 12)),
+                               interpolation=cv2.INTER_AREA)
             image[y0:y1, x0:x1] = cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR)
         else:
             image[y0:y1, x0:x1] = FILL

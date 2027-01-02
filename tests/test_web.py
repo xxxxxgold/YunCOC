@@ -924,3 +924,25 @@ def test_web_script_avoids_double_render_and_reenables_controls():
     assert "res.status===401||res.status===403" in web.SCRIPT
     assert "controls[i].isConnected" in web.SCRIPT
     assert "await look(true)" in web.SCRIPT
+
+
+def test_webdata_village_survives_out_of_range_timestamps_and_webauth_parent_dir(tmp_path):
+    from farmbot import townhall, webauth, webdata
+
+    export = {"timestamp": 1_700_000_000_000, "buildings": [
+        {"data": 1000001, "lvl": 14, "cnt": 1}, {"data": 1000015, "lvl": 1, "cnt": 4},
+        {"data": 1000009, "lvl": 18, "cnt": 1, "timer": 100}]}
+    path = tmp_path / "BadTs.village.json"
+    townhall.save(path, json.dumps(export), "2026-12-23")
+    v = webdata.village(path, 1_790_000_000)
+    assert v is not None and v["read"] == "" and v["old"] is True
+    # webauth creates missing parent dir and clamps negative wrong counts on load.
+    auth_path = tmp_path / "nested" / "web-devices.json"
+    auth = webauth.Devices(auth_path)
+    assert auth.set_pin("482917") == ""
+    assert auth.has_pin and auth_path.exists()
+    data = json.loads(auth_path.read_text("utf-8"))
+    data["wrong"] = -5
+    auth_path.write_text(json.dumps(data), "utf-8")
+    reloaded = webauth.Devices(auth_path)
+    assert reloaded._wrong_all == 0 and not reloaded.locked

@@ -17,6 +17,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **TOML 配置安全、多线程原子写入与学习器/Web/脱敏加固**：
+  - `configparts/tomltext.py` 与 `config.py` 修复字符串含换行符或控制字符写入 `farmbot.toml` 导致配置损坏无法重载的严重缺陷（全面按 TOML 1.0 基本字符串转义），在 `validate()` 中归一化清理 Webhook/Token/Ollama URL 首尾空白，并为 `save_config()` 临时文件增加线程 ID 隔离防多线程竞争覆盖。
+  - `tuner.py` 修复 `undo_last()` 锁外检查 TOCTOU 竞态、缺失 `done` 键 `KeyError`、`put_back()` 非原子覆写、`_lost()` `open=None` 崩溃与移除/改名旋钮导致学习器永久失效的问题，为 `status()`/`wins()` 补齐读取锁与临时文件异常清理。
+  - `webauth.py` 与 `webdata.py` 为 `has_pin`/`locked` 补齐线程锁、将 `scrypt` 移出锁外、原子保存前自动建目录并清理残留临时文件及防负错误计数；`webdata.village()` 兜底非法/毫秒级时间戳防 Windows 触发全盘 HTTP 500，且 `_read()` 复用单次 `townhall._read_kept()` 消除双倍磁盘读与 JSON 解析。
+  - `redact.py` 修复 `read_text()` 空图/零缩放与 `cover()` 小于 6px 模糊区触发 `cv2.error` 崩溃，并在 `war_text()` 三路 OCR 前按 `WAR_TEXT` 横向裁切省去约 30%–40% 无效像素。
 - **配兵、部落战捐兵与主控容错加固**：
   - `army_build.py` 将 `GameNotInFront` 纳入 `_game_gone()` 防止游戏闪退被吞并触发向桌面回退旧配兵，并为 `_fill_row`、`_pick_hero` 与 `build_army` 三处 `finally` 补齐中止/停止保护防误触或掩盖原始异常；跳过每行最后单位后的冗余截屏与卡片重扫，并在 `_picker_shows` 中先判面板再按区域扫描 `T.CASTLE_ROW`。
   - `war_donate.py` 适配 16:9 宽屏居中偏移（`DONATE_AREA`、`FILL_TEXT`、`FILL_BAR`、`SLOTS`、`WAR` 与 `MAP_SPOT`）并加固越界切片与缺失模板/字库保护；补齐 `donate_to_all` 的 `Stopped`/`GameNotInFront`/`DeviceError` 退出防误触；修复满援分支 `continue` 误空转（改为 `break`）、过滤非兵种模板并缓存缩放图、省去每基地重复 `refresh()`。

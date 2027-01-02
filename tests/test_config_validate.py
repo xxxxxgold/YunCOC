@@ -60,3 +60,22 @@ def test_a_number_outside_its_limits_is_refused_in_the_window():
         for right in (field.low, field.high):
             values, errors = form.validate({field.path: str(right)})
             assert field.path not in errors and values[field.path] == right, (field.path, right)
+
+
+def test_save_config_escapes_control_chars_and_strips_urls(tmp_path):
+    from farmbot.config import Config, load_config, save_config
+
+    cfg = Config()
+    cfg.notify.discord_webhook = "  https://discord.com/api/webhooks/123456/abcdef\n"
+    cfg.notify.telegram_chat_id = "chat\nline2\r\t\x7f"
+    cfg.attack.recipe = "my\nrecipe"
+    path = tmp_path / "farmbot.toml"
+    save_config(cfg, path)
+    loaded = load_config(path)
+    assert loaded.notify.discord_webhook == "https://discord.com/api/webhooks/123456/abcdef"
+    assert loaded.notify.telegram_chat_id == "chat\nline2\r\t\x7f"
+    assert loaded.attack.recipe == "my\nrecipe"
+    # Second save exercises _updated_toml line-by-line path too.
+    loaded.attack.recipe = "updated\nrecipe"
+    save_config(loaded, path)
+    assert load_config(path).attack.recipe == "updated\nrecipe"

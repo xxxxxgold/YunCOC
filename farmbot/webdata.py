@@ -65,10 +65,23 @@ def compared(rows: list[history.Row], today: date) -> list[dict]:
     return out
 
 
+def _safe_dt(ts: float | int | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        return datetime.fromtimestamp(ts)
+    except (OSError, OverflowError, ValueError, TypeError):
+        return None
+
+
 @lru_cache(64)
 def _read(path: str, stamp: int) -> tuple[townhall.Village, dict] | None:
-    village, kept = townhall.load(path), townhall.load_export(path)
-    return (village, townhall.overview(kept[0])) if village and kept else None
+    read = townhall._read_kept(path)
+    if read is None:
+        return None
+    kept, village = read
+    village.read_on = str(kept.get("read_on", ""))
+    return village, townhall.overview(kept["export"])
 
 
 def village(path: Path, now: float) -> dict | None:
@@ -88,11 +101,15 @@ def village(path: Path, now: float) -> dict | None:
                                        ("builder", ("lab",), "Star Laboratory", 0)):
         mine = [j for j in under if j.where == where and j.slot in slots]  # (soonest first)
         if mine or total or title == "Laboratory" and v.has(townhall.LABORATORY):
+            jobs = []
+            for j in mine:
+                done_dt = _safe_dt(j.ends)
+                jobs.append({"name": j.short, "to": j.level + 1 if j.level else None, "left": tracker.left(j, now),
+                             "ends": j.ends, "done": f"{done_dt:%a %d %b, %H:%M}" if done_dt else ""})
             groups.append({"title": title, "busy": min(len(mine), total) if total else len(mine), "of": total,
-                           "jobs": [{"name": j.short, "to": j.level + 1 if j.level else None, "left": tracker.left(j, now), "ends": j.ends,
-                                     "done": f"{datetime.fromtimestamp(j.ends):%a %d %b, %H:%M}"} for j in mine]})
+                           "jobs": jobs})
     progress = bob.progress(v)
-    when = datetime.fromtimestamp(v.timestamp) if v.timestamp else None
+    when = _safe_dt(v.timestamp)
     return {"town_hall": v.town_hall, "groups": groups,
             "read": f"{when:%a %d %b, %H:%M}" if when else "", "old": when is None or now - v.timestamp > OLD,
             "heroes": [(name, level) for id_, name in gamedata.HEROES.items()
