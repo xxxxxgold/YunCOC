@@ -148,9 +148,29 @@ def _multipart(fields: list[tuple[str, str, str | None]], files: list[tuple[str,
     return body, f"multipart/form-data; boundary={boundary}"
 
 
+def _cn_webhook_payload(url: str, title: str, text: str) -> dict | None:
+    """Auto-format WeCom / DingTalk / Feishu (Lark) bot webhook payloads when pasted into webhook URL."""
+    low = (url or "").strip().lower()
+    if "qyapi.weixin.qq.com" in low:
+        return {"msgtype": "markdown", "markdown": {"content": f"### {title}\n{text}"}}
+    if "oapi.dingtalk.com" in low:
+        return {"msgtype": "markdown", "markdown": {"title": title, "text": f"### {title}\n{text}"}}
+    if "open.feishu.cn" in low or "open.larksuite.com" in low:
+        return {"msgtype": "text", "content": {"text": f"{title}\n{text}"}}
+    return None
+
+
 def _post(url: str, payload: dict, files: dict) -> None:
     """Send the message, with the logo and any images attached."""
     headers = {"User-Agent": f"COCFARM/{__version__}"}
+    cn_body = _cn_webhook_payload(url, *plain(payload))
+    if cn_body is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
+        request = urllib.request.Request(url, data=json.dumps(cn_body, ensure_ascii=False).encode("utf-8"),
+                                         headers=headers)
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            response.read()
+        return
     files = dict(files)
     logo = _logo()
     if logo is None:

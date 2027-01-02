@@ -143,3 +143,37 @@ def test_hide_secrets_redacts_url_encoded_telegram_token():
     n = Notifier(cfg)
     redacted = n._hide_secrets("https://api.telegram.org/bot12345:abc%2Fdef%2Bghi/sendMessage failed")
     assert "abc" not in redacted and "<hidden>" in redacted
+
+
+def test_cn_webhook_auto_formatting(monkeypatch):
+    import json
+    from farmbot import notify
+
+    sent = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'{"errcode":0}'
+
+    def fake_open(req, timeout=0):
+        sent.append((req.full_url, req.get_header("Content-type"), json.loads(req.data.decode("utf-8"))))
+        return _Resp()
+
+    monkeypatch.setattr(notify.urllib.request, "urlopen", fake_open)
+    payload = {"embeds": [{"title": "Storage full", "description": "Gold is full."}]}
+    for url in (
+        "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+        "https://oapi.dingtalk.com/robot/send?access_token=test",
+        "https://open.feishu.cn/open-apis/bot/v2/hook/test-uuid",
+    ):
+        notify._post(url, payload, {})
+    assert len(sent) == 3
+    assert sent[0][2]["msgtype"] == "markdown" and "Storage full" in sent[0][2]["markdown"]["content"]
+    assert sent[1][2]["msgtype"] == "markdown" and sent[1][2]["markdown"]["title"] == "Storage full"
+    assert sent[2][2]["msgtype"] == "text" and "Storage full" in sent[2][2]["content"]["text"]

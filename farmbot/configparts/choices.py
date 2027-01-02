@@ -58,10 +58,14 @@ RESOURCES = ("gold", "elixir", "dark")
 PACKAGE_RE = re.compile(r"[A-Za-z]\w*(\.\w+)+")
 SERIAL_RE = re.compile(r"[A-Za-z0-9._:-]*")  # (blank: the one found)
 REPO_RE = re.compile(r"[\w.-]+/[\w.-]+")
-# A Discord webhook, also posting into a forum thread (?thread_id=...) or
-# in Slack's or GitHub's format (/slack, /github).
-WEBHOOK_RE = re.compile(r"https://(ptb\.|canary\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+"
-                        r"(/(slack|github))?(\?[\w=&%-]*)?")
+# A Discord webhook (optionally posting into a forum thread or Slack/GitHub format),
+# or an official WeCom / DingTalk / Feishu (Lark) group bot webhook.
+WEBHOOK_RE = re.compile(
+    r"https://(ptb\.|canary\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+(/(slack|github))?(\?[\w=&%-]*)?"
+    r"|https://qyapi\.weixin\.qq\.com/cgi-bin/webhook/send\?[\w=&%-]+"
+    r"|https://oapi\.dingtalk\.com/robot/send\?[\w=&%-]+"
+    r"|https://open\.(feishu\.cn|larksuite\.com)/open-apis/bot/v2/hook/[\w-]+"
+)
 TELEGRAM_TOKEN_RE = re.compile(r"\d+:[\w-]+")
 
 

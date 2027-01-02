@@ -237,7 +237,7 @@ def test_the_installer_swaps_the_program_and_keeps_your_files(tmp_path):
     assert not (app / "_internal" / "gone.dll").exists()
     assert read("farmbot.toml") == "mine" and read("attacks.csv") == "mine"
     assert read("templates/buttons/attack.png") == "new" and read("templates/buttons/my_own.png") == "mine"
-    assert "Updated" in (app / "_update" / "install.log").read_text()
+    assert "Updated" in (app / "_update" / "install.log").read_text(encoding="utf-8")
 
 
 @windows_only
@@ -249,7 +249,7 @@ def test_the_installer_puts_the_old_version_back_if_it_fails(tmp_path):
     with (app / "_internal" / "lib.dll").open():  # held open: the folder can't be moved
         run_installer(commands[0] + ["-Tries", "2"])
     assert (app / "YunCOC.exe").read_text() == "old" and (app / "_internal" / "lib.dll").read_text() == "old"
-    assert "Putting the old version back" in (app / "_update" / "install.log").read_text()
+    assert "Putting the old version back" in (app / "_update" / "install.log").read_text(encoding="utf-8")
 
 
 def test_a_restart_waits_for_cocfarm_to_close_then_opens_it_as_it_was(monkeypatch, tmp_path):

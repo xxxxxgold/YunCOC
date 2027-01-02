@@ -15,9 +15,9 @@ from farmbot.config import Config
 from farmbot.game import Game, T
 from farmbot.tasks import airzap, attack, darkrun, walk as hero_walk
 from farmbot.vision import TemplateLibrary, Vision
-from tests import conftest
-from tests.conftest import FakeClock, FakeDevice
-from tests.test_plan import CountingBattle, base_screen, battle_on
+import conftest
+from conftest import FakeClock, FakeDevice
+from test_plan import CountingBattle, base_screen, battle_on
 
 AD_A = (900, 300)
 DRILL_A = (700, 320)
@@ -60,7 +60,7 @@ def test_queen_walk_zap_dragons_runs_airzap_then_queen_walk_and_air_warden() -> 
          patch.object(airzap, "zap", side_effect=lambda *a: (events.append("airzap"), airzap.Struck(gone=[AD_A]))[1]), \
          patch.object(hero_walk, "ready", side_effect=lambda g, c: c.attack.hero_walk if c.attack.hero_walk != "off" else None), \
          patch.object(hero_walk, "walk", side_effect=lambda *a, **kw: (events.append("queen_walk"), _dummy_walk())[1]), \
-         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a: events.append(f"warden:{c.attack.warden_mode}")):
+         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a, **kw: events.append(f"warden:{c.attack.warden_mode}")):
         attack.attack(game, cfg, for_stars=False)
     assert events[:3] == ["airzap", "warden:air", "queen_walk"], events
     assert battle.deployed
@@ -74,7 +74,7 @@ def test_queen_walk_edrag_runs_queen_walk_without_airzap() -> None:
          patch.object(airzap, "zap", side_effect=lambda *a: (events.append("airzap"), airzap.Struck())[1]), \
          patch.object(hero_walk, "ready", side_effect=lambda g, c: c.attack.hero_walk), \
          patch.object(hero_walk, "walk", side_effect=lambda *a, **kw: (events.append("queen_walk"), _dummy_walk())[1]), \
-         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a: events.append(f"warden:{c.attack.warden_mode}")):
+         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a, **kw: events.append(f"warden:{c.attack.warden_mode}")):
         attack.attack(game, cfg, for_stars=False)
     assert "airzap" not in events
     assert events[:2] == ["warden:air", "queen_walk"], events
@@ -88,7 +88,7 @@ def test_edrag_spam_uses_opposite_pair_sides_and_air_warden() -> None:
          patch.object(plan, "opposite_pair", side_effect=lambda *a: (events.append("pair_sides"), orig_pair(*a))[1]), \
          patch.object(airzap, "zap", side_effect=lambda *a: (events.append("airzap"), airzap.Struck())[1]), \
          patch.object(darkrun, "zap", side_effect=lambda *a: (events.append("darkrun"), darkrun.Zapped())[1]), \
-         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a: events.append(f"warden:{c.attack.warden_mode}")):
+         patch.object(attack, "set_warden_mode", side_effect=lambda g, c, *a, **kw: events.append(f"warden:{c.attack.warden_mode}")):
         attack.attack(game, cfg, for_stars=False)
     assert "pair_sides" in events and "warden:air" in events
     assert "airzap" not in events and "darkrun" not in events

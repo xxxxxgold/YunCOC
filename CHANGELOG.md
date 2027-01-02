@@ -103,6 +103,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **更新日志 UTF-8 编码、检查按钮防死锁、登录页提前返回、企微/钉钉/飞书 Webhook 通知及测试导入修复**：
+  - `update.py` 的安装脚本 `Say()` 显式以 `-Encoding UTF8` 写入 `install.log`，并统一测试侧按 UTF-8 读取，修复 PowerShell 7 + 中文 Windows 下的 GBK 解码异常。
+  - `guiparts/checks.py` 为「立即检查」后台线程与 `_show_game()` 增加 `sent_final` / `try-finally` 保护并透传 `game.package`，杜绝异常分支下检查按钮永久锁死；`gamecheck.py` 在游戏已在前台时将等待上限收敛至 25 秒，并在连续 2 次检测到登录页时提前返回。
+  - `configparts/choices.py` 与 `notify.py` 扩展官方企业微信、钉钉及飞书/Lark 群机器人 Webhook 校验与自动载荷格式化（原有 Discord 逻辑及非法域名拦截不变）。
+  - `tests/test_archetypes_battle.py` 修正同目录导入路径，支持直接运行 `pytest` 收集执行。
 - **都城突袭连点漏兵、结算盲等断线、无中心点漏放骷髅与幽灵法术等待修复**：
   - `tasks/capital.py` 修复 `_drop()` 在 OCR 读出卡面兵数并清卡（`n >= have`）时若快点丢帧仅补 1 拍就退出导致残兵滞留兵栏的缺陷（保留按余量留兵场景精确不超拍）；为 `raid_capital()` 补齐 `GameNotInstalled` 中止守卫避免缺包后继续回城清理；将 `_raid_once()` 的 230 秒盲等替换为 `_wait_for_result_map()`（校验前台、处理 `TRY_AGAIN`/`RELOAD` 断线弹窗并复用当前帧结果），并对结果页地图按钮增加 3 次校验点击。
   - `tasks/capital.py` 修复 `battle()` 在 `middle is None` 时整张跳过骷髅法术（改仅保护随机兜底）、`_timed()` 在未读兵数的冰冻/弹跳法术放空灰化后仍排入 4–6 秒幽灵等待延误治疗时机，以及 `_pan()` 在 `_corner()` 空切片时触发 `RuntimeWarning` 的缺陷。

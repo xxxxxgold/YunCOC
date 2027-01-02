@@ -71,3 +71,14 @@ def test_said_in_plain_words():
 def test_a_village_isnt_the_login_screen(real_vision):
     _, game, _, _ = _bot(real_vision, fixture("home.webp"))
     assert screens.identify(game) is not screens.Screen.LOGIN
+
+
+def test_logged_in_exits_early_on_persistent_login_screen(make_game, monkeypatch):
+    game, _ = make_game(lambda d: np.zeros((920, 1600, 3), np.uint8))
+    game.device.foreground_package = lambda: "com.supercell.clashofclans"
+    monkeypatch.setattr(gamecheck, "in_a_village", lambda g: False)
+    monkeypatch.setattr(screens, "identify", lambda g, refresh=True: screens.Screen.LOGIN)
+    t0 = game.clock()
+    assert gamecheck.logged_in(game, "com.supercell.clashofclans", timeout=60.0, clock=game.clock) is False
+    # Exits after 2 consecutive LOGIN hits (~3s), far shorter than the 60s timeout.
+    assert game.clock() - t0 < 10.0

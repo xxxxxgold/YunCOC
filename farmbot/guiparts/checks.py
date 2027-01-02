@@ -192,30 +192,40 @@ class ChecksMixin:
             from farmbot.game import Game
             from farmbot.vision import Vision
 
+            sent_final = False
             try:
-                device = open_device(cfg_snap.device)
-                h, w = device.screenshot().shape[:2]
-                self.events.put(("device", (True, f"✓ Connected to {name}")))
-            except Exception as exc:
-                log.warning("Couldn't connect: %s", diag.failure(exc))
-                self.events.put(("device", (False, str(exc))))
-                self.events.put(("game", (None, None)))
-                return
-            try:
-                package = cfg_snap.device.package
-                found = gamecheck.installed(device, package)
-                if not found:
-                    self.events.put(("game", (found, found)))
+                try:
+                    device = open_device(cfg_snap.device)
+                    h, w = device.screenshot().shape[:2]
+                    self.events.put(("device", (True, f"✓ Connected to {name}")))
+                except Exception as exc:
+                    log.warning("Couldn't connect: %s", diag.failure(exc))
+                    self.events.put(("device", (False, str(exc))))
+                    self.events.put(("game", (None, None)))
+                    sent_final = True
                     return
-                self.events.put(("game", (True, None)))
-                game = Game(device, Vision(lib_snap, cfg_snap.bot.threshold),
-                            ui_scale=cfg_snap.device.ui_scale, window_scale=cfg_snap.device.window_scale,
-                            picture_scales=cfg_snap.device.picture_scales)
-                signed_in = gamecheck.logged_in(game, package)
-                self.events.put(("game", (True, signed_in, "" if signed_in else gamecheck.why_not(game))))
-            except Exception as exc:  # noqa: BLE001 - said, and the button freed: never stuck on "Checking…"
-                log.warning("Couldn't check the game: %s", diag.failure(exc))
-                self.events.put(("game", (None, None)))
+                try:
+                    package = cfg_snap.device.package
+                    found = gamecheck.installed(device, package)
+                    if not found:
+                        self.events.put(("game", (found, found)))
+                        sent_final = True
+                        return
+                    self.events.put(("game", (True, None)))
+                    game = Game(device, Vision(lib_snap, cfg_snap.bot.threshold),
+                                ui_scale=cfg_snap.device.ui_scale, window_scale=cfg_snap.device.window_scale,
+                                picture_scales=cfg_snap.device.picture_scales)
+                    game.package = package
+                    signed_in = gamecheck.logged_in(game, package)
+                    self.events.put(("game", (True, signed_in, "" if signed_in else gamecheck.why_not(game))))
+                    sent_final = True
+                except Exception as exc:  # noqa: BLE001 - said, and the button freed: never stuck on "Checking…"
+                    log.warning("Couldn't check the game: %s", diag.failure(exc))
+                    self.events.put(("game", (None, None)))
+                    sent_final = True
+            finally:
+                if not sent_final:
+                    self.events.put(("game", (None, None)))
 
         self._spawn(work)
 
@@ -270,23 +280,25 @@ class ChecksMixin:
             label.setText(text)
             tint(label, colour)
 
-        show(self.game_installed, installed, "✓ Installed", "✗ Not installed", "Couldn't check")
-        if installed is False:
-            show(self.game_logged_in, False, "", "✗ Install the game first", "")
-            self._show_fix("Clash of Clans isn't installed in the emulator. Open the Play Store in the emulator, "
-                           "install it, sign in, then check again.", "retry", "Check again")
-        else:
-            show(self.game_logged_in, logged_in, "✓ Signed in (the village loaded)",
-                 "✗ The village didn't load", "Checking…" if installed else "Couldn't check")
-            if logged_in is False:
-                self._show_fix(NO_VILLAGE[why], "retry", "Check again")
-            elif installed is None and self.fix_card.isHidden():  # (else it says why there's no connection)
-                self._show_fix("The emulator didn't answer. Wait until its home screen shows, then check again.",
-                               "retry", "Check again")
-        if not (installed and logged_in is None):  # (installed, still looking at the village: not done yet)
-            self.test_button.setEnabled(True)
-        if installed and logged_in:
-            self.fix_card.hide()
-            _refit_soon(self.fix_card)
-            self.check_passed = True
-        self._onboarding_check()
+        try:
+            show(self.game_installed, installed, "✓ Installed", "✗ Not installed", "Couldn't check")
+            if installed is False:
+                show(self.game_logged_in, False, "", "✗ Install the game first", "")
+                self._show_fix("Clash of Clans isn't installed in the emulator. Open the Play Store in the emulator, "
+                               "install it, sign in, then check again.", "retry", "Check again")
+            else:
+                show(self.game_logged_in, logged_in, "✓ Signed in (the village loaded)",
+                     "✗ The village didn't load", "Checking…" if installed else "Couldn't check")
+                if logged_in is False:
+                    self._show_fix(NO_VILLAGE[why], "retry", "Check again")
+                elif installed is None and self.fix_card.isHidden():  # (else it says why there's no connection)
+                    self._show_fix("The emulator didn't answer. Wait until its home screen shows, then check again.",
+                                   "retry", "Check again")
+            if installed and logged_in:
+                self.fix_card.hide()
+                _refit_soon(self.fix_card)
+                self.check_passed = True
+        finally:
+            if not (installed and logged_in is None):  # (installed, still looking at the village: not done yet)
+                self.test_button.setEnabled(True)
+            self._onboarding_check()

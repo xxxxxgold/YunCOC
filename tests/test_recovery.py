@@ -310,7 +310,7 @@ def test_a_new_version_that_closes_before_its_window_shows_is_rolled_back(tmp_pa
     assert (app / "YunCOC.exe").read_bytes() == stand_in("hostname.exe")
     assert (app / "farmbot.toml").read_text() == "mine"
     assert state["skip"] == "1.1.0" and state["rolled_back"] == "1.1.0"
-    log = (app / "_update/install.log").read_text()
+    log = (app / "_update/install.log").read_text(encoding="utf-8")
     assert "exit code 2" in log and "Back on the old version" in log
     note = update.finished_install(app / "update.json", app / "_update", current="1.0.0")
     assert note.startswith("YunCOC 1.1.0 couldn't start on this PC, so YunCOC 1.0.0 was put back.")
@@ -320,7 +320,7 @@ def test_a_new_version_that_closes_before_its_window_shows_is_rolled_back(tmp_pa
 def test_a_new_version_that_cant_even_be_opened_is_rolled_back(tmp_path):
     app, state = watched_install(tmp_path, None)
     assert (app / "_internal/lib.dll").read_text() == "1.0.0" and state["skip"] == "1.1.0"
-    assert "couldn't be opened" in (app / "_update/install.log").read_text()
+    assert "couldn't be opened" in (app / "_update/install.log").read_text(encoding="utf-8")
 
 
 @windows_only
@@ -331,7 +331,7 @@ def test_a_new_version_that_cant_even_be_opened_is_rolled_back(tmp_path):
 def test_a_new_version_that_starts_is_kept(tmp_path, new_exe, state):
     app, after = watched_install(tmp_path, new_exe, state)
     assert (app / "_internal/lib.dll").read_text() == "1.1.0" and "skip" not in after
-    assert "YunCOC 1.1.0 started" in (app / "_update/install.log").read_text()
+    assert "YunCOC 1.1.0 started" in (app / "_update/install.log").read_text(encoding="utf-8")
 
 
 def settings_folder(root: Path, **files: str) -> Path:

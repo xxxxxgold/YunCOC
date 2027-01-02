@@ -605,7 +605,7 @@ $work = Join-Path $App "_update"
 $old = Join-Path $work "old"
 $log = Join-Path $work "install.log"
 $keep = @(@KEEP@)
-function Say($text) { Add-Content -Path $log -Value "$(Get-Date -Format s)  $text" }
+function Say($text) { Add-Content -Path $log -Encoding UTF8 -Value "$(Get-Date -Format s)  $text" }
 function Retry([scriptblock]$step) {
     # Windows or an antivirus can hold a file for a moment after COCFARM closes.
     for ($i = 1; ; $i++) { try { & $step; return } catch { if ($i -ge $Tries) { throw }; Start-Sleep -Milliseconds 500 } }

@@ -38,6 +38,9 @@ def test_validate_accepts_real_addresses():
     lambda c: setattr(c.ai, "ollama_url", "localhost:11434"),  # (no http://: the AI adds it)
     lambda c: setattr(c.notify, "discord_webhook", "https://discord.com/api/webhooks/1/ab-c?thread_id=22"),
     lambda c: setattr(c.notify, "discord_webhook", "https://discordapp.com/api/webhooks/1/ab/slack"),
+    lambda c: setattr(c.notify, "discord_webhook", "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc-123"),
+    lambda c: setattr(c.notify, "discord_webhook", "https://oapi.dingtalk.com/robot/send?access_token=abc123"),
+    lambda c: setattr(c.notify, "discord_webhook", "https://open.feishu.cn/open-apis/bot/v2/hook/abc-123"),
     lambda c: setattr(c.device, "serial", ""),  # (blank: the one found)
     lambda c: setattr(c.device, "serial", "emulator-5554"),
     lambda c: setattr(c.bot, "update_repo", ""),  # (update checks off)

@@ -49,12 +49,20 @@ def logged_in(game: Game, package: str, timeout: float = LOGIN_TIMEOUT,
               clock: Callable[[], float] = time.monotonic) -> bool:
     """Start the game if needed and wait for a village. False if none shows
     within ``timeout`` (not logged in, or a popup/update in the way)."""
-    if game.device.foreground_package() != package:
+    from farmbot import screens
+
+    already_open = game.device.foreground_package() == package
+    if not already_open:
         game.device.start_app(package)
-    deadline = clock() + timeout
+    wait_limit = min(timeout, 25.0) if already_open else timeout
+    deadline = clock() + wait_limit
+    login_hits = 0
     while True:
         if in_a_village(game):
             return True
+        login_hits = login_hits + 1 if screens.identify(game, refresh=False) is screens.Screen.LOGIN else 0
+        if login_hits >= 2:  # Persistent login screen: stop waiting early instead of burning full timeout
+            return False
         if clock() >= deadline:
             return False
         game.wait(3)
