@@ -69,7 +69,9 @@ def unit_on(art: np.ndarray, pictures: dict[str, np.ndarray]) -> str | None:
 def in_army(screen: np.ndarray, area: Rect, picture: np.ndarray) -> bool:
     """Whether the army window's ``area`` (the army's rows, not the Clan
     Castle's) shows the unit ``picture``."""
-    part = screen[max(0, area.y):area.y + area.h, max(0, area.x):area.x + area.w]
+    part = screen[max(0, area.y):max(0, area.y + area.h), max(0, area.x):max(0, area.x + area.w)]
+    if not part.size:
+        return False
     for size in ARMY_SIZES:
         sized = cv2.resize(picture, None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
         if sized.shape[0] > part.shape[0] or sized.shape[1] > part.shape[1]:

@@ -71,15 +71,29 @@ ROW_BELOW = 1.6  # a row's price ends this many "Wall x" heights below its text
 PRICE_X, PRICE_Y, PRICE_W, PRICE_H = 9.5, 0.4, 7, 1.4
 
 
-def _walls_in_view(game: Game) -> list:
+def _wall_list_region(game: Game) -> Rect | None:
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > LIST_TOP + LIST_BOTTOM_FROM_BOTTOM:
+        w, h = size
+        pw = min(w, 600)
+        y0 = max(0, LIST_TOP - 20)
+        return Rect(max(0, w - pw), y0, pw, max(1, h - LIST_BOTTOM_FROM_BOTTOM - y0))
+    return None
+
+
+def _walls_in_view(game: Game, *, settled: bool = False) -> list:
     """The "Wall x N" rows on show once the list has stopped gliding, top
     to bottom (two looks a moment apart agree)."""
+    reg = _wall_list_region(game)
+    find = (lambda: game.find_all(T.WALL_SUGGESTION, region=reg)) if reg is not None else (lambda: game.find_all(T.WALL_SUGGESTION))
     game.refresh()
-    before = sorted(game.find_all(T.WALL_SUGGESTION), key=lambda m: m.y)
+    before = sorted(find(), key=lambda m: m.y)
+    if settled:
+        return before
     for _ in range(5):
         game.wait(WALL_VIEW_POLL)
         game.refresh()
-        walls = sorted(game.find_all(T.WALL_SUGGESTION), key=lambda m: m.y)
+        walls = sorted(find(), key=lambda m: m.y)
         if [m.y // 4 for m in walls] == [m.y // 4 for m in before]:
             return walls
         before = walls
@@ -93,11 +107,11 @@ def find_wall_entry(game: Game) -> Match | None:
     w, h = game.size
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
     bottom = h - LIST_BOTTOM_FROM_BOTTOM
-    walls = _walls_in_view(game)
+    walls = _walls_in_view(game, settled=True)
     for _ in range(MAX_SORTED_SCROLLS):
         if walls:
             break
-        before = game.screen.copy()
+        before = game.screen.copy() if game.screen is not None else None
         # Overlapping, slow pages keep a short wall block from being skipped.
         distance = min(LIST_PAGE, max(1, y - LIST_TOP))
         game.swipe(x, y, x, y - distance, duration_ms=SLOW_SWIPE_MS)
@@ -113,7 +127,7 @@ def find_wall_entry(game: Game) -> Match | None:
         # A whole row below the bottom wall that isn't a wall: it's the last.
         if walls[-1].y + pitch + walls[-1].h < bottom:
             return walls[-1]
-        before = game.screen.copy()
+        before = game.screen.copy() if game.screen is not None else None
         game.swipe(x, y, x, y - LIST_STEP, duration_ms=SLOW_SWIPE_MS)
         moved = _walls_in_view(game)
         if not moved:
@@ -133,7 +147,7 @@ def first_wall(game: Game) -> Match | None:
     w, h = game.size
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
     bottom = h - LIST_BOTTOM_FROM_BOTTOM
-    walls = _walls_in_view(game)
+    walls = _walls_in_view(game, settled=True)
     for _ in range(MAX_SORTED_SCROLLS):
         if walls and walls[0].y + round(ROW_BELOW * walls[0].h) < bottom:
             return walls[0]
@@ -144,6 +158,8 @@ def first_wall(game: Game) -> Match | None:
         walls = _walls_in_view(game)
         if list_still(before, game.screen):
             return walls[0] if walls else None  # the list's end
+    if walls and walls[0].y + round(ROW_BELOW * walls[0].h) < bottom:
+        return walls[0]
     return None
 
 

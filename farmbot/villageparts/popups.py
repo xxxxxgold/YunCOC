@@ -191,8 +191,15 @@ def _await_reload(game: Game) -> None:
     Chief!") instead of stopping on the loading screen (2 Dec: a search
     then failed, "battle button not visible")."""
     deadline = game.clock() + RELOAD_WAIT
+    prefetch = getattr(game, "prefetch", None)
     while game.clock() < deadline:
         game.refresh()
+        if callable(prefetch) and getattr(game, "screen", None) is not None:
+            looks = [(b, None) for b in POPUP_BUTTONS if game.has(b)]
+            if game.has(T.BATTLE):
+                looks.append((T.BATTLE, None))
+            if looks:
+                prefetch(looks)
         if (game.has(T.BATTLE) and game.find(T.BATTLE)) or any(game.has(b) and game.find(b) for b in POPUP_BUTTONS):
             game.wait(RELOAD_AFTER, exact=True)
             return
@@ -222,10 +229,10 @@ def leave_battle(game: Game) -> bool:
     return True
 
 
-def _close_region(game: Game):
+def _close_region(game: Game) -> Rect | None:
     """Upper 45% of the screen where window/modal close X buttons sit, or None on stubs."""
-    from farmbot.geometry import Rect
-
+    if not isinstance(game, Game) or "click" in game.__dict__:
+        return None
     size = getattr(game, "size", None)
     if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
         w, h = size

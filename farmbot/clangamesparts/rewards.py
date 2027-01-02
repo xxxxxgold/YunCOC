@@ -21,15 +21,20 @@ REWARD_COLUMN = 60  # px: rewards this near across are one tier
 CONFIRM_WORDS = ("claim", "collect", "select", "choose", "confirm", "okay", "ok")
 
 
-def _save(game: Game, step: str) -> None:
+def _save(game: Game, step: str, screen: np.ndarray | None = None) -> None:
     from farmbot import imagefile
+    from farmbot.device import DeviceError, GameNotInstalled, GaveUp
+    from farmbot.game import GameNotInFront, Stopped
 
+    img = screen if screen is not None else game.refresh()
     try:
         LOGS.mkdir(exist_ok=True)
         old = sorted(LOGS.glob("clan_games_" + "[0-9]" * 8 + "-" + "[0-9]" * 6 + "_*.png"))  # only the bot's own
         for stale in old[:max(0, len(old) - PICTURES_KEPT + 1)]:
             stale.unlink()
-        imagefile.write(str(LOGS / f"clan_games_{datetime.now():%Y%m%d-%H%M%S}_{step}.png"), game.refresh())
+        imagefile.write(str(LOGS / f"clan_games_{datetime.now():%Y%m%d-%H%M%S}_{step}.png"), img)
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
+        raise
     except Exception as exc:  # noqa: BLE001 - only a record
         log.debug("Clan Games: couldn't save the %s picture: %s", step, exc)
 

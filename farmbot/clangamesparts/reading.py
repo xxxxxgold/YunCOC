@@ -113,4 +113,4 @@ def catch_note(game: Game, wait: float = NOTE_WAIT) -> np.ndarray | None:
     if title is None:
         return np.zeros((0, 0, 3), np.uint8)
     x, y, w, h = NOTE_BAR
-    return game.screen[max(0, title.y + y):title.y + y + h, max(0, title.x + x):title.x + x + w].copy()
+    return game.screen[max(0, title.y + y):max(0, title.y + y + h), max(0, title.x + x):max(0, title.x + x + w)].copy()

@@ -143,7 +143,7 @@ def read_board(game: Game) -> list[Tile]:
     _scroll["swipe"] = (x, y, y - SCROLL_BY)
     _show_page(game, 1)
     more = [t for t in read_tiles(game, page=1)
-            if not any(t.points == o.points and float(np.abs(_signature(t.art) - _signature(o.art)).mean()) < 6
+            if not any(t.points == o.points and _same_picture(t.art, o.art)
                        for o in tiles)]  # rows seen in both views (or a board that didn't scroll)
     if more:
         log.info("Clan Games: %d more challenge(s) further down the board", len(more))
@@ -184,7 +184,7 @@ def read_progress(game: Game) -> tuple[int, int] | None:
                           game.vision)
 
 
-def _read_fraction(part: np.ndarray, vision=None) -> tuple[int, int] | None:
+def _read_fraction(part: np.ndarray, vision=None, *, raw: bool = True) -> tuple[int, int] | None:
     """A white "8/10" on a bar: by the pictures of its digits, else by the
     OCR, the white alone first (the bar's yellow behind it confuses it)."""
     if not part.size:
@@ -196,7 +196,8 @@ def _read_fraction(part: np.ndarray, vision=None) -> tuple[int, int] | None:
     white = ((hsv[..., 1] < 60) & (hsv[..., 2] > 200)).astype(np.uint8) * 255
     plain = cv2.copyMakeBorder(cv2.cvtColor(255 - white, cv2.COLOR_GRAY2BGR), 10, 10, 10, 10,
                                cv2.BORDER_CONSTANT, value=(255, 255, 255))
-    return _fraction(_ocr(plain, 2.0)) or _fraction(_ocr(part, 2.0))
+    found = _fraction(_ocr(plain, 2.0))
+    return found if (found is not None or not raw) else _fraction(_ocr(part, 2.0))
 
 
 def note_says(part: np.ndarray, vision=None) -> str | tuple[int, int]:
@@ -210,7 +211,7 @@ def note_says(part: np.ndarray, vision=None) -> str | tuple[int, int]:
     lines = _ocr(part, 2.0)
     if _completed(lines):
         return "done"
-    return _fraction(lines) or _read_fraction(part) or ""
+    return _fraction(lines) or _read_fraction(part, raw=False) or ""
 
 
 def read_note(game: Game, wait: float = NOTE_WAIT) -> str | tuple[int, int] | None:
@@ -228,12 +229,13 @@ def read_score(game: Game) -> tuple[int, int] | None:
     bx, by, bw, bh = SCORE_BOX
     x, y = title.point
     screen = game.screen
-    return _read_fraction(screen[max(0, y + by):y + by + bh, max(0, x + bx):x + bx + bw], game.vision)
+    return _read_fraction(screen[max(0, y + by):max(0, y + by + bh), max(0, x + bx):max(0, x + bx + bw)], game.vision)
 
 
-def _open_tile(game: Game, tile: Tile):
+def _open_tile(game: Game, tile: Tile, *, closed: bool = False):
     """Tap the tile: its window's Start (or Trash), once it shows."""
-    _close_popup(game)
+    if not closed:
+        _close_popup(game)
     _show_page(game, tile.page)
     for _ in range(2):  # once more if the tap was lost (the last window still fading)
         game.tap(*tile.point)
@@ -269,6 +271,7 @@ def tell(game: Game, tile: Tile, memory: Memory | None) -> None:
     """Fill in what the challenge is: from memory, or its window."""
     if memory is not None and memory.recall(tile):
         return
+    closed = False
     if tile.points is not None:
         # Looked for again first: one that's over still holds the first place as the board opens,
         # then goes, and every challenge moves up one (each was told by its neighbour's window, 26 December).
@@ -277,7 +280,8 @@ def tell(game: Game, tile: Tile, memory: Memory | None) -> None:
             log.info("Clan Games: a challenge isn't where it was on the board; not told")
             return
         tile.point, tile.page = there.point, there.page
-    button = _open_tile(game, tile)
+        closed = True
+    button = _open_tile(game, tile, closed=closed) if _open_tile is _REAL_OPEN_TILE else _open_tile(game, tile)
     if button is None:
         log.info("Clan Games: a challenge's window didn't open")
         return
@@ -302,7 +306,7 @@ def read_going(game: Game) -> tuple[str, str | None] | None:
     if clock is None:
         return None
     cx, cy = clock.x + GOING_TO_TILE[0], clock.y + GOING_TO_TILE[1]
-    art = game.screen[max(0, cy - ART_HALF):cy + ART_HALF, max(0, cx - ART_HALF):cx + ART_HALF].copy()
+    art = game.screen[max(0, cy - ART_HALF):max(0, cy + ART_HALF), max(0, cx - ART_HALF):max(0, cx + ART_HALF)].copy()
     tile = Tile((cx, cy), None, art, unit=unit_on(art, _unit_pictures(game)),
                 builder=is_builder_card(game.screen, (cx, cy)))
     tell(game, tile, None)
@@ -334,7 +338,7 @@ def start(game: Game, tile: Tile, memory: Memory | None = None) -> bool:
     if found is None:
         log.info("Clan Games: %r isn't on the board any more", tile.name or "?")
         return False
-    button = _open_tile(game, found)
+    button = _open_tile(game, found, closed=True) if _open_tile is _REAL_OPEN_TILE else _open_tile(game, found)
     if button is None:
         return False
     name, _ = read_popup(game.screen, button.point, button.name.startswith(T.CG_TRASH))
@@ -454,8 +458,10 @@ def play(game: Game, cfg: ClanGamesConfig, builder: bool, memory: Memory | None 
                 score = landed
                 if memory is not None:
                     memory.score = landed[0]
-                if _at_goal(cfg, score):
-                    return Visit(capped=True, wait=24 * 60 * 60)
+            elif memory is not None and memory.score is not None:
+                score = (memory.score, score[1] if score is not None else 10000)
+            if _at_goal(cfg, score):
+                return Visit(capped=True, wait=24 * 60 * 60)
             done = read_progress(game) if going(game) else None
         if going(game):
             return _while_going(game, cfg, memory, done, score)
@@ -504,11 +510,14 @@ def _while_going(game: Game, cfg, memory: Memory | None, done: tuple[int, int] |
             key_of(what[0], memory.learned) == key_of(memory.going[0], memory.learned):
         what = (memory.going[0], what[1])  # (the same, read a little differently: its points are kept)
     if memory is not None:
-        if what and what != memory.going:
-            if memory.attempt is not None and memory.attempt["key"] != key_of(what[0], memory.learned):
-                memory.ended(gameslearn.TRASHED, f"{what[0]!r} is going instead")
-            memory.new_going(what)  # (another than was kept: its points aren't known)
-        memory.going, memory.sure = what, True
+        if what:
+            if what != memory.going:
+                if memory.attempt is not None and memory.attempt["key"] != key_of(what[0], memory.learned):
+                    memory.ended(gameslearn.TRASHED, f"{what[0]!r} is going instead")
+                memory.new_going(what)  # (another than was kept: its points aren't known)
+            memory.going, memory.sure = what, True
+        else:
+            what = memory.going
     name, kind = what or ("", None)
     if memory is not None and done is not None:
         if memory.progress is not None and done[0] > memory.progress:
@@ -555,10 +564,17 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, per_battl
         # One the farm can't do takes a place on the board for good: traded in, a new one comes in
         # (none can start for 10 minutes then; the best one is started after).
         swap = max(cant, key=lambda t: t.points or 0)
-        if open_board(game) and start(game, swap, memory) and trash(game):
-            log.info("Clan Games: traded in %r (one the farm can't do) for a new challenge; %r next",
-                     swap.name, chosen.name)
-            return Visit(traded=True, wait=TRASH_WAIT)
+        if open_board(game) and start(game, swap, memory):
+            if trash(game):
+                log.info("Clan Games: traded in %r (one the farm can't do) for a new challenge; %r next",
+                         swap.name, chosen.name)
+                return Visit(traded=True, wait=TRASH_WAIT)
+            _close_popup(game)
+            if memory is not None:
+                memory.new_going((swap.name, swap.kind), swap.points)
+                memory.sure = True
+            log.info("Clan Games: couldn't trade in %r", swap.name)
+            return Visit(going=True, wait=UNSURE_WAIT, kind=swap.kind, name=swap.name)
         log.info("Clan Games: couldn't trade in %r", swap.name)
     if chosen is not None:
         if not open_board(game):  # (closed for the army window)
@@ -582,9 +598,16 @@ def _from_board(game: Game, cfg, builder: bool, memory: Memory | None, per_battl
     if not open_board(game):
         return visit
     swap = min(tiles, key=lambda t: t.points or 0)
-    if start(game, swap, memory) and trash(game):
-        log.info("Clan Games: traded in %r (none could be done) for a new challenge", swap.name or "?")
-        return Visit(traded=True, wait=TRASH_WAIT)
+    if start(game, swap, memory):
+        if trash(game):
+            log.info("Clan Games: traded in %r (none could be done) for a new challenge", swap.name or "?")
+            return Visit(traded=True, wait=TRASH_WAIT)
+        _close_popup(game)
+        if memory is not None:
+            memory.new_going((swap.name, swap.kind), swap.points)
+            memory.sure = True
+        log.info("Clan Games: couldn't trade a challenge in")
+        return Visit(going=True, wait=UNSURE_WAIT, kind=swap.kind, name=swap.name)
     log.info("Clan Games: couldn't trade a challenge in")
     return visit
 
@@ -622,9 +645,14 @@ def _choose(game: Game, tiles: list[Tile], builder: bool, memory: Memory | None,
     def guess(tile: Tile) -> str | None:  # (its kind before it's opened)
         return "unit" if tile.unit else "builder" if tile.builder else None
 
+    opened = False
     for tile in sorted(tiles, key=lambda t: (t.page != here, -worth(t, guess(t)))):
+        if tell is _REAL_TELL and memory is not None and memory.recall(tile):
+            continue
         tell(game, tile, memory)
-    _close_popup(game)
+        opened = True
+    if opened:
+        _close_popup(game)
     doable = [t for t in tiles if t.kind and (t.kind != "builder" or builder)]
     if memory is not None and memory.learned is not None:
         memory.learned.refresh()
@@ -673,8 +701,8 @@ def collect_rewards(game: Game) -> bool | None:
     try:
         game.click(T.CG_REWARDS_TAB)
         game.wait(REWARD_TAP_WAIT)
-        _save(game, "rewards")
         screen = game.refresh()
+        _save(game, "rewards", screen)
         infos = game.find_all(T.CG_INFO, threshold=REWARD_SURE) if game.has(T.CG_INFO) else []
         # The rewards: tiles in colour in the tiers' columns, found from their
         # "i"s and from colour along the same rows.
@@ -711,3 +739,7 @@ def collect_rewards(game: Game) -> bool | None:
         stop = getattr(game, "stop_event", None)
         if not aborted and not (stop is not None and stop.is_set()):
             close_board(game)
+
+
+_REAL_OPEN_TILE = _open_tile
+_REAL_TELL = tell

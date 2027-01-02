@@ -136,7 +136,8 @@ def open_event_chests(game: Game, limit: int = 3) -> int:
             if game.find(T.CONTINUE):
                 break
         if not game.find(T.CONTINUE) and not game.wait_for(T.CONTINUE, timeout=CHEST_CONTINUE_WAIT):
-            game.refresh()
+            if getattr(game, "screen", None) is None:
+                game.refresh()
             skip_match = None
             if game.has(T.CHEST_SKIP):
                 w, h = game.size
@@ -348,8 +349,10 @@ def clear_popups(game: Game, rounds: int = 5) -> int:
             pressed += 1
             continue
         if in_chest_room(game) and not disconnected(game):
-            pressed += open_event_chests(game)
-            continue
+            opened = open_event_chests(game)
+            if opened:
+                pressed += opened
+                continue
         from farmbot.tasks.search import refresh_for_new_content
 
         if refresh_for_new_content(game):
@@ -450,7 +453,10 @@ def upgrade_walls(game: Game, cfg: WallsConfig, read_resources: Callable[..., Lo
         # numbers can't be read: zoomed out when they don't read (a pinch
         # finger on a building left selected would move it). Back from a
         # battle they read as the village is: it's left be.
-        game.deselect()
+        if isinstance(game, Game) and "deselect" not in game.__dict__:
+            game.deselect(refresh=False)
+        else:
+            game.deselect()
         loot = read_resources()
         if not loot:
             game.zoom_out()
@@ -480,15 +486,17 @@ def upgrade_walls(game: Game, cfg: WallsConfig, read_resources: Callable[..., Lo
     if not payable(loot, budget, keep, known):
         return skip()
     in_list = False
+    game._walls_sorted = False
     if list_open:
         # The upgrades left another tab or filter on: the walls' tab, sorted
         # Cost Min (the cheapest wall first). Without the filter's pictures,
         # the list is opened afresh, unfiltered.
         open_tab(game, "buildings")
         in_list = set_filter(game, sort=T.SORT_COST_MIN)
+        game._walls_sorted = in_list
         if not in_list:
             close_all_windows(game)
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     start, upgraded = loot, {}
@@ -500,7 +508,7 @@ def upgrade_walls(game: Game, cfg: WallsConfig, read_resources: Callable[..., Lo
             count, price, loot, in_list = _upgrade_walls(game, cfg, loot, [kind], keep, known, in_list)
             if count:
                 upgraded[kind] = (count, price)
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -527,6 +535,7 @@ def _upgrade_walls(game: Game, cfg: WallsConfig, loot: Loot, budget: list[str], 
     paid: the numbers beside the open list can't be read reliably), and
     whether the list is still open."""
     if not in_list:
+        game._walls_sorted = False
         close_all_windows(game)
         game.refresh()
         if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=WALL_LIST_OPEN):
@@ -535,12 +544,14 @@ def _upgrade_walls(game: Game, cfg: WallsConfig, loot: Loot, budget: list[str], 
         game.wait(WALL_LIST_SETTLE)
     # Sorted Cost Min, the first wall down the list is the cheapest; without
     # the filter's pictures, it's the last of the walls where the game lists
-    # them by itself. A list still open is still sorted.
-    if in_list and game.has(T.SORT_COST_MIN):
+    # them by itself. A list still open is still sorted only if Cost Min took.
+    if in_list and getattr(game, "_walls_sorted", False):
         entry = first_wall(game)
     elif set_filter(game, sort=T.SORT_COST_MIN):
+        game._walls_sorted = True
         entry = first_wall(game)
     else:
+        game._walls_sorted = False
         entry = find_wall_entry(game)
     if entry is None:
         log.info("No wall to upgrade in the list")
@@ -571,6 +582,10 @@ def _upgrade_walls(game: Game, cfg: WallsConfig, loot: Loot, budget: list[str], 
         return 0, None, loot, False
     spare = getattr(loot, kind) - keep[kind]
     if not price:
+        if red and kind == "gold":
+            known.pop("price", None)
+            log.info("Walls: %s", "not enough to pay for one (its price shows red)")
+            return 0, None, loot, False
         # Unread: the price last seen. Never tap Upgrade without knowing it's
         # paid for (short of loot, the game offers to make it up in gems).
         price = known.get("price")
@@ -595,6 +610,7 @@ def _upgrade_walls(game: Game, cfg: WallsConfig, loot: Loot, budget: list[str], 
     game.tap_match(buttons[kind])
     confirmed = _confirm_walls(game)
     if confirmed is None:
+        known.pop("price", None)
         return 0, None, loot, False  # it asked for gems (logged): left unpaid
     if not confirmed:
         log.info("Walls: the upgrade window didn't open (Confirm %.2f, Okay %.2f alike)",
@@ -719,7 +735,10 @@ def remove_home_obstacle(game: Game, kind: str, read_bank: Callable[[], Loot | N
 
 def _on_water(screen: np.ndarray, x: int, y: int) -> bool:
     """The lake, frozen or not, is what's around (x, y): the airship to the Clan Capital, say."""
-    around = cv2.cvtColor(screen[max(y - 22, 0):y + 23, max(x - 22, 0):x + 23], cv2.COLOR_BGR2HSV)
+    patch = screen[max(y - 22, 0):max(y + 23, 0), max(x - 22, 0):max(x + 23, 0)]
+    if not patch.size:
+        return False
+    around = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     # Around gravestones, and what looks like one in the village: 0.22 at most; by the airship: 0.97.
     return float(((around[..., 0] >= 85) & (around[..., 0] <= 125)).mean()) > 0.6
 
@@ -757,7 +776,7 @@ def collect_treasury(game: Game) -> bool:
     if not spots:
         log.info("Treasury: the Clan Castle wasn't found (no \"Full!\" or \"Request\" over it, no badge picture match)")
         return False
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     aborted = False
@@ -797,7 +816,7 @@ def collect_treasury(game: Game) -> bool:
             return False
         log.info("Collected the Clan Castle treasury")
         return True
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:

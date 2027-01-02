@@ -124,6 +124,8 @@ class Memory:
     def recall(self, tile: Tile) -> bool:
         """Fills in ``tile``'s challenge from one seen before with the same
         picture and points. False if none was."""
+        if tile.art is None or tile.art.size == 0:
+            return False
         sig = _signature(tile.art)
         for known, points, name, text, kind in self.known:
             if points == tile.points and float(np.abs(known - sig).mean()) < 6:
@@ -134,11 +136,15 @@ class Memory:
 
     def forget(self, tile: Tile) -> None:
         """Drops what's kept for ``tile``'s picture and points: its window said another name."""
+        if tile.art is None or tile.art.size == 0:
+            return
         sig = _signature(tile.art)
         self.known = [k for k in self.known if k[1] != tile.points or float(np.abs(k[0] - sig).mean()) >= 6]
 
     def keep(self, tile: Tile) -> None:
         """Remembers ``tile``'s challenge (the last 120 are kept)."""
+        if tile.art is None or tile.art.size == 0:
+            return
         self.known.append((_signature(tile.art), tile.points, tile.name, tile.text, tile.kind))
         del self.known[:-120]
 
@@ -203,6 +209,8 @@ def memory_path(village_path: str | Path | None) -> Path | None:
 
 
 def _signature(art: np.ndarray) -> np.ndarray:
+    if art is None or art.size == 0:
+        return np.zeros((16, 16), np.float32)
     grey = cv2.cvtColor(art, cv2.COLOR_BGR2GRAY) if art.ndim == 3 else art
     return cv2.resize(grey, (16, 16), interpolation=cv2.INTER_AREA).astype(np.float32)
 
@@ -211,4 +219,6 @@ STRETCH = 10 * 60  # s between two of its battles, at most: a break or a stopped
 
 
 def _same_picture(a: np.ndarray, b: np.ndarray) -> bool:
+    if a is None or b is None or a.size == 0 or b.size == 0:
+        return False
     return float(np.abs(_signature(a) - _signature(b)).mean()) < 6

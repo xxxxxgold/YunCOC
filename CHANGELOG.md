@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **部落竞赛防重复 OCR/关窗、刷墙列表限区及重载弹窗预取提速**：
+  - `tasks/clan_games.py` 为 `_open_tile()` 增加 `_REAL_OPEN_TILE` 守卫与 `closed=True` 参数避免在 `_where_now()` 后重复执行 `_close_popup()`（每张未缓存任务省 1 次截屏与 2 次全屏扫描），`_choose()` 在全部任务命中记忆时跳过 `_close_popup()`，`collect_rewards()` 复用刚截取帧调用 `_save(game, "rewards", screen)`，且 `note_says()` 传入 `raw=False` 消除不可读横幅的双倍 Windows OCR。
+  - `villageparts/walls.py` 将 `_walls_in_view()` 的 `T.WALL_SUGGESTION` 检索收敛至右侧列表区域并对翻页前已稳定的首次读取跳过 `WALL_VIEW_POLL` 二次等待与截屏；`tasks/village.py` 在 `open_event_chests()` 复用 `wait_for` 后的当前帧并在 `upgrade_walls()` 无空闲工人检查后使用 `deselect(refresh=False)`；`villageparts/popups.py` 为 `_await_reload()` 启用 `game.prefetch()` 并行预取重载后按钮。
 - **都城突袭投放点选址、矿工预判治疗与零动作截屏大幅提速**：
   - `tasks/capital.py` 将 `drop_points()` 的 28 万像素 `argsort` + Python 双重循环 NMS 改为向量化 `np.argmax` + 曼哈顿掩码，并在 `deploy_area()` 与 `buildings()` 间共享单次全帧 HSV 与 `_base_grass()`、在 `battle()` 通过 `_drop_points_and_middle()` 消除重复的 `deploy_area()` 计算；将 `heal_ahead()` 裁剪至矿工治疗半径加边缘的局部窗口执行 `filter2D` 与网格计算；为 `lightning_spots()` 增加 `fallback_all=True` 复用同一份热力图避免 `within` 未命中时的二次全图 `buildings()` + `filter2D`；在 `battle()` / `_drop_spread()` / `_drop_somewhere()` 中改用 `game._current()` 消除开局投放期间多处零动作重复截屏。
 - **第 26 轮真机零动作削减、夜世界返航跳过冗余缩屏及搜鱼/开战热路径提速**：
@@ -108,6 +111,10 @@
   - `guiparts/checks.py` 为「立即检查」后台线程与 `_show_game()` 增加 `sent_final` / `try-finally` 保护并透传 `game.package`，杜绝异常分支下检查按钮永久锁死；`gamecheck.py` 在游戏已在前台时将等待上限收敛至 25 秒，并在连续 2 次检测到登录页时提前返回。
   - `configparts/choices.py` 与 `notify.py` 扩展官方企业微信、钉钉及飞书/Lark 群机器人 Webhook 校验与自动载荷格式化（原有 Discord 逻辑及非法域名拦截不变）。
   - `tests/test_archetypes_battle.py` 修正同目录导入路径，支持直接运行 `pytest` 收集执行。
+- **部落竞赛空图崩溃、换任务状态错落与村庄刷墙/弹窗异常修复**：
+  - `clangamesparts/memory.py` 与 `tasks/clan_games.py` 修复顶部边缘奖章裁切出 `(0, 0, 3)` 空图时 `_signature()` / `_same_picture()` / `recall()` / `forget()` / `keep()` 触发 `cv2.error` 崩溃的问题；`clangamesparts/rewards.py` 修复 `_save()` 捕获吞掉 `Stopped` / `GameNotInFront` / `DeviceError` / `GameNotInstalled` / `GaveUp` 致命异常的缺陷；补齐 `reading.py`、`units.py` 与 `clan_games.py` 多处上界切片负值防回绕。
+  - `tasks/clan_games.py` 修复 `_while_going()` 在 `read_going()` 失败时误将 `memory.going` 覆写为 `None` 并置 `sure=True`、`_from_board()` 在 `start(swap)` 成功但 `trash()` 失败时未记录已激活的不可做任务且落入 `start(chosen)`，以及 `play()` 在任务完成后 `read_score()` 读空时跳过 `_at_goal` 达标判断的缺陷。
+  - `tasks/village.py` 与 `villageparts/walls.py` 为 `upgrade_walls()` 与 `collect_treasury()` 补齐 `GameNotInstalled` 中止保护；追踪 `game._walls_sorted` 避免第一轮排序失败后第二轮在未排序列表误用 `first_wall()` 升级最贵城墙；红字金币墙价或弹出宝石补差提示时主动清除过期的 `known["price"]` 缓存；修复 `clear_popups()` 在 `open_event_chests()` 返回 `0` 时空转跳过后续弹窗关闭，以及 `_on_water()` 空切片越界与 `find_wall_entry()`/`first_wall()` 边界空屏检查。
 - **都城突袭连点漏兵、结算盲等断线、无中心点漏放骷髅与幽灵法术等待修复**：
   - `tasks/capital.py` 修复 `_drop()` 在 OCR 读出卡面兵数并清卡（`n >= have`）时若快点丢帧仅补 1 拍就退出导致残兵滞留兵栏的缺陷（保留按余量留兵场景精确不超拍）；为 `raid_capital()` 补齐 `GameNotInstalled` 中止守卫避免缺包后继续回城清理；将 `_raid_once()` 的 230 秒盲等替换为 `_wait_for_result_map()`（校验前台、处理 `TRY_AGAIN`/`RELOAD` 断线弹窗并复用当前帧结果），并对结果页地图按钮增加 3 次校验点击。
   - `tasks/capital.py` 修复 `battle()` 在 `middle is None` 时整张跳过骷髅法术（改仅保护随机兜底）、`_timed()` 在未读兵数的冰冻/弹跳法术放空灰化后仍排入 4–6 秒幽灵等待延误治疗时机，以及 `_pan()` 在 `_corner()` 空切片时触发 `RuntimeWarning` 的缺陷。
