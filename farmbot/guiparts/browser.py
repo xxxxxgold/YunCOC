@@ -101,11 +101,16 @@ class BrowserMixin:
                     log.warning("Dashboard not started on port %d: %s", cfg.port, exc)
                     error = f"Port {cfg.port} is in use by another program: pick another."
         if hasattr(self, "web_address"):
+            from shiboken6 import isValid
+
+            if not isValid(self) or not isValid(self.web_address):
+                return
             url = self._web_url()
             self.web_address.setText(error or url or "Off")
             tint(self.web_address, BAD if error else MUTED)
             for button in self.web_buttons:
-                button.setEnabled(bool(url))
+                if isValid(button):
+                    button.setEnabled(bool(url))
 
     def _web_choices(self, window: FarmbotWindow) -> dict:
         """What the page offers for ``window``'s farm (on the server's thread: only reads)."""

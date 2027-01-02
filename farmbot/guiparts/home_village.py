@@ -1267,8 +1267,7 @@ class HomeVillageMixin:
 
         from qfluentwidgets import InfoBarIcon
 
-        from farmbot import archetypes, snapshots
-        from farmbot.gui import notice, undo_notice
+        from farmbot import archetypes, gui, snapshots
 
         arch = arch or self._selected_archetype()
         if arch is None:
@@ -1281,8 +1280,8 @@ class HomeVillageMixin:
         changed = snapshots.changes(self.config, new)
         shown = archetypes.display_name(arch)
         if not changed:
-            notice(InfoBarIcon.INFORMATION, archetypes.ui_text("toast_already", name=shown), "",
-                   duration=3000, parent=self)
+            gui.notice(InfoBarIcon.INFORMATION, archetypes.ui_text("toast_already", name=shown), "",
+                       duration=3000, parent=self)
             self._refresh_archetype_status()
             return
         label = archetypes.ui_text("history_label", name=arch.name_en)
@@ -1297,10 +1296,10 @@ class HomeVillageMixin:
                 self._apply_changes(archetypes.ui_text("history_undo", name=arch.name_en), before, revert)
                 self._autosave()
             self._show_archetypes()
-            notice(InfoBarIcon.SUCCESS, archetypes.ui_text("toast_undone"), "", duration=3000, parent=self)
+            gui.notice(InfoBarIcon.SUCCESS, archetypes.ui_text("toast_undone"), "", duration=3000, parent=self)
 
         toast_key = "toast_reset" if is_reset else "toast_applied"
-        undo_notice(archetypes.ui_text(toast_key, name=shown), undo, self)
+        gui.undo_notice(archetypes.ui_text(toast_key, name=shown), undo, self)
 
     def _reset_archetype(self) -> None:
         from farmbot import archetypes

@@ -317,9 +317,11 @@ def test_builders_to_use_shows_once_the_village_says_how_many(app, tmp_path):
         window.close()
 
 
-def test_a_farm_window_made_hidden_has_its_side_bar_beside_the_pages(app, tmp_path):
+def test_a_farm_window_made_hidden_has_its_side_bar_beside_the_pages(app, tmp_path, monkeypatch):
+    from farmbot import onboarding
     from farmbot.gui import FarmbotWindow
 
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         panel = window.navigationInterface.panel
