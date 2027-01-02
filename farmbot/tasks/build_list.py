@@ -314,9 +314,11 @@ def town_hall_row(game: Game, kinds: tuple[str, ...] = ("gold",),
     everything = replace(lst, left_out=tuple(n for n in lst.left_out if n != T.TOWN_HALL_ROW))
     game.refresh()
     seen = False
+    pw = min(w, HUD_SHIFT_PX + 60)
+    panel = Rect(w - pw, LIST_TOP, pw, max(1, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP))
     try:
         for _ in range(TOWN_HALL_SCROLLS):
-            names = [m.y for m in game.find_all(T.TOWN_HALL_ROW)]
+            names = [m.y for m in game.find_all(T.TOWN_HALL_ROW, region=panel)]
             seen = seen or bool(names)
             found = [r for r in rows(game, kinds, everything)
                      if any(WALL_ROW_BAND[0] <= n - r.y <= WALL_ROW_BAND[1] for n in names)]

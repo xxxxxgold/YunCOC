@@ -304,16 +304,17 @@ def open_panel(game: Game) -> str:
     return ""
 
 
-def _title(game: Game) -> np.ndarray:
+def _title(game: Game, *, refresh: bool = True) -> np.ndarray:
     r = TITLE
-    return game.refresh()[r.y:r.y + r.h, r.x:r.x + r.w].astype(np.int16)
+    screen = game.refresh() if refresh else game._current()
+    return screen[r.y:r.y + r.h, r.x:r.x + r.w].astype(np.int16)
 
 
 def step(game: Game, to: tuple[int, int]) -> bool:
     """One base up or down with a panel arrow. False at the end of the map
     (the panel still shows the same base, looked at again and the arrow
     tapped once more: a slow game would number every base wrong)."""
-    before = _title(game)
+    before = _title(game, refresh=False)
     for tap in (True, False, True):
         if tap:
             game.tap(*to)

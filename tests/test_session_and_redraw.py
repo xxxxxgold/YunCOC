@@ -71,6 +71,25 @@ def test_no_red_line_on_screen_leaves_the_side_to_be_dropped():
     assert points.refused("sw")
 
 
+def test_redraw_computes_open_ground_once_for_multiple_sides(monkeypatch):
+    from farmbot import deployzone
+
+    cfg = Config()
+    inside = {s: [(600, 460), (620, 470)] for s in ("nw", "ne", "sw", "se")}
+    points = attack.cycle_points(inside, ["nw", "ne", "sw", "se"])
+    calls = 0
+    real_open_ground = deployzone.open_ground
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_open_ground(*args, **kwargs)
+
+    monkeypatch.setattr(deployzone, "open_ground", counted)
+    assert points.redraw("sw", base_screen(), cfg)
+    assert calls == 1
+
+
 def test_the_stop_message_sums_up_the_run(make_game):
     sent = []
     cfg = Config()

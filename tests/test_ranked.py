@@ -38,6 +38,30 @@ def test_ranked_battles_find_a_match_is_the_one_on_the_right():
     assert regular is not None and regular.x < button.x
 
 
+def test_ranked_battles_find_a_match_works_on_widescreen_16_9():
+    import cv2
+    import numpy as np
+    from farmbot.geometry import Rect
+
+    tpl = cv2.imread(str(TEMPLATES / "buttons" / "find_match.png"))
+    assert tpl is not None
+    th, tw = tpl.shape[:2]
+    wide = np.full((920, 1636, 3), 24, np.uint8)
+    for cx in (457, 816):
+        x0, y0 = cx - tw // 2, 680 - th // 2
+        wide[y0:y0 + th, x0:x0 + tw] = tpl
+    device, clock = FakeDevice(lambda d: wide), FakeClock()
+    game = Game(device, Vision(TemplateLibrary(TEMPLATES), default_threshold=0.85),
+                sleep=clock.sleep, clock=clock, reference_height=920, ui_scale=1.0)
+    game.refresh()
+    cutoff = search.regular_match_right(game.size[0])
+    button = ranked.ranked_button(game)
+    regular = game.find(search.T.FIND_MATCH, region=Rect(0, 0, cutoff, game.size[1]))
+    assert button is not None and regular is not None
+    assert abs(regular.x - 457) <= 5 and abs(button.x - 816) <= 5
+    assert regular.x < cutoff < button.x
+
+
 def test_not_signed_up_for_the_tournament_starts_nothing(monkeypatch, caplog):
     # The card shows Join Tournament where Find a Match goes: the bot doesn't sign up.
     game, device = _game("menu_join_tournament.png")

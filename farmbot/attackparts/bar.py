@@ -22,7 +22,7 @@ def _cards_like(game: Game, spells: list[Card], name: str) -> list[Card] | None:
     if not game.vision.library.has(name):
         return None
     [(_, picture)] = game.vision.library.get(name)[:1]
-    screen = game.refresh()
+    screen = game._current()
     return [c for c in spells if armybar.card_is(screen, c, picture)]
 
 

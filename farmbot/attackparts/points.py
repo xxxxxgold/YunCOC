@@ -54,7 +54,7 @@ PLAIN_SIDE_MAX = 0.1
 
 
 def on_open_ground(screen: np.ndarray, points: list[Point], cfg: Config, blocked: np.ndarray | None = None,
-                   rims: bool = False) -> list[Point]:
+                   rims: bool = False, *, tex: np.ndarray | None = None) -> list[Point]:
     """Red-line points that sit on open ground. The real boundary runs over
     grass; wall edges that look like it (golden walls do) sit among
     buildings, so a side whose points are mostly cluttered is dropped.
@@ -62,6 +62,7 @@ def on_open_ground(screen: np.ndarray, points: list[Point], cfg: Config, blocked
     ``rims``: a line found along the rims of ground of its colour
     (``RedLine.rims``): wall edges inside a base can look like that too,
     so with no grass to judge by it isn't used.
+    ``tex``: the screen's :func:`deployzone.texture`, if already made.
 
     With hardly any grass or dirt on screen (a city's paving, a stone
     floor, snow, ice) the ground's colour tells nothing; there a point is
@@ -78,7 +79,9 @@ def on_open_ground(screen: np.ndarray, points: list[Point], cfg: Config, blocked
     if deployzone.unknown_ground(blocked):
         if rims:
             return []
-        blocked, most, side_most = deployzone.texture(screen), deployzone.TEXTURE_BUSY, TEXTURE_SIDE_MAX
+        if tex is None:
+            tex = deployzone.texture(screen)
+        blocked, most, side_most = tex, deployzone.TEXTURE_BUSY, TEXTURE_SIDE_MAX
     shares = [float(blocked[y, x]) for x, y in points]
     kept = [p for p, b in zip(points, shares) if b <= most]
     if not kept:
@@ -87,7 +90,7 @@ def on_open_ground(screen: np.ndarray, points: list[Point], cfg: Config, blocked
     if typical > side_most:
         if side_most != SIDE_MAX_BLOCKED or typical > SHADED_SIDE_MAX:
             return []
-        busy = deployzone.texture(screen)
+        busy = deployzone.texture(screen) if tex is None else tex
         if sorted(float(busy[y, x]) for x, y in kept)[len(kept) // 2] > PLAIN_SIDE_MAX:
             return []
     return kept
@@ -329,11 +332,17 @@ class DeployPoints:
         if found is None:
             return False
         moved = []
+        blocked: np.ndarray | None = None
+        tex: np.ndarray | None = None
         for s, points in found.sides.items():
             if s not in self.streams or (s != side and (s in self.seen_land or s in self.redrawn)):
                 continue
             if not self.war_map:
-                points = on_open_ground(screen, points, cfg, rims=found.rims)
+                if blocked is None:
+                    blocked = deployzone.open_ground(screen, cfg.zone)
+                    if deployzone.unknown_ground(blocked) and not found.rims:
+                        tex = deployzone.texture(screen)
+                points = on_open_ground(screen, points, cfg, blocked, found.rims, tex=tex)
             if len(points) >= cfg.redline.min_side_points:
                 self.streams[s] = itertools.cycle(human.walk(self.rng, points, self.human_like))
                 self.points[s] = list(points)

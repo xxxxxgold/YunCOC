@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from farmbot.buildlistparts.layout import (COST_THRESHOLD, HOME, ICON_COLUMN, LIST_BOTTOM_FROM_BOTTOM, LIST_PANEL_W,
-                                           LIST_TOP, PRICE_LEFT, PRICE_WIDTH, Row, WALL_ROW_BAND)
+from farmbot.buildlistparts.layout import (COST_THRESHOLD, HOME, HUD_SHIFT_PX, ICON_COLUMN, LIST_BOTTOM_FROM_BOTTOM,
+                                           LIST_PANEL_W, LIST_TOP, PRICE_LEFT, PRICE_WIDTH, Row, WALL_ROW_BAND)
 from farmbot.buildlistparts.looks import row_look
 from farmbot.game import Game, T
 from farmbot.geometry import Rect
@@ -94,7 +94,13 @@ def _left_out(game: Game, lst: BuildList = HOME) -> list[int]:
     Wall Breaker's research, never left out."""
     if tab_open(game, "buildings", lst) is False:
         return []
-    return [m.y for name in lst.left_out if game.has(name) for m in game.find_all(name)]
+    size = getattr(game, "size", None)
+    panel = None
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        pw = min(w, HUD_SHIFT_PX + 60)
+        panel = Rect(w - pw, LIST_TOP, pw, max(1, h - LIST_BOTTOM_FROM_BOTTOM - LIST_TOP))
+    return [m.y for name in lst.left_out if game.has(name) for m in game.find_all(name, region=panel)]
 
 
 def priced(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> list:

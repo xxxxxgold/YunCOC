@@ -96,12 +96,14 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
         if result is None:
             return
         blocked = deployzone.open_ground(on, cfg.zone) if name == "red line" and not war_map else None
+        tex = (deployzone.texture(on)
+               if blocked is not None and deployzone.unknown_ground(blocked) and not result.rims else None)
         if not outline:
             outline.extend(p for pts in result.sides.values() for p in pts)  # every side's, in use or not
         for side in sides:
             points = result.sides.get(side, [])
             if name == "red line" and not war_map:
-                points = on_open_ground(on, points, cfg, blocked, result.rims)
+                points = on_open_ground(on, points, cfg, blocked, result.rims, tex=tex)
             if side not in found and len(points) >= minimum:
                 found[side] = points
                 sources[side] = name

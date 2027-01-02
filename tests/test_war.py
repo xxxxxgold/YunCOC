@@ -410,3 +410,36 @@ def test_war_helpers_guard_missing_templates_and_font(tmp_path):
     assert war.greyed_out(game) is False
     assert war.on_war_screen(game) is False
     assert war.time_left(game, Match(T.WAR_BUTTON, 80, 620, 0.9, 40, 40)) is None
+
+
+def test_war_step_reuses_current_screen_for_before_snapshot(monkeypatch, tmp_path):
+    import numpy as np
+    from farmbot.game import Game
+    from farmbot.tasks import war
+    from farmbot.vision import TemplateLibrary, Vision
+
+    screens = [np.zeros((920, 1177, 3), np.uint8)]
+    after = np.zeros((920, 1177, 3), np.uint8)
+    r = war.TITLE
+    after[r.y:r.y + r.h, r.x:r.x + r.w] = 180
+    screens.append(after)
+    captures = 0
+    taps = []
+
+    class _Dev:
+        def screenshot(self):
+            nonlocal captures
+            idx = min(captures, len(screens) - 1)
+            captures += 1
+            return screens[idx]
+
+        def tap(self, x, y):
+            taps.append((x, y))
+
+    game = Game(_Dev(), Vision(TemplateLibrary(tmp_path)), sleep=lambda _: None, reference_height=920)
+    game.refresh()
+    assert captures == 1
+    monkeypatch.setattr(war, "panel_open", lambda g: True)
+    assert war.step(game, (900, 500)) is True
+    assert taps == [(900, 500)]
+    assert captures == 2  # initial refresh + 1 after tap; no redundant refresh before tap

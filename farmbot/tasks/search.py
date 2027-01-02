@@ -527,6 +527,13 @@ def start_search(game: Game, super_troops: bool = False, dark: int | None = None
 REGULAR_MATCH_RIGHT = 407
 
 
+def regular_match_right(width: int) -> int:
+    """Cutoff x between the regular Battle card and Ranked Battle's Find a Match.
+    407 on 1177 px wide frames (588 - 181), shifting with screen center on 16:9+ displays
+    so the 250 px regular Find a Match button isn't clipped."""
+    return max(REGULAR_MATCH_RIGHT, width // 2 - (1177 // 2 - REGULAR_MATCH_RIGHT))
+
+
 def _find_a_match(game: Game, timeout: float) -> bool:
     """Tap the regular Battle's Find a Match, never Ranked Battle's. Raises
     :class:`SearchBlocked` if its card shows "Attack available in" (the
@@ -538,7 +545,8 @@ def _find_a_match(game: Game, timeout: float) -> bool:
             log.warning("Attack countdown in the battle menu: %s", _screen_state(game))
             raise SearchBlocked("lockout screen detected (attack countdown): the Battle card says \"Attack "
                                 "available in\" (a battle left without surrendering still runs)")
-        if game.click(T.FIND_MATCH, region=Rect(0, 0, REGULAR_MATCH_RIGHT, game.size[1]), leftmost=True):
+        w, h = game.size
+        if game.click(T.FIND_MATCH, region=Rect(0, 0, regular_match_right(w), h), leftmost=True):
             return True
         if game.clock() >= deadline:
             return False

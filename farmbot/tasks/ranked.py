@@ -44,7 +44,9 @@ class RankedError(RuntimeError):
 def ranked_button(game: Game) -> Match | None:
     """Ranked Battle's Find a Match on the battle menu (on screen), or None:
     not signed up (Join Tournament shows there), or no attacks to make."""
-    right = [m for m in game.find_all(T.FIND_MATCH) if m.x > search.REGULAR_MATCH_RIGHT]
+    size = getattr(game, "size", None)
+    cutoff = search.regular_match_right(size[0]) if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 else search.REGULAR_MATCH_RIGHT
+    right = [m for m in game.find_all(T.FIND_MATCH) if m.x > cutoff]
     return min(right, key=lambda m: m.x) if right else None
 
 

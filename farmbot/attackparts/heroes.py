@@ -83,7 +83,7 @@ def warden_card(game: Game, singles: list[Card]) -> Card | None:
     if not singles or not game.vision.library.has(T.WARDEN_CARD):
         return None
     pictures = [picture for _, picture in game.vision.library.get(T.WARDEN_CARD)]
-    screen = game.refresh()
+    screen = game._current()
     return next((c for c in singles if any(armybar.card_is(screen, c, p) for p in pictures)), None)
 
 

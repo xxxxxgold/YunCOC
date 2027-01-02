@@ -69,3 +69,25 @@ def test_a_low_town_halls_find_a_match_is_tapped():
     game, device = _game("menu_low_th.png")
     assert search._find_a_match(game, timeout=5)
     assert len(device.taps) == 1 and device.taps[0][0] < 300
+
+
+def test_the_regular_find_a_match_is_tapped_on_widescreen_16_9():
+    import cv2
+    import numpy as np
+
+    assert search.regular_match_right(1177) == 407
+    assert search.regular_match_right(1636) == 637
+    tpl = cv2.imread(str(TEMPLATES / "buttons" / "find_match.png"))
+    assert tpl is not None
+    th, tw = tpl.shape[:2]
+    wide = np.full((920, 1636, 3), 24, np.uint8)
+    # Place regular Find a Match (shifted right on 16:9 to x=457, clipped by old 407 cutoff) and Ranked at x=816.
+    for cx in (457, 816):
+        x0, y0 = cx - tw // 2, 680 - th // 2
+        wide[y0:y0 + th, x0:x0 + tw] = tpl
+    device, clock = FakeDevice(lambda d: wide), FakeClock()
+    game = Game(device, Vision(TemplateLibrary(TEMPLATES), default_threshold=0.85),
+                sleep=clock.sleep, clock=clock, reference_height=920, ui_scale=1.0)
+    assert search._find_a_match(game, timeout=5)
+    assert len(device.taps) == 1
+    assert abs(device.taps[0][0] - 457) <= 5  # tapped Regular Battle (457), not Ranked (816)
