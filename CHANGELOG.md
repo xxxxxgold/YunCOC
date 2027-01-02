@@ -6,6 +6,13 @@
 
 ## [未发布]
 
+### 优化
+- **夜世界第二阶段缩放与视觉区域再提速**：`zoom_out(quick=True)` 识别 `>=1%` 的比例缩小（`QUICK_ZOOM_RATIO = 0.99`），避免第二阶段轻度缩放画面重复双轮捏合；主世界满库且无工坊活动建筑时跳过 5 秒冗余缩放；收敛夜世界 `builder/speed_1x`、建造列表 `list_shown()` 顶部条与部落聊天 `buttons/donate` 检索区域，并在 `clear_popups()` 补齐 `buttons/new_content` 并行预取（夜世界单轮视觉耗时由 `9.8s` 降至 `3.6s`）。
+
+### 修复
+- **建造列表与多模块模板健壮性**：修复 `town_hall_row()` 遇到列表意外关闭时返回 `None` 导致解包崩溃及 `find_row()` 未捕获 `ListClosed` 的缺陷；为 `war.py`、`clangamesparts/board.py` 与 `clan.py` 补齐缺失模板/字库保护及聊天气泡切片边界防护；修复部落都城 `CAPITAL_BATTLE_HEAL` 兜底识别未激活治疗次数的逻辑问题。
+- **AI 录制器线程安全与日志汉化**：为 `TraceRecorder.close()` 与统计计数加锁防多实例并发误关调试日志，初始化失败自动回收文件句柄，修正超限丢帧漏计及悬空帧路径，并在黑匣子快照落盘核心文件后立即唤醒界面避免 8 秒误报超时；修复 `zh_log.py` 单数/空 `%s` 模板及 `then the rest` 逗号格式漏译。
+
 ---
 
 ## [1.18.0-yun.1] - 2027-01-02
