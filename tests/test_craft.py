@@ -171,3 +171,11 @@ def test_craft_orders_skips_zoom_out_when_station_absent(event):
     bot._centred = lambda: centred.append(1)
     Bot._craft_orders(bot)
     assert centred == [] and device.taps == []
+
+
+def test_craft_available_requires_close_button():
+    have = set(craft.PICTURES) - {T.CLOSE}
+    game = SimpleNamespace(has=lambda name: name in have)
+    assert not craft.available(game)
+    have.add(T.CLOSE)
+    assert craft.available(game)

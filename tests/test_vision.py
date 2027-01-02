@@ -366,3 +366,42 @@ def test_best_scale_deduplicates_identical_small_resizes(monkeypatch):
     scale, score = V.best_scale(screen, tpl, [1.0, 0.94])
     assert 0.91 <= scale <= 1.03 and score > 0
     assert len(calls) == 7  # 6 distinct (12, 12) + 1 (13, 13) instead of all 13 scales
+
+
+def test_map_fixed_gravestone_skips_adaptive_window_scale_search(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+    from farmbot import vision as V
+
+    (tmp_path / "collectors").mkdir()
+    rng = np.random.default_rng(7)
+    tpl = rng.integers(0, 255, (13, 13, 3), dtype=np.uint8)
+    assert cv2.imwrite(str(tmp_path / "collectors" / "gravestone.png"), tpl)
+    screen = rng.integers(0, 255, (120, 120, 3), dtype=np.uint8)
+    vis = V.Vision(V.TemplateLibrary(tmp_path))
+    vis.window_scale = 0.94
+    calls = []
+    real_match = V.match_template
+
+    def spy_match(scr, template, threshold, region=None, *a, **kw):
+        calls.append(template.shape)
+        return real_match(scr, template, threshold, region, *a, **kw)
+
+    monkeypatch.setattr(V, "match_template", spy_match)
+    monkeypatch.setattr(vis, "_fine_size", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not run")))
+    assert vis.find_all(screen, "collectors/gravestone", threshold=0.78) == []
+    assert calls == [(13, 13, 3)] and vis.scales == {}
+
+
+def test_halved_odd_region_dimensions_have_no_phase_drift():
+    import numpy as np
+    from farmbot.geometry import Rect
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(6)
+    btn = rng.integers(0, 256, (40, 60, 3), dtype=np.uint8)
+    screen = np.full((920, 2000, 3), 40, dtype=np.uint8)
+    screen[800:840, 100:160] = btn
+    # Odd height (441) and odd width (599) must not shift 2x2 downsampling phase near the bottom-right.
+    hits = V.match_template(screen, btn, threshold=0.85, region=Rect(0, 440, 599, 441))
+    assert len(hits) == 1 and (hits[0].x, hits[0].y) == (130, 820)

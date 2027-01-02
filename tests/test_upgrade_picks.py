@@ -593,3 +593,18 @@ def test_a_green_name_doesnt_spoil_the_whole_list(real_vision, monkeypatch, gree
         assert names == {"Cannon", "Spell Tower"} and not kept
     else:
         assert names is None and len(kept) == 1  # (the screen, to learn the name from)
+
+
+def test_row_names_skips_ocr_on_empty_rows_and_green_pass_without_green_pixels(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    from farmbot import redact
+
+    ocr_calls = []
+    monkeypatch.setattr(redact, "read_text", lambda img, zoom: ocr_calls.append(zoom) or [])
+    screen = np.full((920, 1177, 3), 40, dtype=np.uint8)  # dark gray: zero green pixels
+    game = SimpleNamespace(size=(1177, 920), _current=lambda: screen)
+    assert row_names.names(game, []) == {}
+    assert ocr_calls == []
+    assert row_names.read(game, green=True) == []
+    assert ocr_calls == []

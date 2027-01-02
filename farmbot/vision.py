@@ -228,7 +228,12 @@ _halves_lock = threading.RLock()  # RLock: a screenshot freed while it's held dr
 
 
 def _halved(image: np.ndarray) -> np.ndarray:
-    return cv2.resize(image, (max(image.shape[1] // 2, 1), max(image.shape[0] // 2, 1)), interpolation=cv2.INTER_AREA)
+    h, w = image.shape[:2]
+    h2, w2 = max(h // 2, 1), max(w // 2, 1)
+    # Trim a trailing odd row/column so INTER_AREA uses OpenCV's exact 2x2
+    # fast path (~4x faster) with zero sub-pixel phase drift across odd crops.
+    src = image[:h2 * 2 if h >= 2 else h, :w2 * 2 if w >= 2 else w]
+    return cv2.resize(src, (w2, h2), interpolation=cv2.INTER_AREA)
 
 
 class _Level:
@@ -949,13 +954,16 @@ class Vision:
                 lambda p: self._find_picture(screen, p[0], p[1], threshold, region), pictures))
         return sorted((m for hits in found for m in hits), key=lambda m: -m.score)
 
+    # Unmasked map objects stay at map zoom (1.0), never UI window_scale.
+    MAP_FIXED = frozenset({"collectors/gravestone"})
+
     def _find_picture(self, screen: np.ndarray, tname: str, image: np.ndarray, threshold: float,
                       region: Rect | None) -> list[Match]:
         """Where one of a name's pictures matches (what is kept from look to look is kept
         per picture, so several can be looked for at once)."""
         mask = getattr(self.library, "mask", lambda _: None)(tname)
-        if mask is not None:
-            # A cut-out (map objects, seen at the map's one size): its own size only.
+        if mask is not None or (tname in self.MAP_FIXED and tname not in self.fixed_scales):
+            # A cut-out or map-scale-only picture (seen at the map's one size): its own size only.
             return match_template(screen, image, threshold, region, tname, mask=mask)
         cached = self.scales.get(tname, 1.0)
         found = match_template(screen, _at_size(image, cached), threshold, region, tname)

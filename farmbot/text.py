@@ -289,6 +289,11 @@ class Font:
         if not glyphs:
             raise ValueError("font has no glyphs")
         self.glyphs = glyphs
+        self._chars = [g.char for g in glyphs]
+        self._shapes = np.stack([g.shape.astype(np.float32, copy=False).ravel() for g in glyphs])
+        self._areas = self._shapes.sum(axis=1)
+        self._aspects = np.array([g.aspect for g in glyphs], dtype=np.float32)
+        self._holes = np.array([g.holes for g in glyphs], dtype=np.int32)
 
     @classmethod
     def load(cls, directory: str | Path) -> Font:
@@ -303,24 +308,27 @@ class Font:
             glyphs.append(Glyph.from_mask(char, mask))
         return cls(glyphs)
 
+    def _score_probe(self, probe: Glyph, specks: bool = False) -> tuple[str, float]:
+        flat = probe.shape.astype(np.float32, copy=False).ravel()
+        inter = self._shapes @ flat
+        union = self._areas + float(flat.sum()) - inter
+        iou = np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
+        # Squashed into the box, a "1" looks like a block, so a clearly
+        # different width counts against a match, and so does a
+        # different number of holes (9 vs 5, 8 vs 0).
+        off = np.abs(probe.holes - self._holes)
+        if specks:
+            off = np.where(off > 0, np.maximum(0, np.maximum(
+                probe.holes - probe.specks - self._holes, self._holes - probe.holes)), 0)
+        scores = iou - np.maximum(0.0, np.abs(probe.aspect - self._aspects) - 0.15) - 0.3 * off
+        best = int(np.argmax(scores))
+        score = float(scores[best])
+        return (self._chars[best], score) if score > -1.0 else ("?", -1.0)
+
     def classify(self, mask: np.ndarray, specks: bool = False) -> tuple[str, float]:
         """The character ``mask`` looks most like, and how well (0 to 1).
         With ``specks``, an enclosed area of a pixel or so counts as a hole or not, whichever fits."""
-        probe = Glyph.from_mask("", mask)
-        best, best_score = "?", -1.0
-        for g in self.glyphs:
-            union = np.maximum(probe.shape, g.shape).sum()
-            iou = float(np.minimum(probe.shape, g.shape).sum() / union) if union else 0.0
-            # Squashed into the box, a "1" looks like a block, so a clearly
-            # different width counts against a match, and so does a
-            # different number of holes (9 vs 5, 8 vs 0).
-            off = abs(probe.holes - g.holes)
-            if specks and off:
-                off = max(0, probe.holes - probe.specks - g.holes, g.holes - probe.holes)
-            score = iou - max(0.0, abs(probe.aspect - g.aspect) - 0.15) - 0.3 * off
-            if score > best_score:
-                best, best_score = g.char, score
-        return best, best_score
+        return self._score_probe(Glyph.from_mask("", mask), specks=specks)
 
     def read(self, screen: np.ndarray, region: Rect, style: TextStyle = TextStyle(), min_score: float = 0.45) -> str:
         """The text in ``region``: each character found, kept when it scores
@@ -353,10 +361,11 @@ class Font:
             min_score = max(min_score, SURE)  # (part of what was seen is left out: the rest must be plain)
         digits = []
         for _, mask in found[:sum(groups)]:
-            char, score = self.classify(mask)
+            probe = Glyph.from_mask("", mask)
+            char, score = self._score_probe(probe)
             if doubt <= score < SURE:
                 # (only a digit that would be taken: a speck never makes a number of what isn't one)
-                plain = self.classify(mask, specks=True)
+                plain = self._score_probe(probe, specks=True)
                 if plain[1] >= SURE:
                     char, score = plain
             if score < min_score or not char.isdigit():

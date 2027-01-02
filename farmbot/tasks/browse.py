@@ -11,7 +11,7 @@ import logging
 from farmbot import human
 from farmbot.game import Game, T
 from farmbot.tasks import clan
-from farmbot.tasks.build_list import LIST_STEP, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_X, SLOW_SWIPE_MS
+from farmbot.tasks.build_list import LIST_STEP, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_X, SLOW_SWIPE_MS, _list_top
 from farmbot.tasks.village import close_all_windows
 
 log = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def build_list(game: Game) -> bool:
     if not (game.has(T.BUILD) and game.has(T.CLOSE)):
         return False
     game.refresh()
-    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=BUILD_LIST_TIMEOUT):
+    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=BUILD_LIST_TIMEOUT, region=_list_top(game)):
         return False
     game.wait(BUILD_LIST_WAIT)
     w, h = game.size

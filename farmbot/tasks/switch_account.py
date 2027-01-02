@@ -221,18 +221,18 @@ def read_cards(game: Game) -> list[Card]:
     left = min(b[0] for b in boxes)
     zoom = OCR_HEIGHT / screen.shape[0]
 
-    def read(picture: np.ndarray) -> list[Card]:
+    def read(crop: np.ndarray) -> list[Card]:
         lines = [(x + left, y, w, h, tidy(text))
-                 for x, y, w, h, text in accounts.read_lines(picture[:, left:], zoom)]
+                 for x, y, w, h, text in accounts.read_lines(crop, zoom)]
         return cards_in(boxes, [line for line in lines if line[4]])
 
-    plain = without_emoji(screen)
+    plain = without_emoji(screen[:, left:])
     for x, y, w, h in boxes:
-        rows, columns = slice(y + round(TOP_ROW * h), y + round(BOTTOM_ROW * h)), slice(x, x + w)
+        rows, columns = slice(y + round(TOP_ROW * h), y + round(BOTTOM_ROW * h)), slice(x - left, x - left + w)
         plain[rows, columns] = only_letters(plain[rows, columns])
     cards = read(plain)
     if any(not c.whole or not c.village for c in cards):
-        again = {(c.x, c.y): c for c in read(screen)}
+        again = {(c.x, c.y): c for c in read(screen[:, left:])}
         # Only a card already found (two lines or more) is completed: never "Log in" made one.
         cards = [_better(c, again.get((c.x, c.y))) for c in cards]
     return [replace(c, beside=tuple(o.key for o in cards if o is not c and o.key)) for c in cards]

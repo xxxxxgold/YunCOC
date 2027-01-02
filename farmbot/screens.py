@@ -54,7 +54,7 @@ COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.EVENT_CHEST,
 
 
 # End Battle / Surrender always sits in the bottom-left HUD band on both 4:3 and 16:9+ displays.
-END_BATTLE_AREA = (0.0, 0.48, 0.30, 0.48)
+END_BATTLE_AREA = (0.0, 0.48, 0.30, 0.52)
 
 
 def end_battle_region(game: Game):
@@ -66,7 +66,7 @@ def end_battle_region(game: Game):
         w, h = size
         x = int(w * END_BATTLE_AREA[0]) & ~1
         y = int(h * END_BATTLE_AREA[1]) & ~1
-        return Rect(x, y, int(w * END_BATTLE_AREA[2]), int(h * END_BATTLE_AREA[3]))
+        return Rect(x, y, int(w * END_BATTLE_AREA[2]), h - y)
     return None
 
 

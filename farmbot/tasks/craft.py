@@ -16,12 +16,13 @@ import logging
 from datetime import timedelta
 
 from farmbot.game import Game, T
+from farmbot.geometry import Rect
 from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
 
 LOOK_EVERY = timedelta(hours=3)  # the board looked at, at most this often
-PICTURES = (T.CRAFT_STATION, T.CRAFT_EVENT, T.CRAFT_ORDER, T.CRAFT_FULL)
+PICTURES = (T.CRAFT_STATION, T.CRAFT_EVENT, T.CRAFT_ORDER, T.CRAFT_FULL, T.CLOSE)
 STATION_LIKENESS = 0.85  # the anvil (its grass left out): 0.95+ live, 0.47 at best elsewhere
 TITLE_LIKENESS = 0.9
 # The free Craft button's word and arrow on its green: 0.97+ live; the paid
@@ -64,14 +65,30 @@ def _on_board(match: Match, title: Match, close: Match) -> bool:
     return title.x - title.w <= match.x <= close.x and match.y > close.y
 
 
+def _board_region(game: Game, title: Match, close: Match) -> Rect | None:
+    """Even-aligned padded region covering the Orders board."""
+    size = getattr(game, "size", None)
+    if not (isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0):
+        return None
+    w, h = size
+    x0 = max(0, title.x - title.w - 40) & ~1
+    y0 = max(0, close.y) & ~1
+    x1 = min(w, close.x + close.w + 40)
+    if x1 <= x0 or h <= y0:
+        return None
+    return Rect(x0, y0, x1 - x0, h - y0)
+
+
 def _full(game: Game, title: Match, close: Match) -> int:
     """How many materials show the red "!" of a full one."""
-    return sum(_on_board(m, title, close) for m in game.find_all(T.CRAFT_FULL, FULL_LIKENESS))
+    region = _board_region(game, title, close)
+    return sum(_on_board(m, title, close) for m in game.find_all(T.CRAFT_FULL, FULL_LIKENESS, region=region))
 
 
 def _orders(game: Game, title: Match, close: Match) -> list[Match]:
     """The free orders' Craft buttons, top row first."""
-    found = [m for m in game.find_all(T.CRAFT_ORDER, ORDER_LIKENESS) if _on_board(m, title, close)]
+    region = _board_region(game, title, close)
+    found = [m for m in game.find_all(T.CRAFT_ORDER, ORDER_LIKENESS, region=region) if _on_board(m, title, close)]
     return sorted(found, key=lambda m: (round(m.y / max(m.h, 1)), m.x))
 
 

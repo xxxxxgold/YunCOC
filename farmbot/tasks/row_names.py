@@ -156,13 +156,16 @@ def building(text: str, which: str = "buildings") -> str | None:
     return best if score >= LIKENESS else None
 
 
+def _green_mask(area: np.ndarray) -> np.ndarray:
+    hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
+    return ((hsv[..., 0] >= GREEN_HUE[0]) & (hsv[..., 0] <= GREEN_HUE[1]) & (hsv[..., 1] >= GREEN_MIN[0])
+            & (hsv[..., 2] >= GREEN_MIN[1]))
+
+
 def whiten_green(area: np.ndarray) -> np.ndarray:
     """``area`` with its green text made white (the OCR's best colour)."""
-    hsv = cv2.cvtColor(area, cv2.COLOR_BGR2HSV)
-    green = ((hsv[..., 0] >= GREEN_HUE[0]) & (hsv[..., 0] <= GREEN_HUE[1]) & (hsv[..., 1] >= GREEN_MIN[0])
-             & (hsv[..., 2] >= GREEN_MIN[1]))
     out = area.copy()
-    out[green] = 255
+    out[_green_mask(area)] = 255
     return out
 
 
@@ -178,8 +181,14 @@ def read(game: Game, lst: BuildList = HOME, which: str = "buildings",
     w, h = game.size
     x0, y0 = max(w - NAMES_FROM_RIGHT, 0), LIST_TOP
     area = game._current()[y0:h - LIST_BOTTOM_FROM_BOTTOM, x0:w - ICON_COLUMN // 2]
-    if green and area.size:
-        area = whiten_green(area)
+    if green:
+        if not area.size:
+            return []
+        mask = _green_mask(area)
+        if not mask.any():
+            return []
+        area = area.copy()
+        area[mask] = 255
     lines = read_text(area, OCR_ZOOM) if area.size else None
     if lines is None:
         if not _warned:
@@ -256,6 +265,8 @@ def names(game: Game, found: list[Row], lst: BuildList = HOME,
     """The building (or research) each of the rows ``found`` (on the screen
     now) is: its name, read just above its price. None if the OCR can't
     read: then nothing is known to be a pick."""
+    if not found:
+        return {}
     lines = read(game, lst, which)
     if lines is None:
         return None

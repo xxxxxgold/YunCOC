@@ -110,10 +110,12 @@ class BuilderBaseMixin:
         if self.village is None:
             self.know_village()  # also load the cached export when the game opened in Builder Base
         self.game.ledger.begin("builder", "village")
-        village.clear_popups(self.game)
+        if village.clear_popups(self.game):
+            builder.memory(self.game).already_zoomed = False
         if self._left_selected:  # the last round's upgrades, if its battle didn't happen
             village.deselect(self.game)
             self._left_selected = False
+            builder.memory(self.game).already_zoomed = False
         bcfg = self.config.builder
         self.read_storage_max("builder")
         self.checkpoint()
@@ -126,7 +128,6 @@ class BuilderBaseMixin:
         # boat home finds its way to the first base).
         # Both on the first base ("Village jobs in a new order": either first).
         builder.back_to_first_base(self.game)
-        builder.memory(self.game).already_zoomed = False
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
                                self.game.uses("chore_order")):
@@ -315,6 +316,7 @@ class BuilderBaseMixin:
         log.info("Builder attack #%d done (%d stage(s))", self.attacks, result.stages)
         village.clear_popups(self.game)  # the Star Bonus window
         self.game.zoom_out(quick=True)  # back at the first base, at the game's default zoom
+        builder.memory(self.game).already_zoomed = True
         after = self.read_resources()
         gained = None
         if before and after:

@@ -219,7 +219,11 @@ def go_to_home_village(game: Game) -> bool:
     """Sail back from the builder base. True if it did."""
     if not in_builder_base(game):
         return False
-    game.zoom_out()
+    mem = memory(game)
+    already = mem.already_zoomed
+    mem.already_zoomed = False
+    if not already:
+        game.zoom_out()
     boat = _boat_uncovered(game)
     if boat is None:
         # Fresh from loading, the dock sits under the resource bars (top
@@ -436,6 +440,7 @@ def back_to_first_base(game: Game) -> None:
         log.debug("Builder base: left on the second base last round; back to the first")
         _back_from_second_base(game)
         mem.on_second = False
+        mem.already_zoomed = False
 
 
 def _back_from_second_base(game: Game) -> None:
@@ -510,7 +515,11 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool:
     ``full_only``: only if it's full (its tag the drop on red)."""
     if not (game.has(T.BB_COLLECT_ELIXIR) and game.has(T.BB_CART_COLLECT)):
         return False
-    game.zoom_out()
+    mem = memory(game)
+    already = mem.already_zoomed
+    mem.already_zoomed = False
+    if not already:
+        game.zoom_out()
     screen = game.screen if game.screen is not None else game.refresh()
     spots = _cart_spots(game, screen, full_only)
     if not spots:
@@ -725,15 +734,27 @@ def start_battle(game: Game) -> None:
     raise BuilderError("no opponent found")
 
 
+def _find_now_region(game: Game) -> Rect | None:
+    """Right-lower area of the Start Attack dialog where Find Now! / cooldown sits."""
+    size = getattr(game, "size", None)
+    if not (isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0):
+        return None
+    w, h = size
+    x = (w // 2) & ~1
+    y = int(h * 0.40) & ~1
+    return Rect(x, y, w - x, h - y)
+
+
 def _find_now(game: Game) -> None:
     from farmbot.tasks.village import clear_popups
 
+    dialog = _find_now_region(game)
     for attempt in range(3):
         game.refresh()
-        if game.find(T.BB_FIND_NOW):  # the Start Attack window is already open
-            game.click(T.BB_FIND_NOW)
+        if game.find(T.BB_FIND_NOW, region=dialog):  # the Start Attack window is already open
+            game.click(T.BB_FIND_NOW, region=dialog)
             return
-        if game.find(T.BB_ATTACK_COOLDOWN):
+        if game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
             _wait_out_cooldown(game)
             return
         clear_popups(game)  # the Star Bonus window shows after some battles
@@ -741,10 +762,10 @@ def _find_now(game: Game) -> None:
         # Bottom left only: the Start Attack window has the same axes on top.
         if not game.click(T.BB_BATTLE, region=game.region(BATTLE_AREA)):
             raise BuilderError("builder base Battle button not visible")
-        if game.click_when_visible(T.BB_FIND_NOW, timeout=FIND_NOW_TIMEOUT):
+        if game.click_when_visible(T.BB_FIND_NOW, timeout=FIND_NOW_TIMEOUT, region=dialog):
             return
         game.refresh()
-        if game.find(T.BB_ATTACK_COOLDOWN):
+        if game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
             _wait_out_cooldown(game)
             return
         log.info("Find Now! didn't show; trying again")
@@ -756,14 +777,15 @@ def _wait_out_cooldown(game: Game) -> None:
     Find Now! goes (a battle left early, by a restart, holds attacks back
     a while): it's kept open until Find Now! comes back, then tapped."""
     log.info("Builder base: attacks are on a cooldown (a battle was left early); waiting it out")
+    dialog = _find_now_region(game)
     deadline = game.clock() + COOLDOWN_MAX
     while game.clock() < deadline:
         game.wait(COOLDOWN_LOOK)
         game.refresh()
-        if game.click(T.BB_FIND_NOW):
+        if game.click(T.BB_FIND_NOW, region=dialog):
             log.info("Builder base: the cooldown is over")
             return
-        if not game.find(T.BB_ATTACK_COOLDOWN):
+        if not game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
             raise BuilderError("the Start Attack window closed during the cooldown")
     raise BuilderError("attacks still on cooldown")
 

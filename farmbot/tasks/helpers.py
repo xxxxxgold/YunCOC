@@ -58,8 +58,11 @@ def needed(helper: Helper = APPRENTICE) -> tuple[str, ...]:
 
 def idle_bubble(game: Game, helper: Helper = APPRENTICE) -> Match | None:
     """The helper's "Available" bubble (a match to tap), if he's idle."""
+    words = game.find_all(T.HELPER_AVAILABLE)
+    if not words:
+        return None
     faces = game.find_all(helper.face)
-    for word in game.find_all(T.HELPER_AVAILABLE):
+    for word in words:
         for face in faces:
             if FACE_RIGHT[0] <= face.x - word.x <= FACE_RIGHT[1] and abs(face.y - word.y) <= FACE_ROW:
                 return word
@@ -70,7 +73,7 @@ def _window_close_region(game: Game) -> Rect:
     """Region where the centered helper/confirm modal's close X sits (shifts right on 16:9+ displays)."""
     size = getattr(game, "size", None)
     if isinstance(size, tuple) and len(size) == 2 and size[0] > 1177:
-        left = max(0, size[0] // 2 + (WINDOW_CLOSE.x - 1177 // 2))
+        left = max(0, size[0] // 2 + (WINDOW_CLOSE.x - 1177 // 2)) & ~1
         return Rect(left, WINDOW_CLOSE.y, max(WINDOW_CLOSE.w, size[0] - left), WINDOW_CLOSE.h)
     return WINDOW_CLOSE
 
@@ -94,7 +97,6 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     done = False
     aborted = False
     try:
-        game.refresh()
         rows = game.find_all(T.HELPER_ASSIGN)
         if not rows:
             log.info("%s: idle, but nothing under way to put him on", helper.name)

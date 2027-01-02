@@ -328,6 +328,26 @@ class OrdinaryCards(unittest.TestCase):
         screen[:] = 30
         self.assertEqual(builder.ready_troops(screen, cfg), [])
 
+    def test_vectorized_font_classify_matches_scalar_reference(self):
+        font = text.Font.load(Path("templates/fonts/army"))
+        for g in font.glyphs[:10]:
+            mask = (g.shape * 255).astype(np.uint8)
+            for specks in (False, True):
+                got_char, got_score = font.classify(mask, specks=specks)
+                probe = text.Glyph.from_mask("", mask)
+                best_char, best_score = "?", -1.0
+                for ref in font.glyphs:
+                    union = np.maximum(probe.shape, ref.shape).sum()
+                    iou = float(np.minimum(probe.shape, ref.shape).sum() / union) if union else 0.0
+                    off = abs(probe.holes - ref.holes)
+                    if specks and off:
+                        off = max(0, probe.holes - probe.specks - ref.holes, ref.holes - probe.holes)
+                    score = iou - max(0.0, abs(probe.aspect - ref.aspect) - 0.15) - 0.3 * off
+                    if score > best_score:
+                        best_char, best_score = ref.char, score
+                self.assertEqual(got_char, best_char)
+                self.assertAlmostEqual(got_score, best_score, places=5)
+
 
 if __name__ == '__main__':
     unittest.main()
