@@ -78,9 +78,12 @@ def _open_chat(game: Game) -> bool:
     return True
 
 
-def close_chat(game: Game) -> None:
+def close_chat(game: Game, *, refresh: bool = False) -> None:
     """Close the clan chat if it's open (after steps run with close=False)."""
-    _close_chat(game)
+    if _close_chat is _REAL_CLOSE_CHAT:
+        _close_chat(game, refresh=refresh)
+    else:
+        _close_chat(game)
 
 
 def _close_chat(game: Game, *, refresh: bool = True) -> None:

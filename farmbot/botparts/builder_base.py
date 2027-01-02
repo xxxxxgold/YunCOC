@@ -59,6 +59,7 @@ class BuilderBaseMixin:
                 return  # (most rounds: no need to read the gems first)
             gems = self.read_resources()
             if builder.boost_clock_tower(self.game):
+                self._bb_idle_loot = None
                 builder.memory(self.game).already_zoomed = False
                 after = self.read_resources()
                 if gems is not None and after is not None and after.dark < gems.dark:
@@ -78,7 +79,7 @@ class BuilderBaseMixin:
             log.info("Elixir cart: left for later (the elixir storage is full)")
             return False
         # Between visits, only a full cart (its tag on red) is collected: it's filling no more.
-        self._bb_idle = None
+        self._bb_idle_loot = None
         cart = builder.collect_elixir_cart(self.game, full_only=not due)
         if not due and not cart:
             return False
@@ -139,7 +140,8 @@ class BuilderBaseMixin:
         # boat home finds its way to the first base).
         # Both on the first base ("Village jobs in a new order": either first).
         builder.back_to_first_base(self.game)
-        self._bb_idle = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+        self._bb_idle_active = True
+        self._bb_idle_loot = None
         try:
             carted: list[bool] = []
             for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
@@ -152,7 +154,7 @@ class BuilderBaseMixin:
             builder.memory(self.game).already_zoomed = False
             self.checkpoint()
             if bcfg.remove_obstacles and self._obstacles_due("builder"):
-                self._bb_idle = None
+                self._bb_idle_loot = None
                 self._bb_obstacles_guarded(bcfg)
             self.checkpoint()
             self.game.ledger.begin("builder", "upgrades")
@@ -178,12 +180,12 @@ class BuilderBaseMixin:
                 self.status("Upgrading (builder base)")
                 last = not walls_after and not may_leave and not wake
                 report: dict = {}
-                started = upgrade.upgrade_builder_base(self.game, bcfg, self.read_resources, bb_full, last=last,
+                started = upgrade.upgrade_builder_base(self.game, bcfg, self._bb_once_reader(), bb_full, last=last,
                                                        total=self.village.builder_base_builders if self.village else 0,
                                                        report=report, kinds=kinds, walls_after=walls_after,
                                                        toward=toward)
                 if started:
-                    self._bb_idle = None
+                    self._bb_idle_loot = None
                 self._count_started(started)
                 self._left_selected = last
                 round_started += started
@@ -222,10 +224,10 @@ class BuilderBaseMixin:
                 self.status("Upgrading builder base walls")
                 keep = self.config.storage.keep("builder", {"gold": bcfg.walls_keep_gold,
                                                              "elixir": bcfg.walls_keep_elixir})
-                walls = builder.upgrade_walls(self.game, bcfg, self.read_resources, keep, self._builder_walls_known,
+                walls = builder.upgrade_walls(self.game, bcfg, self._bb_once_reader(), keep, self._builder_walls_known,
                                               last=not may_leave and not bb_runs_after)
                 if walls:
-                    self._bb_idle = None
+                    self._bb_idle_loot = None
                 self.session["walls"] += walls
                 self._left_selected = not may_leave and not bb_runs_after
             if bb_runs_after:
@@ -242,7 +244,8 @@ class BuilderBaseMixin:
                     self._village_full("builder")
                     return False
         finally:
-            self._bb_idle = None
+            self._bb_idle_active = False
+            self._bb_idle_loot = None
         self.checkpoint()
         return self._builder_battle(bcfg, walls, cart, before=bb_loot)
 
@@ -285,15 +288,30 @@ class BuilderBaseMixin:
             self._bb_collected_at = None
             self._bb_collect(bcfg)
 
-    def _idle_bb_loot(self) -> Loot | None:
-        """Read builder base resources once across consecutive no-action checks on the same frame."""
-        cached = getattr(self, "_bb_idle", None)
-        screen = getattr(self.game, "screen", None)
-        if cached is not None and screen is not None and cached[0] is screen and cached[1] is not None:
-            return cached[1]
-        loot = self.read_resources()
-        if cached is not None:
-            self._bb_idle = (getattr(self.game, "screen", None), loot)
+    def _bb_once_reader(self):
+        """Return cached BB resources on the initial pre-action check, then always read fresh."""
+        first = True
+
+        def read(shift: int = 0) -> Loot | None:
+            nonlocal first
+            if first and shift == 0:
+                first = False
+                return self._idle_bb_loot()
+            first = False
+            self._bb_idle_loot = None
+            return self.read_resources(shift) if shift else self.read_resources()
+
+        return read
+
+    def _idle_bb_loot(self, shift: int = 0) -> Loot | None:
+        """Read builder base resources once across consecutive no-action checks."""
+        if shift == 0 and getattr(self, "_bb_idle_active", False):
+            cached = getattr(self, "_bb_idle_loot", None)
+            if cached is not None:
+                return cached
+        loot = self.read_resources(shift) if shift else self.read_resources()
+        if shift == 0 and getattr(self, "_bb_idle_active", False):
+            self._bb_idle_loot = loot
         return loot
 
     def _bb_collect(self, bcfg) -> None:
@@ -305,7 +323,7 @@ class BuilderBaseMixin:
             full = self.full_storages("builder", loot=self._idle_bb_loot())
             kinds = tuple(k for k in ("gold", "elixir", "gems") if k not in full)
             if {"gold", "elixir"} & set(kinds):
-                self._bb_idle = None
+                self._bb_idle_loot = None
                 builder.collect_resources(self.game, kinds=kinds, restore=False)
             else:
                 log.info("Builder storages full: not collecting")

@@ -50,10 +50,11 @@ def ranked_button(game: Game) -> Match | None:
     return min(right, key=lambda m: m.x) if right else None
 
 
-def open_menu(game: Game) -> bool:
+def open_menu(game: Game, *, refresh: bool = True) -> bool:
     """The battle menu, from the home village. True once it shows."""
-    game.refresh()
-    if game.find(T.FIND_MATCH):
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
+    if game.find(T.FIND_MATCH) or (game.has(T.ATTACK_COOLDOWN) and game.find(T.ATTACK_COOLDOWN)):
         return True
     if not game.click(T.BATTLE):
         return False
@@ -82,8 +83,11 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
     village, when there's an attack to make (the army made for it)."""
     done = 0
     need_settle = False
+    fresh_home = False
     while done < most:
-        if not open_menu(game):
+        opened = open_menu(game, refresh=not fresh_home) if open_menu is _REAL_OPEN_MENU else open_menu(game)
+        fresh_home = False
+        if not opened:
             raise RankedError("the battle menu didn't open; is the home village showing?")
         need_settle = True
         button = ranked_button(game)
@@ -110,6 +114,10 @@ def attacks(game: Game, cfg: Config, most: int = MOST, prepare: Callable[[], Non
         need_settle = False
         if screens.settle(game) is not screens.Screen.HOME:
             break
+        fresh_home = True
     if need_settle:
         screens.settle(game)  # (closes the battle menu, or whatever a tap left open)
     return done
+
+
+_REAL_OPEN_MENU = open_menu

@@ -231,9 +231,13 @@ def go_to_home_village(game: Game) -> bool:
     mem = memory(game)
     already = mem.already_zoomed
     mem.already_zoomed = False
-    if not already:
-        game.zoom_out()
-    boat = _boat_uncovered(game)
+    boat = None
+    if _find_scaled is _REAL_FIND_SCALED and getattr(game, "screen", None) is not None:
+        boat = _find_scaled(game, T.BB_BUILDER_BOAT, refresh=False)
+    if boat is None:
+        if not already:
+            game.zoom_out()
+        boat = _boat_uncovered(game)
     dragged = False
     if boat is None:
         # Fresh from loading, the dock sits under the resource bars (top
@@ -483,6 +487,7 @@ def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "
     cart: list[tuple[int, int]] = []  # bubbles that turned out to be the elixir cart's
     said: set[str] = set()
     dock = False  # the last tap was on a bubble by the dock (perhaps the cart's)
+    pending_dock: str | None = None
     looked: np.ndarray | None = None  # the screen the last taps were aimed on
     for _ in range(tries):
         if screen is None:
@@ -490,11 +495,17 @@ def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "
         if dock and _cart_open(game):
             # The last tap was the cart's tag: keep clear of it from now on.
             cart.append(tapped[-1])
+            pending_dock = None
+            dock = False
             if looked is not None:
                 memory(game).remember_cart(looked, tapped[-1])
             _close_window(game, look=False)
             screen = None
             continue
+        if pending_dock is not None:
+            if pending_dock not in collected:
+                collected.append(pending_dock)
+            pending_dock = None
         if _close_window(game, look=False):
             screen = None
             continue  # it hid the map
@@ -517,9 +528,13 @@ def _collect_in_view(game: Game, tries: int, kinds: tuple[str, ...] = ("gold", "
             game.wait(COLLECT_TAP_WAIT)
             tapped.append((x, y))
             dock = _by_the_dock(kind, x, y)
-            if kind not in collected:
+            if dock:
+                pending_dock = kind if kind not in collected else None
+            elif kind not in collected:
                 collected.append(kind)
         screen = None
+    if pending_dock is not None and pending_dock not in collected:
+        collected.append(pending_dock)
     return collected
 
 
@@ -664,7 +679,7 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
         return 0
     if free_builders(game) == 0:
         log.info("Builder walls: no free builder")
-        if not last and game.deselect():
+        if not last and game.deselect(refresh=False):
             game.zoom_out()
         return 0
     # Not dropped or zoomed out first: the Build list (opened for each
@@ -684,7 +699,7 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
             game.deselect()
             game.zoom_out()
         return 0
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     start, upgraded = loot, {}
@@ -696,7 +711,7 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
             count, price, loot = _upgrade_walls(game, loot, [kind], keep, known[kind])
             if count:
                 upgraded[kind] = (count, price)
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:
@@ -710,7 +725,6 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
                 _drop(game)
     if not upgraded:
         return 0
-    game.wait(COUNTERS_SETTLE)
     return walls_done(start, read_resources(), upgraded, "builder base wall")
 
 
@@ -774,23 +788,25 @@ def _find_now(game: Game) -> None:
     from farmbot.tasks.village import clear_popups
 
     dialog = _find_now_region(game)
+    has = getattr(game, "has", lambda _: True)
     for attempt in range(3):
         game.refresh()
         if game.find(T.BB_FIND_NOW, region=dialog):  # the Start Attack window is already open
             game.click(T.BB_FIND_NOW, region=dialog)
             return
-        if game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
+        if has(T.BB_ATTACK_COOLDOWN) and game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
             _wait_out_cooldown(game)
             return
-        clear_popups(game)  # the Star Bonus window shows after some battles
-        game.refresh()
         # Bottom left only: the Start Attack window has the same axes on top.
         if not game.click(T.BB_BATTLE, region=_battle_area(game)):
-            raise BuilderError("builder base Battle button not visible")
+            if clear_popups(game):  # the Star Bonus window shows after some battles
+                game.refresh()
+            if not game.click(T.BB_BATTLE, region=_battle_area(game)):
+                raise BuilderError("builder base Battle button not visible")
         if game.click_when_visible(T.BB_FIND_NOW, timeout=FIND_NOW_TIMEOUT, region=dialog):
             return
         game.refresh()
-        if game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
+        if has(T.BB_ATTACK_COOLDOWN) and game.find(T.BB_ATTACK_COOLDOWN, region=dialog):
             _wait_out_cooldown(game)
             return
         log.info("Find Now! didn't show; trying again")
@@ -836,13 +852,27 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
     On the ``first`` base, the hero is set to ``cfg.first_hero`` first."""
     if first:
         game.look_around()  # "Look around before deploying"
-    game.zoom_out(quick=True)  # each stage opens at the game's default zoom
+    zoomed = game.zoom_out(quick=True)  # each stage opens at the game's default zoom
+    screen = getattr(game, "screen", None) if zoomed else None
     if first and cfg.use_hero and cfg.first_hero in HEROES:
-        choose_hero(game, cfg, cfg.first_hero)
-    screen = game.refresh()
-    side, point = pick_corner(screen, cfg)
+        if choose_hero is _REAL_CHOOSE_HERO:
+            if screen is None:
+                screen = game.refresh()
+            if choose_hero(game, cfg, cfg.first_hero, screen=screen):
+                screen = None
+        else:
+            choose_hero(game, cfg, cfg.first_hero)
+            screen = None
+    if screen is None:
+        screen = game.refresh()
+    if pick_corner is _REAL_PICK_CORNER and cfg.corner not in CORNERS:
+        centre = base_centre(screen)
+        side = max(CORNERS, key=lambda k: np.hypot(CORNERS[k][0] - centre[0], (CORNERS[k][1] - centre[1]) / ISO_RATIO))
+        point = CORNERS[side]
+    else:
+        side, point = pick_corner(screen, cfg)
+        centre = base_centre(screen)
     corner = point
-    centre = base_centre(screen)
     troops = ready_troops(screen, cfg)
     if cfg.use_hero:
         log.info("Stage: hero and %d troop card(s) from the %s corner", len(troops), side)
@@ -863,10 +893,13 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         health = hero_health(screen, cfg)
         if health is not None and health < cfg.switch_below:
             log.info("Hero health %d%%, below %d%%: switching hero", health * 100, cfg.switch_below * 100)
-            if switch_hero(game, cfg):
+            switched = (switch_hero(game, cfg, screen=screen) if switch_hero is _REAL_SWITCH_HERO
+                        else switch_hero(game, cfg))
+            if switched:
                 screen = game.refresh()
     landed = game.clock()
     sent: list[Slot] = []
+    fresh_screen = False
     if cfg.use_hero and not hero_out(screen, cfg):
         found = place_first(game, hero, point, centre, lambda s: hero_out(s, cfg), cfg)
         if found is None:
@@ -885,7 +918,9 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         if found is not None:
             point = found
             sent.append(first)
-        troops = ready_troops(game.refresh(), cfg)
+        cur = getattr(game, "screen", None)
+        troops = ready_troops(cur if cur is not None else game.refresh(), cfg)
+        fresh_screen = True
     refused = 0  # passes in a row that sent nothing
     for tried in range(1, DEPLOY_PASSES + 1):  # further passes for cards whose tap was dropped
         if not troops:
@@ -902,7 +937,9 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
                 break
             point = found
             sent.append(troops[0])
-            troops = ready_troops(game.refresh(), cfg)
+            cur = getattr(game, "screen", None)
+            troops = ready_troops(cur if cur is not None else game.refresh(), cfg)
+            fresh_screen = True
             refused = 0
             continue
         _tap_card(game, troops[0], cfg)
@@ -915,6 +952,7 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
         game.wait(STAGE_POLL)
         before = len(troops)
         troops = ready_troops(game.refresh(), cfg)
+        fresh_screen = True
         if not troops:
             break
         refused = refused + 1 if len(troops) == before else 0
@@ -924,7 +962,8 @@ def deploy_stage(game: Game, cfg: BuilderConfig, first: bool = False) -> tuple[f
             game.stop_fast_taps()
     if troops:
         log.warning("%d troop card(s) couldn't be placed", len(troops))
-    if cfg.use_hero and hero_waits(game.refresh(), cfg):
+    cur = getattr(game, "screen", None) if fresh_screen else None
+    if cfg.use_hero and hero_waits(cur if cur is not None else game.refresh(), cfg):
         # Refused every time, or taken for out when it wasn't: where the troops went in, the game takes it too.
         found = place_first(game, hero, point, centre, lambda s: hero_out(s, cfg), cfg)
         log.info("The hero was still waiting: %s", f"placed at {found}, where the troops went in" if found == point
@@ -953,8 +992,12 @@ def _cut_off(game: Game) -> bool:
         if look:
             game.wait(1.0, exact=True)
             game.refresh()
-        if (not game.find(T.BB_BATTLE, region=_battle_area(game))
-                or game.find(T.BB_RETURN_HOME, region=_return_home_region(game))):
+        if game.find(T.BB_RETURN_HOME, region=_return_home_region(game)):
+            break
+        in_bb = bool(game.find(T.BB_BATTLE, region=_battle_area(game)))
+        in_home = bool(game.has(T.BATTLE) and game.find(T.BATTLE)
+                       and (not game.has(T.BUILD) or game.find(T.BUILD)))
+        if not (in_bb or in_home):
             break
     else:
         log.warning("Back in the builder base without a result screen (the game reloaded, a reconnect?); "
@@ -1015,8 +1058,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                  "?" if damage is None else damage, game.clock() - started)
         return done
 
-    at_end = 0  # readings in a row at the damage or stars set
     while stages < MAX_STAGES:
+        at_end = 0  # readings in a row at the damage or stars set (fresh per stage)
         if on_stage:
             on_stage(stages + 1)
         try:
@@ -1032,7 +1075,8 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                 _finish(game, stages + 1)
             raise
         stages += 1
-        batches = [troops[i:i + cfg.ability_batch] for i in range(0, len(troops), max(cfg.ability_batch, 1))]
+        step = max(cfg.ability_batch, 1)
+        batches = [troops[i:i + step] for i in range(0, len(troops), step)]
         next_batch = game.clock() + _later(game, cfg.ability_delay)
         hero_after = _later(game, cfg.hero_ability_after)
         ability = cfg.use_hero and cfg.hero_ability
@@ -1045,15 +1089,25 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
         next_look = game.clock() + CUT_OFF_LOOK
         while game.clock() - started < cfg.battle_timeout:
             now = game.clock()
+            screen = None
             if cfg.troop_abilities and batches and now >= next_batch:
                 # Skip dead/empty batches immediately instead of sleeping ability_delay while live cards wait.
+                shared = game.refresh() if _fire_abilities is _REAL_FIRE_ABILITIES else None
+                fired_any = False
                 while batches:
                     batch = batches.pop(0)
                     log.debug("Troop abilities: cards %s", [s.index for s in batch])
-                    if _fire_abilities(game, batch, cfg) != 0:
+                    fired = (_fire_abilities(game, batch, cfg, screen=shared)
+                             if _fire_abilities is _REAL_FIRE_ABILITIES
+                             else _fire_abilities(game, batch, cfg))
+                    if fired != 0:
+                        fired_any = True
                         next_batch = now + _later(game, cfg.ability_delay)
                         break
-            screen = game.refresh()
+                if not fired_any and shared is not None:
+                    screen = shared
+            if screen is None:
+                screen = game.refresh()
             lit = result.battle_stars(screen)
             stars_now = None
             read_now = None
@@ -1123,17 +1177,36 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
             game.wait(BATTLE_POLL, exact=True)
         if not new_stage:
             break
-    # Time's up (or something unexpected): wait for the result, then go home.
-    if game.wait_for(T.BB_RETURN_HOME, timeout=RESULT_GRACE, interval=RESULT_POLL, region=_return_home_region(game)):
-        return finish()
+    # Time's up (or something unexpected): wait for the result, checking for disconnects/reloads.
+    grace_end = game.clock() + RESULT_GRACE
+    next_grace_look = game.clock() + CUT_OFF_LOOK
+    ret_reg = _return_home_region(game)
+    while True:
+        game.refresh()
+        if game.find(T.BB_RETURN_HOME, region=ret_reg):
+            return finish()
+        if game.clock() >= next_grace_look:
+            next_grace_look = game.clock() + CUT_OFF_LOOK
+            if _cut_off(game):
+                return BattleResult(stages)
+        if game.clock() >= grace_end:
+            break
+        game.wait(RESULT_POLL, exact=True)
     # Something covers it, or the battle hangs: a window closed, then the battle ended by hand.
     from farmbot.tasks.village import clear_popups
 
     clear_popups(game, rounds=2)
     game.refresh()
-    if game.find(T.BB_RETURN_HOME, region=_return_home_region(game)) or end_battle(game):
+    if game.find(T.BB_RETURN_HOME, region=ret_reg) or end_battle(game):
         return finish()
     if _cut_off(game):
         return BattleResult(stages)
     raise BuilderError(f"builder battle result never showed "
                        f"({game.scores(T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE)})")
+
+
+_REAL_FIND_SCALED = _find_scaled
+_REAL_PICK_CORNER = pick_corner
+_REAL_CHOOSE_HERO = choose_hero
+_REAL_SWITCH_HERO = switch_hero
+_REAL_FIRE_ABILITIES = _fire_abilities

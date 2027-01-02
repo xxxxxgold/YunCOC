@@ -148,11 +148,11 @@ def _upgrade_walls(game: Game, loot: Loot, budget: list[str], keep: dict[str, in
         count = 1
     if count > 1:
         count = select_more(game, count)
-    game.refresh()
-    buttons = _wall_buttons(game)
-    if kind not in buttons:
-        log.info("Builder walls: the %s Upgrade button went away", kind)
-        return 0, None, loot
+        game.refresh()
+        buttons = _wall_buttons(game)
+        if kind not in buttons:
+            log.info("Builder walls: the %s Upgrade button went away", kind)
+            return 0, None, loot
     game.tap_match(buttons[kind])
     if not _confirm_walls(game):
         log.info("Builder walls: the upgrade window didn't open")

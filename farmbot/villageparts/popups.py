@@ -222,11 +222,25 @@ def leave_battle(game: Game) -> bool:
     return True
 
 
-def close_all_windows(game: Game) -> None:
+def _close_region(game: Game):
+    """Upper 45% of the screen where window/modal close X buttons sit, or None on stubs."""
+    from farmbot.geometry import Rect
+
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        return Rect(0, 0, w, int(h * 0.45))
+    return None
+
+
+def close_all_windows(game: Game, *, refresh: bool = True) -> None:
     """Close whatever is still open: the confirm window, then Buildings & Heroes."""
-    for _ in range(2):
-        game.refresh()
-        if not game.click(T.CLOSE):
+    for i in range(2):
+        if i or refresh or getattr(game, "screen", None) is None:
+            game.refresh()
+        reg = _close_region(game)
+        clicked = game.click(T.CLOSE, region=reg) if reg is not None else game.click(T.CLOSE)
+        if not clicked:
             break
         game.wait(CLOSE_SETTLE)
 

@@ -127,8 +127,13 @@ def too_deep(judge: ReachJudge | None, loot: Loot, criteria: SearchConfig) -> fl
     (the base is passed over), else None."""
     if judge is None or not criteria.min_loot_reach:
         return None
+    from farmbot.device import DeviceError, GameNotInstalled
+    from farmbot.game import GameNotInFront, Stopped
+
     try:
         out = judge(loot)
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
+        raise
     except Exception as exc:  # noqa: BLE001 - a judge's fault never stops the search
         log.debug("Loot reach not measured: %s", exc)
         return None
@@ -504,18 +509,17 @@ def start_search(game: Game, super_troops: bool = False, dark: int | None = None
             raise SearchError("find-a-match button did not appear")
     # Newer versions confirm the army first; older ones go straight to scouting.
     boosted = 0
-    if super_troops and game.has(T.ARMY_ATTACK) and game.wait_for(T.ARMY_ATTACK, timeout=ARMY_ATTACK_TIMEOUT):
-        from farmbot.tasks.super_troops import activate_super_troops
+    if game.has(T.ARMY_ATTACK):
+        if super_troops:
+            if game.wait_for(T.ARMY_ATTACK, timeout=ARMY_ATTACK_TIMEOUT):
+                from farmbot.tasks.super_troops import activate_super_troops
 
-        boosted = activate_super_troops(game, dark)
-    if game.has(T.ARMY_ATTACK) and game.click_when_visible(T.ARMY_ATTACK, timeout=ARMY_ATTACK_TIMEOUT):
-        log.debug("Confirmed army")
-    if game.has(T.LAYOUT_OBSTRUCTED):
-        from farmbot.tasks.village import attack_despite_obstructed_layout
-
-        game.wait(OBSTRUCTED_WAIT)
-        game.refresh()
-        attack_despite_obstructed_layout(game)
+                boosted = activate_super_troops(game, dark)
+                if ((boosted == 0 and getattr(game, "screen", None) is not None and game.click(T.ARMY_ATTACK))
+                        or game.click_when_visible(T.ARMY_ATTACK, timeout=ARMY_ATTACK_TIMEOUT)):
+                    log.debug("Confirmed army")
+        elif game.click_when_visible(T.ARMY_ATTACK, timeout=ARMY_ATTACK_TIMEOUT):
+            log.debug("Confirmed army")
     return boosted
 
 
@@ -542,12 +546,13 @@ def _find_a_match(game: Game, timeout: float) -> bool:
     deadline = game.clock() + timeout
     while True:
         game.refresh()
-        if game.has(T.ATTACK_COOLDOWN) and game.find(T.ATTACK_COOLDOWN):
+        w, h = game.size
+        regular = Rect(0, 0, regular_match_right(w), h)
+        if game.has(T.ATTACK_COOLDOWN) and game.find(T.ATTACK_COOLDOWN, region=regular):
             log.warning("Attack countdown in the battle menu: %s", _screen_state(game))
             raise SearchBlocked("lockout screen detected (attack countdown): the Battle card says \"Attack "
                                 "available in\" (a battle left without surrendering still runs)")
-        w, h = game.size
-        if game.click(T.FIND_MATCH, region=Rect(0, 0, regular_match_right(w), h), leftmost=True):
+        if game.click(T.FIND_MATCH, region=regular, leftmost=True):
             return True
         if game.clock() >= deadline:
             return False
@@ -624,13 +629,27 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
         next_reg = _next_region(game)
         if game.find(T.NEXT, region=next_reg):
             return True
-        game.prefetch([(T.ARMY_ATTACK, None), (T.NEW_CONTENT, None), (T.RETURN_HOME, None)])
+        retap_due = game.clock() - tapped >= ARMY_RETAP
+        looks = [(T.NEW_CONTENT, None), (T.RETURN_HOME, None)]
+        if game.has(T.LAYOUT_OBSTRUCTED):
+            looks.append((T.LAYOUT_OBSTRUCTED, None))
+        if retap_due:
+            looks.append((T.ARMY_ATTACK, None))
+        game.prefetch(looks)
+        if game.has(T.LAYOUT_OBSTRUCTED):
+            from farmbot.tasks.village import attack_despite_obstructed_layout
+
+            if attack_despite_obstructed_layout(game):
+                tapped = game.clock()
+                game.wait(SEARCH_POLL, exact=True)
+                continue
         if _unable_to_attack(game):
             raise _blocked(game, "its words")
-        if game.clock() - tapped >= ARMY_RETAP and game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK):
+        if retap_due and game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK):
             # the army window still up: its Attack! tap went unanswered (18 Nov 2026)
             tapped = game.clock()
             log.info("The army window's Attack! didn't answer: tapped it again")
+            game.wait(SEARCH_POLL, exact=True)
             continue
         if refresh_for_new_content(game):
             raise GameRefreshed("the game's \"New Content\" window showed instead of a base: refreshed")
@@ -781,9 +800,8 @@ def search(game: Game, criteria: SearchConfig, regions: RegionsConfig, on_base: 
             if not _wait_for_base(game):
                 raise NextNotFound(f"next button never appeared in {NEXT_TIMEOUT}s; search screen not loaded")
             game.wait(LOOT_SETTLE)
-            if count == 1 and zoom_out:
-                game.zoom_out()
-            game.refresh()
+            if not (count == 1 and zoom_out and game.zoom_out() and getattr(game, "screen", None) is not None):
+                game.refresh()
         loot, zoomed = _read_loot(game, regions, zoomed, criteria.settle_reads, first)
         if loot is None:
             unreadable += 1

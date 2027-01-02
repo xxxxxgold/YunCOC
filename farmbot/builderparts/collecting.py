@@ -70,13 +70,17 @@ def bubbles(game: Game, kinds: tuple[str, ...], screen: np.ndarray | None = None
     if screen is None:
         screen = game.screen if game.screen is not None else game.refresh()
     from farmbot.game import find_pool
+    from farmbot.vision import _half
 
     # Each picture on its own thread (OpenCV lets go of Python's lock while
-    # matching), the red tags meanwhile.
+    # matching), the red tags meanwhile. Pre-build the shared half-size pyramid once.
+    names = [(kind, name) for kind, name in BUBBLE_NAMES if kind in kinds and game.has(name)]
+    if names:
+        _half(screen)
     pool = find_pool()
     looks = [(kind, [pool.submit(game.vision.find_all, screen, tname, BUBBLE_THRESHOLD)
                      for tname, _ in game.vision.library.get(name)])
-             for kind, name in BUBBLE_NAMES if kind in kinds and game.has(name)]
+             for kind, name in names]
     found: list[tuple[str, int, int]] = []
     tags = full_tags(screen) if {"gold", "elixir"} & set(kinds) else []
     for kind, futures in looks:

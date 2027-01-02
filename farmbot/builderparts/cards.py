@@ -129,9 +129,10 @@ def place_first(game: Game, slot: Slot, start: tuple[int, int], centre: tuple[in
     return None
 
 
-def _fire_abilities(game: Game, batch: list[Slot], cfg: BuilderConfig) -> int:
+def _fire_abilities(game: Game, batch: list[Slot], cfg: BuilderConfig,
+                    screen: np.ndarray | None = None) -> int:
     """Tap each card's ability; a card whose troop is gone is skipped."""
-    screen = game.refresh()
+    screen = game.refresh() if screen is None else screen
     fired = 0
     for slot in batch:
         if card_state(screen, slot.x, cfg) != "out":

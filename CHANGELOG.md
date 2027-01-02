@@ -7,6 +7,11 @@
 ## [未发布]
 
 ### 优化
+- **第 26 轮真机零动作削减、夜世界返航跳过冗余缩屏及搜鱼/开战热路径提速**：
+  - `tasks/builder.py` 的 `go_to_home_village()` 先在当前帧复查夜世界返航船（`_find_scaled(..., refresh=False)`），已见船时直接跳过 5–6 秒冗余 `zoom_out()`；`upgrade_walls()` 在无空闲工人分支改用 `game.deselect(refresh=False)` 并移除与 `builderparts/walls.py` 重复的 1.5 秒 `COUNTERS_SETTLE` 等待；`_find_now()` 优先直接点击开战按钮仅在未命中时清弹窗；`deploy_stage()` 与 `attack()` 跨缩屏、选英雄、空技能批次与部署后复用同帧并避免重复计算 `base_centre()`；`builderparts/walls.py` 单墙升级跳过多余刷新与按钮重扫；`builderparts/collecting.py` 在 `bubbles()` 并发扇出前预热一次 `_half(screen)` 消除多线程金字塔踩踏。
+  - `botparts/builder_base.py` 解耦 `_idle_bb_loot()` 与只读截屏切换（仅在真实操作前失效）并通过 `_bb_once_reader()` 供升级/刷墙首检复用，消除夜世界满库巡检期间最多 4 次冗余读库截屏。
+  - `tasks/search.py` 移除 `start_search()` 每次搜鱼无条件的 1.0 秒 `OBSTRUCTED_WAIT` 等待与多余截屏（改由 `_wait_for_base()` 并行预取并处理）、消除 `super_troops=True` 时 `T.ARMY_ATTACK` 缺失的 8 秒双倍超时、将 `T.ATTACK_COOLDOWN` 收敛至常规对战卡区域、延迟预取 `T.ARMY_ATTACK` 至 `ARMY_RETAP` 后，并跳过 `search()` 首轮 `zoom_out()` 后的冗余截屏。
+  - `tasks/clan.py` 的 `close_chat()` 默认以 `refresh=False` 优先复用当前帧关窗（未命中自动补截）；`villageparts/popups.py` 的 `close_all_windows()` 将 `T.CLOSE` 扫描收敛至上半屏 45% 区域并支持 `refresh=False`；`tasks/war.py` 的 `_late()` 已见战争按钮时跳过 `on_war_screen()`、`attacks()` 未进入或已离开战争页时跳过冗余 `leave()`；`tasks/ranked.py` 在 `screens.settle()` 后复用当前帧打开对战菜单。
 - **核心判屏预取、可变尺度防空扫、视觉模板缓存与主循环冗余截屏全面提速**：
   - `game.py` 在 `prefetch()` 派发并行查找前先主线程预热一次 `_half(screen)`（消除多线程首次踩踏重复构建 6–8 份全屏图像金字塔，`screens.identify()` 实测耗时下降约 `15.7%`）；为已学习尺度的 `ANY_SIZE` 按钮（`T.UPGRADE` / `T.UPGRADE_MORE` / `T.ADD_WALL`）引入 `ANY_SIZE_REST`（15 次未命中休眠）节流并统一改用 `_at_size()` 缓存缩放图，避免刷墙轮询未命中时每次触发 133–973ms 的 36 尺度全扫。
   - `vision.py` 为 `passing_scale()` 引入一次性 `_ephemeral=True` 路径跳过 16 次 `_shifted_score` 预检与 `_made` 缓存污染；将 `_MADE_MOST` 由 `512` 扩至 `2048` 并在命中时执行 LRU 提权以常驻高频 HUD 模板；让 `Vision._there_now()` 直接返回命中结果供 `_find_picture()` 复用并统一 `likeness()` 使用 `_at_size()`。
@@ -96,6 +101,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **搜鱼障碍布局漏检、夜世界掉线回主村卡死、部落战缩放灰钮及致命异常遗漏修复**：
+  - `tasks/search.py` 将阵型障碍确认窗检测（`T.LAYOUT_OBSTRUCTED`）移入 `_wait_for_base()` 轮询，修复弹窗延迟超过 1 秒或在 `ARMY_RETAP` 重拍 `Attack!` 后出现导致卡死 40 秒的缺陷，并在 `too_deep()` 中透传 `Stopped` / `GameNotInFront` / `DeviceError` / `GameNotInstalled`。
+  - `tasks/builder.py` 与 `builderparts/heroes.py` 修复 `_cut_off()` 仅识别夜世界按钮而未识别断线重载回主世界（`T.BATTLE` + `T.BUILD`）导致空等 4.5 分钟、`RESULT_GRACE` 90 秒盲等不检测掉线/退出、`at_end` 计数从一阶段泄漏到二阶段、`ability_batch == 0` 切片为空、码头旁点中圣水车却误记为已收集圣水、以及 `hero_charges()` 在屏幕左上边缘发生负索引切片回绕的缺陷。
+  - `tasks/war.py` 与 `tasks/builder.py` 补齐 `war.attacks()` 与 `builder.upgrade_walls()` 对 `GameNotInstalled` 的中止守卫避免缺包后继续清理掩盖根因；`tasks/war.py` 修复 `greyed_out()` 未校验 `game.screen is None` 且忽略 `vision.scales` / `window_scale` 导致 `0.94×` 缩放下漏判灰化 `Attack!` 按钮的问题，并补全 `war_button` / `battle_day` / `spectating` / `show_enemy_map` / `panel_open` / `open_panel` / `attack_button` 与 `builder._find_now` 的 `game.has()` 模板缺失保护。
+  - `tasks/ranked.py` 修复常规对战处于冷却时对战菜单已开启却因 `open_menu()` 漏检 `T.ATTACK_COOLDOWN` 而误抛 `RankedError` 的缺陷。
 - **主循环战中异常状态清理、`GaveUp` 误吞、缩放校准缓存失效与 ADB 链路永久降级修复**：
   - `bot.py` 为 `cycle()` 内的 `attack.attack()` 增加 `try...finally` 强制清理 `during_wait` / `bar_shift` / `bar_top` 并同步修复 `_wait_for_you()` 漏清 `bar_top`；将 `GaveUp` 加入 `_rounds()` 不可恢复异常列表避免 `hand_off(0)` 失效后多做 3 轮无效重启；在 `run()` 致命退出前先安全结算 `_pending` 战绩记录；为 `SearchBlocked` 与 `recover()` 中的 `OtherDevice` 补齐 `continue` 跳过无意义的 60–90 秒空闲等待。
   - `game.py` 修复 `_calibrate_window()` 在基准高度屏幕上未失效 `_seen`、在缩放屏幕上把新结果写入已废弃 `_seen` 字典以及校准/重校准后遗留 `vision._rest` / `_nearly` / `_any_sizes` / `_selected_sizes` / `_zoomed_views` 陈旧缓存的问题；在 `check_in_front()` 入口统一调用 `check_stopped()` 确保 `tap()` / `swipe()` / `zoom_out()` 即时响应停止信号。

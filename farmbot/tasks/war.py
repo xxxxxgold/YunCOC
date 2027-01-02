@@ -159,6 +159,8 @@ def on_war_screen(game: Game) -> bool:
 def war_button(game: Game) -> Match | None:
     """The war button on the home village (on screen), or None: no clan,
     or no war."""
+    if not game.has(T.WAR_BUTTON):
+        return None
     # The swords clash now and then while attacks are left: a look can fall on that.
     for look in range(BUTTON_LOOKS):
         match = game.find(T.WAR_BUTTON, region=game.region(BUTTON_AREA))
@@ -276,7 +278,7 @@ def leave(game: Game) -> None:
 
 def battle_day(game: Game) -> bool:
     """Whether the war is on its battle day."""
-    return game.find(T.WAR_BATTLE_DAY) is not None
+    return game.has(T.WAR_BATTLE_DAY) and game.find(T.WAR_BATTLE_DAY) is not None
 
 
 def begun(game: Game) -> bool | None:
@@ -290,14 +292,16 @@ def begun(game: Game) -> bool | None:
 
 def spectating(game: Game) -> bool:
     """Whether the war map says this account isn't in the war ("War Spectator")."""
-    return game.find(T.WAR_SPECTATOR) is not None
+    return game.has(T.WAR_SPECTATOR) and game.find(T.WAR_SPECTATOR) is not None
 
 
 def show_enemy_map(game: Game) -> None:
     """The enemy's side of the map. The side button names the side it
     leads to: "Enemy" on the home map, "Home" on the enemy's (told apart by
     which of the two it looks more like)."""
-    if game.best_score(T.WAR_TO_ENEMY) > game.best_score(T.WAR_TO_HOME) and game.click(T.WAR_TO_ENEMY):
+    if (game.has(T.WAR_TO_ENEMY) and game.has(T.WAR_TO_HOME)
+            and game.best_score(T.WAR_TO_ENEMY) > game.best_score(T.WAR_TO_HOME)
+            and game.click(T.WAR_TO_ENEMY)):
         game.wait(MAP_SWITCH_WAIT, exact=True)
         game.refresh()
 
@@ -305,7 +309,7 @@ def show_enemy_map(game: Game) -> None:
 # -- a base's panel ----------------------------------------------------------
 def panel_open(game: Game) -> bool:
     """Whether a tapped base's panel (with its Scout button) is open."""
-    return game.find(T.WAR_SCOUT, region=game.region(_panel(_width(game)))) is not None
+    return game.has(T.WAR_SCOUT) and game.find(T.WAR_SCOUT, region=game.region(_panel(_width(game)))) is not None
 
 
 def open_panel(game: Game) -> str:
@@ -315,7 +319,7 @@ def open_panel(game: Game) -> str:
     none opened."""
     if panel_open(game):
         return "any"
-    label = game.find(T.WAR_RECOMMENDED)
+    label = game.find(T.WAR_RECOMMENDED) if game.has(T.WAR_RECOMMENDED) else None
     dx = _dx(_width(game))
     spots = ([(label.x, label.y - LABEL_TO_BASE)] if label else []) + [(x + dx, y) for x, y in BASE_TAPS]
     for i, (x, y) in enumerate(spots):
@@ -393,6 +397,8 @@ def survey(game: Game) -> tuple[list[Base], int]:
 def attack_button(game: Game) -> Match | None:
     """The panel's orange Attack!, or None: greyed (no attacks left, or this
     account already attacked the base) or not there."""
+    if not game.has(T.WAR_ATTACK):
+        return None
     match = game.find(T.WAR_ATTACK, region=game.region(_panel(_width(game))))
     if match is None:
         return None
@@ -405,21 +411,28 @@ def attack_button(game: Game) -> Match | None:
 
 def greyed_out(game: Game) -> bool:
     """Whether the panel's Attack! is seen, and grey (``attack_button`` finds none either where there's none)."""
-    if not game.has(T.WAR_ATTACK):
+    screen = getattr(game, "screen", None)
+    if screen is None or not game.has(T.WAR_ATTACK):
         return False
-    r = _panel(game.screen.shape[1])
-    panel = game.screen[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)]
+    r = _panel(screen.shape[1])
+    panel = screen[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)]
     if not panel.size:
         return False
+    from farmbot.vision import _at_size
+
     grey = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
-    for _, picture in game.vision.library.get(T.WAR_ATTACK):
-        h, w = picture.shape[:2]
-        if h > grey.shape[0] or w > grey.shape[1]:
-            continue
-        likeness = cv2.matchTemplate(grey, cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), cv2.TM_CCOEFF_NORMED)
-        _, best, _, (x, y) = cv2.minMaxLoc(likeness)
-        if best >= GREYED:
-            return float(cv2.cvtColor(panel[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)[..., 1].mean()) <= GREY_SATURATION
+    scales = getattr(game.vision, "scales", None) or {}
+    win_scale = getattr(game.vision, "window_scale", 1.0)
+    for tname, picture in game.vision.library.get(T.WAR_ATTACK):
+        for size in {1.0, scales.get(tname, 1.0), win_scale}:
+            scaled = _at_size(picture, size)
+            h, w = scaled.shape[:2]
+            if h > grey.shape[0] or w > grey.shape[1]:
+                continue
+            likeness = cv2.matchTemplate(grey, cv2.cvtColor(scaled, cv2.COLOR_BGR2GRAY), cv2.TM_CCOEFF_NORMED)
+            _, best, _, (x, y) = cv2.minMaxLoc(likeness)
+            if best >= GREYED:
+                return float(cv2.cvtColor(panel[y:y + h, x:x + w], cv2.COLOR_BGR2HSV)[..., 1].mean()) <= GREY_SATURATION
     return False
 
 
@@ -445,19 +458,21 @@ def attacks(game: Game, cfg: Config, dry_run: bool = False) -> int:
     """Every war attack there is to make, from the home village and back to
     it. Returns how many were made. ``dry_run``: everything but the tap on
     Attack! (to look at what would be attacked)."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront
 
+    state = {"in_war": False}
     try:
-        done = _attacks(game, cfg, dry_run)
-    except (Stopped, GameNotInFront, DeviceError):
+        done = _attacks(game, cfg, dry_run, state)
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         raise  # (stopped, or you're playing yourself: going home would tap End Battle in a battle still on)
     except Exception:
         stop = getattr(game, "stop_event", None) if game is not None else None
         if not (stop is not None and stop.is_set()):
             leave(game)
         raise
-    leave(game)
+    if state["in_war"]:
+        leave(game)
     return done
 
 
@@ -467,7 +482,7 @@ def _late(game: Game) -> bool:
     (``game.plays_for``, set by the bot) don't count."""
     game.refresh()
     button = war_button(game)
-    if getattr(game, "screen", None) is not None and not on_war_screen(game):
+    if getattr(game, "screen", None) is not None and (button is not None or not on_war_screen(game)):
         game._war_btn = (game.screen, button)
     left = None if button is None else time_left(game, button)
     game.war_left = left  # (for the bot, if this look fails)
@@ -477,7 +492,7 @@ def _late(game: Game) -> bool:
     return (plays_for(left) if plays_for else left) <= LATE
 
 
-def _attacks(game: Game, cfg: Config, dry_run: bool) -> int:
+def _attacks(game: Game, cfg: Config, dry_run: bool, state: dict | None = None) -> int:
     war = cfg.war
     done, attacked = 0, set()
     first = None  # the recommended target at the start: the game moves it on after an attack
@@ -491,6 +506,8 @@ def _attacks(game: Game, cfg: Config, dry_run: bool) -> int:
                      "button shows none)" if opened is None else "no war (no war button on the home village)")
             game.war_next = NONE_SHOWN if opened is None and not done else None
             break
+        if state is not None:
+            state["in_war"] = True
         if not battle_day(game):
             log.info("War: it isn't battle day")
             game.war_next = NONE_SHOWN
@@ -566,6 +583,8 @@ def _attacks(game: Game, cfg: Config, dry_run: bool) -> int:
             fought = True
             # Home between attacks: the war button there says whether another is left.
             leave(game)
+            if state is not None:
+                state["in_war"] = False
     if done >= MOST_ATTACKS:
         game.war_out = ATTACKS_USED
     return done

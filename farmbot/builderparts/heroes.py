@@ -123,7 +123,7 @@ def hero_charges(screen: np.ndarray, cfg: BuilderConfig) -> int:
     x, y = cfg.hero_x, cfg.card_y + CHARGE_ROW
     full = 0
     for x0, x1 in CHARGE_BARS:
-        patch = screen[y - 2:y + 3, x + x0:x + x1]
+        patch = _safe_crop(screen, y - 2, y + 3, x + x0, x + x1)
         if patch.size == 0:
             break
         h, s, v = cv2.split(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV))
@@ -186,13 +186,13 @@ def _close_picker(game: Game, cfg: BuilderConfig) -> None:
     game.tap(*_swap_button(cfg))
 
 
-def switch_hero(game: Game, cfg: BuilderConfig) -> bool:
+def switch_hero(game: Game, cfg: BuilderConfig, screen: np.ndarray | None = None) -> bool:
     """Open the hero picker from the swap button and choose the hero that
     looks least like the one on the card now. True if it switched."""
     x, y = cfg.hero_x, cfg.card_y
     # The card shows a close-up of the hero: matched at a few sizes against
     # each picker portrait, it looks most like its own.
-    cur_crop = _safe_crop(game.refresh(), y - 35, y + 40, x - 33, x + 33)
+    cur_crop = _safe_crop(game.refresh() if screen is None else screen, y - 35, y + 40, x - 33, x + 33)
     if not cur_crop.size:
         return False
     current = cv2.cvtColor(cur_crop, cv2.COLOR_BGR2GRAY)
@@ -234,10 +234,10 @@ def current_hero(game: Game, screen: np.ndarray, cfg: BuilderConfig) -> str | No
     return key if scores[key] >= HERO_MATCH else None
 
 
-def choose_hero(game: Game, cfg: BuilderConfig, want: str) -> bool:
+def choose_hero(game: Game, cfg: BuilderConfig, want: str, screen: np.ndarray | None = None) -> bool:
     """Put ``want`` ("machine" or "copter") on the hero card, from the
     picker, if another hero is there. True if it changed the hero."""
-    have = current_hero(game, game.refresh(), cfg)
+    have = current_hero(game, game.refresh() if screen is None else screen, cfg)
     if have is None or have == want:
         return False
     art = _hero_art(game, want)
