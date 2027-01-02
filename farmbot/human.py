@@ -299,6 +299,8 @@ def curve(rng: random.Random, x1: int, y1: int, x2: int, y2: int, steps: int) ->
     """``steps`` + 1 points from (x1, y1) to (x2, y2) along a slight bow,
     bunched at both ends (a finger speeds up, then slows to a stop: at the
     end, slow enough that a list doesn't fling on)."""
+    if steps <= 0:
+        return [(x1, y1), (x2, y2)]
     length = math.hypot(x2 - x1, y2 - y1)
     bend = length * rng.uniform(*CURVE_BEND) * rng.choice((-1, 1))
     nx, ny = ((y1 - y2) / length, (x2 - x1) / length) if length else (0.0, 0.0)
@@ -532,6 +534,8 @@ def slide_path(points: list[tuple[int, int]], ms: int) -> list[tuple[int, int]]:
     the first for SLIDE_REST, then along them at an even pace, no quicker
     than SLIDE_SPEED (so only as far along them as the time allows: the
     game takes a finger that moves early or fast for a drag of the view)."""
+    if len(points) < 2 or ms <= 0:
+        return list(points)
     frames = min(max(round(ms / SLIDE_FRAME_MS), SLIDE_FRAMES[0]), SLIDE_FRAMES[1])
     gap = ms / 1000 / (frames - 1)  # s from one point of the path to the next
     still = min(max(math.ceil(SLIDE_REST / gap) + 1, 2), frames - 2)  # (points on the first: the rest between them)

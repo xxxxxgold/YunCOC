@@ -131,3 +131,43 @@ def test_a_continue_the_game_didnt_take_is_pressed_again(real_vision, monkeypatc
     start = game.clock()
     assert Bot._home_after_battle(SimpleNamespace(game=game)) is True
     assert len(device.taps) == 5 and game.clock() - start < 6
+
+
+def test_open_event_chests_presses_skip_even_when_event_chest_still_matches(monkeypatch):
+    from farmbot.game import T
+    from farmbot.vision import Match
+
+    taps = []
+    skip_seen = Match(T.CHEST_SKIP, 1080, 860, 0.95, 60, 30)
+    chest_seen = Match(T.EVENT_CHEST, 590, 260, 0.95, 100, 40)
+    state = {"skipped": False}
+
+    class _ChestGame:
+        size = (1177, 920)
+        screen = None
+        def clock(self): return 0.0
+        def wait(self, s, exact=False): pass
+        def refresh(self): return None
+        def has(self, name): return name in (T.EVENT_CHEST, T.CHEST_SKIP, T.CONTINUE)
+        def tap(self, x, y, jitter=0):
+            taps.append((x, y))
+            if (x, y) == (skip_seen.x, skip_seen.y):
+                state["skipped"] = True
+        def find(self, name, threshold=None, region=None):
+            if name == T.CONTINUE:
+                return Match(T.CONTINUE, 590, 800, 0.95, 80, 30) if state["skipped"] else None
+            if name == T.EVENT_CHEST:
+                return chest_seen
+            if name == T.CHEST_SKIP:
+                return skip_seen
+            return None
+        def find_all(self, name, threshold=None, region=None): return []
+        def wait_for(self, name, timeout=0, interval=0, region=None): return self.find(name, region=region)
+        def click_when_visible(self, name, timeout=0): return state["skipped"]
+
+    g = _ChestGame()
+    monkeypatch.setattr(village, "CHEST_MAX_TAPS", 1)
+    monkeypatch.setattr(village, "_after_chest", lambda game: False)
+    assert village.open_event_chests(g) == 1
+    assert (skip_seen.x, skip_seen.y) in taps
+

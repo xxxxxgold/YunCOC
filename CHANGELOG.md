@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **英雄漫步 10Hz 追踪、夜世界战斗轮询、兵栏初筛、刷墙与部署环提速**：
+  - `tasks/walk.py` 将 `_strip()` 改为先裁剪 `~16×26` 小区再转 `int`（单候选血条内存分配由 8.6MB 降至 <4KB，缩减 `>2000×`），在 `sight()`→`find()`→`_bars()` 间共享单次全帧 HSV 转换并去除 `_bars()` 无谓的全帧 `int64` 拷贝（最高免除 4× 冗余全图 BGR→HSV），合并 `_watch()` 中相邻的 `hero_health`/`hero_bar` 调用，并在 `_like()` 复用刚刷新的兵栏帧。
+  - `tasks/builder.py` 与 `builderparts/battle.py` 复用当前帧已读取的战局星数与摧毁率，消除夜世界战斗每 0.5 秒轮询中的双倍 `battle_stars()`/`overall_damage()` OCR；将 `start_battle`/`_cut_off`/`_finish` 的 `T.BB_BATTLE` 收敛至 `BATTLE_AREA`，跳过 `_sized_match()` 对缓存缩放 `last` 的重复匹配，并免除 `_home_boat()` 查标船时的冗余截屏。
+  - `armybar.py` 在 `find_cards()` 中将 `min_frame_share` 门槛提前至 `is_empty_slot`/`_classify` 之前；`tasks/village.py` 在单块刷墙（`count == 1`）时跳过多余的 `refresh()` 与全屏 `T.UPGRADE` 扫描；`tasks/attack.py` 在 `deploy_edges()` 启用 `fallback_busy=True` 跳过已失败的重复 `detect_busy()` Sobel+25 轮腐蚀扫描。
 - **部落捐兵、都城突袭、部落战、装备升级与配兵方案热路径提速**：
   - `tasks/clan.py` 在 `donate()` 中复用捐兵关窗后的现有帧并向紧邻的 `_chat_shown()` 传入 `refresh=False`，每次捐兵请求省去 2 次冗余 ADB 截屏（单次访问至多省 24 次）。
   - `tasks/capital.py` 在 `read_army()` 预缩放并缓存卡面模板与均值供 `bar_card()` 跨槽复用（避免每场突袭重复执行 ~1,250 次 `cv2.resize`），并在 `_drop()` 复用已有帧免除每次投放前的冗余 `refresh()`。
@@ -47,6 +51,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **战斗状态清理、商店自动更新防卡死、宝箱 Skip 遮蔽、兵栏/漫步防崩与夜世界/刷墙逻辑修复**：
+  - `tasks/attack.py` 将 `attack()` 整体纳入 `try/finally` 清理 `game.during_wait`、`game.bar_shift` 与 `game.bar_top`，彻底杜绝下兵阶段抛异常后奖励弹窗钩子与偏移坐标泄漏污染后续恢复与村落点击；并在 `lay_points()` 中同步更新 `game.reward_points` 修复 `rescue()` 缩屏后保留过期坐标。
+  - `armybar.py` 修复 `is_empty_slot()`、`_health_bar_share()` 与 `hero_bar()` 在贴边/窄卡下先调 `cv2.cvtColor()` 后判空触发的 `cv2.error` 并钳位 `is_selected()` 负索引；`tasks/walk.py` 修复 `_fill()` 负坐标切片产生 `NaN` 导致 `ValueError` 并记录实际钳位落点 `target` 至 `done.cast_on`；`human.py` 保护 `curve(steps <= 0)` 与 `slide_path(ms <= 0 / 点数不足)` 防除零与越界。
+  - `gameupdate.py` 修复 `_wait_loaded()` 吞掉 `Stopped`/`DeviceError` 导致最长 10 分钟无法中止以及切回默认包名的缺陷，修复 `before` 版本为空时更新完成后空转 20 分钟的问题，并为 `update()` 的 `finally:` 补齐中止守卫；`tasks/{village,upgrade,builder,build_list}.py` 同步补齐 `finally:` 中止防误触守卫。
+  - `tasks/village.py` 修复 `open_event_chests()` 因 `chest_room()` 先命中 `T.EVENT_CHEST` 导致永远按不到 `T.CHEST_SKIP` 的缺陷；`villageparts/obstacles.py` 将跨类抑制框由 `±12px` 扩至 `±24px` 使其可容纳真实 `32×44` 树木模板；`tasks/build_list.py` 防止 `ListClosed` 或单页列表时 `upgradable_names()` 的 `to_top()` 误拖已关闭的村落地图；`tasks/search.py` 在二次 `clear_popups()` 后补齐 `game.refresh()`；`tasks/builder.py` 修复 `second_base=False` 投降失败一次即误进二阶段及钟楼检测漏查 `T.BB_FREE_BOOST_CONFIRM`；`tasks/darkrun.py` 在 `look()` 中放行 `ENDS_IT` 致命异常；`tasks/upgrade.py` 保护空 `toward.buildings`。
 - **部落战宽屏适配、捐兵翻页回退、夜世界清障与 14 个任务模块防崩/中止保护加固**：
   - `tasks/war.py` 按宽屏居中偏移 `_dx()` 适配 `PANEL`/`TITLE`/`PREVIOUS`/`NEXT`/`STARS`/`BASE_TAPS`，修复 16:9+ 宽屏下部落战进攻与部落战捐兵切基地点偏关闭面板的问题；`tasks/export.py` 同步为 `LIST_SWIPE` 补齐宽屏居中偏移。
   - `tasks/war_donate.py` 修复 `_nothing_fits()` 停在末页且满屏高费兵灰卡时直接中止而不回翻首页补填 1 空间弓箭手的缺陷；`tasks/donate.py` 仅在翻页成功时递增 `pages` 避免单页行触发多余回弹；`tasks/equipment.py` 修复到达 `MAX_PAGES` 时仍多滚一页导致 `at` 页码错位漏升及回滚关窗未感知的问题。

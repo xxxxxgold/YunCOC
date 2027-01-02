@@ -96,10 +96,11 @@ HOME_BOAT_DRAGS = 3
 
 
 def _find_scaled(game: Game, name: str, threshold: float = BOAT_THRESHOLD,
-                 below: float = 0.0) -> tuple[int, int] | None:
+                 below: float = 0.0, refresh: bool = True) -> tuple[int, int] | None:
     """Centre of ``name`` on screen at whatever size it shows, or ``None``.
     ``below``: the point this many of its heights under its centre instead."""
-    game.refresh()
+    if refresh or game.screen is None:
+        game.refresh()
     match = game.find(name) if not below else None
     if match is not None:
         return match.x, match.y
@@ -124,6 +125,8 @@ def _sized_match(game: Game, name: str, sizes: tuple[float, ...], threshold: flo
         # Every size, each looked at coarse to fine (a fraction of scoring the whole screen at each).
         best = None
         for scale in sizes:
+            if scale == last:
+                continue
             found = match_template(game.screen, _resized(image, scale), threshold)
             if found and (best is None or found[0].score > best[1].score):
                 best = scale, found[0]
@@ -141,11 +144,11 @@ MARKER_THRESHOLD = 0.72
 MARKER_TO_BOAT = 1.7  # the boat's middle, in marker heights under the marker's
 
 
-def _marked_boat(game: Game) -> tuple[int, int] | None:
+def _marked_boat(game: Game, refresh: bool = True) -> tuple[int, int] | None:
     """The boat under the scenery's boat marker, or ``None``."""
     if not game.has(T.BB_BOAT_MARKER):
         return None
-    return _find_scaled(game, T.BB_BOAT_MARKER, MARKER_THRESHOLD, MARKER_TO_BOAT)
+    return _find_scaled(game, T.BB_BOAT_MARKER, MARKER_THRESHOLD, MARKER_TO_BOAT, refresh=refresh)
 
 
 def go_to_builder_base(game: Game) -> bool:
@@ -177,7 +180,7 @@ def _home_boat(game: Game) -> tuple[int, int] | None:
     if village.fold_event_bar(game):
         log.info("Folded the event bar: it can cover the boat")
     for look in range(HOME_BOAT_DRAGS + 1):
-        boat = _find_scaled(game, T.BB_HOME_BOAT) or _marked_boat(game)
+        boat = _find_scaled(game, T.BB_HOME_BOAT) or _marked_boat(game, refresh=False)
         if boat is not None and not _behind_battle(game, boat):
             return boat
         if look == HOME_BOAT_DRAGS:
@@ -592,7 +595,8 @@ CLOCK_THRESHOLD = 0.8
 def clock_ready(game: Game) -> bool:
     """The Clock Tower's free boost is ready: its clock bubble shows (on a
     fresh screenshot). A quick look (the bubble's size is remembered)."""
-    if not (game.has(T.BB_CLOCK_READY) and game.has(T.BB_CLOCK_FREE_BOOST) and game.has(T.BB_FREE_BOOST_WINDOW)):
+    if not (game.has(T.BB_CLOCK_READY) and game.has(T.BB_CLOCK_FREE_BOOST)
+            and game.has(T.BB_FREE_BOOST_WINDOW) and game.has(T.BB_FREE_BOOST_CONFIRM)):
         return False
     game.refresh()
     return _sized_match(game, T.BB_CLOCK_READY, CLOCK_SIZES, CLOCK_THRESHOLD) is not None
@@ -603,7 +607,8 @@ def boost_clock_tower(game: Game) -> bool:
     bubble (selects the tower), its "Free Boost!" button, then Boost in the
     "Free Boost!" window, which only ever opens for the free one. The blue
     Boost beside it (a magic item) is never touched. True if boosted."""
-    if not (game.has(T.BB_CLOCK_READY) and game.has(T.BB_CLOCK_FREE_BOOST) and game.has(T.BB_FREE_BOOST_WINDOW)):
+    if not (game.has(T.BB_CLOCK_READY) and game.has(T.BB_CLOCK_FREE_BOOST)
+            and game.has(T.BB_FREE_BOOST_WINDOW) and game.has(T.BB_FREE_BOOST_CONFIRM)):
         return False
     game.refresh()
     bubble = _sized_match(game, T.BB_CLOCK_READY, CLOCK_SIZES, CLOCK_THRESHOLD)
@@ -668,7 +673,11 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
             game.deselect()
             game.zoom_out()
         return 0
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     start, upgraded = loot, {}
+    aborted = False
     try:
         for i, kind in enumerate(budget):
             if i and not payable(loot, [kind], keep, known[kind], "Builder walls"):
@@ -676,13 +685,18 @@ def upgrade_walls(game: Game, cfg: BuilderConfig, read_resources: Callable[[], L
             count, price, loot = _upgrade_walls(game, loot, [kind], keep, known[kind])
             if count:
                 upgraded[kind] = (count, price)
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        village.close_all_windows(game)
-        if not last:
-            # Dropped and zoomed out, not dragged back: what comes next goes
-            # by the Build list, or sails home (the boat is looked for at the
-            # first base whatever the view).
-            _drop(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            village.close_all_windows(game)
+            if not last:
+                # Dropped and zoomed out, not dragged back: what comes next goes
+                # by the Build list, or sails home (the boat is looked for at the
+                # first base whatever the view).
+                _drop(game)
     if not upgraded:
         return 0
     game.wait(COUNTERS_SETTLE)
@@ -729,7 +743,7 @@ def start_battle(game: Game) -> None:
                 return
             break
         log.info("Builder base: no opponent after %d s; cancelled the search to search again", SEARCH_FOR)
-        if not game.wait_for(T.BB_BATTLE, timeout=BATTLE_BUTTON_TIMEOUT):
+        if not game.wait_for(T.BB_BATTLE, timeout=BATTLE_BUTTON_TIMEOUT, region=game.region(BATTLE_AREA)):
             break
     raise BuilderError("no opponent found")
 
@@ -928,7 +942,8 @@ def _cut_off(game: Game) -> bool:
         if look:
             game.wait(1.0, exact=True)
             game.refresh()
-        if not game.find(T.BB_BATTLE) or game.find(T.BB_RETURN_HOME, region=_return_home_region(game)):
+        if (not game.find(T.BB_BATTLE, region=game.region(BATTLE_AREA))
+                or game.find(T.BB_RETURN_HOME, region=_return_home_region(game))):
             break
     else:
         log.warning("Back in the builder base without a result screen (the game reloaded, a reconnect?); "
@@ -945,7 +960,7 @@ def _finish(game: Game, stages: int) -> BattleResult:
     result = BattleResult(stages, None if game.screen is None else game.screen.copy())
     look_at_result(game)
     game.click(T.BB_RETURN_HOME, region=_return_home_region(game))
-    if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT):
+    if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT, region=game.region(BATTLE_AREA)):
         if getattr(game, "note_wanted", False):  # a Clan Games challenge's note (it shows a few seconds)
             from farmbot.tasks import clan_games
 
@@ -1029,10 +1044,13 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                         break
             screen = game.refresh()
             lit = result.battle_stars(screen)
+            stars_now = None
+            read_now = None
             if lit is not None:
-                stars = result.stars_earned(lit, builder=True)
-                read = result.overall_damage(screen, font, most=200) if font is not None else None
-                damage = damage if read is None else read
+                stars_now = result.stars_earned(lit, builder=True)
+                stars = stars_now
+                read_now = result.overall_damage(screen, font, most=200) if font is not None else None
+                damage = damage if read_now is None else read_now
             if ability and now >= hero_next:
                 charges = hero_charges(screen, cfg)
                 charges_seen = charges_seen or charges > 0
@@ -1068,18 +1086,24 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
                 if _cut_off(game):
                     return BattleResult(stages)
             if cfg.end_at_damage or cfg.end_at_stars:
-                why = end_reached(screen, cfg, font)
+                from farmbot.builderparts.battle import end_reached as _real_end_reached
+
+                why = (end_reached(screen, cfg, font, damage=read_now, stars=stars_now, stars_checked=True)
+                       if end_reached is _real_end_reached else end_reached(screen, cfg, font))
                 at_end = at_end + 1 if why else 0
                 if at_end >= END_READS and end_battle(game):
                     log.info("Ending the builder battle: %s", why, extra=diag.links(
                         ("End at this damage", "builder.end_at_damage"), ("End at this many stars", "builder.end_at_stars")))
                     return finish()
             if now - landed > 5 and stage_reset(game):
-                if not cfg.second_base and end_battle(game):
-                    log.info("First base down: ending the battle there (Builder base → Attacking → Attack the "
-                             "second base too is off)",
-                             extra=diag.links(("Attack the second base too", "builder.second_base")))
-                    return finish()
+                if not cfg.second_base:
+                    if end_battle(game):
+                        log.info("First base down: ending the battle there (Builder base → Attacking → Attack the "
+                                 "second base too is off)",
+                                 extra=diag.links(("Attack the second base too", "builder.second_base")))
+                        return finish()
+                    game.wait(BATTLE_POLL, exact=True)
+                    continue
                 log.info("First base down: on to the next one")
                 _hero_told(ability, hero_uses, most_charges)
                 _rhythm_wait(game, cfg.stage_delay)

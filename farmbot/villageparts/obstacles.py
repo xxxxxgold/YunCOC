@@ -258,7 +258,9 @@ def obstacles_on_map(game: Game, kind: str, shift: tuple[int, int] = (0, 0)) -> 
     others = [other for other in MAP_KINDS if other != kind and game.has(f"obstacles/map/{other}")]
     kept = []
     for match in found:
-        around = Rect(match.x - match.w // 2 - 12, match.y - match.h // 2 - 12, match.w + 24, match.h + 24)
+        pad = 24
+        around = Rect(max(0, match.x - match.w // 2 - pad), max(0, match.y - match.h // 2 - pad),
+                      match.w + 2 * pad, match.h + 2 * pad)
         # Only another kind's picture that passes its own cutoff counts: a
         # Stone's .68 (the haze's rocks all came to .77 to .80 of one) had
         # thrown out a pine's .60.

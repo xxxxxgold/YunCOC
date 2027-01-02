@@ -171,7 +171,7 @@ def _like(game: Game, cards: list[Card], name: str) -> list[Card]:
     pictures = _pictures(game, name)
     if not pictures or not cards:
         return []
-    screen = game.refresh()
+    screen = game._current()
     return [c for c in cards if any(armybar.card_is(screen, c, p) for p in pictures)]
 
 
@@ -217,13 +217,15 @@ def ready(game: Game, cfg: Config) -> str | None:
     return other
 
 
-def _bars(screen: np.ndarray, health: float, sats: tuple[int, ...] = ()) -> list[tuple[int, int, int]]:
+def _bars(screen: np.ndarray, health: float, sats: tuple[int, ...] = (),
+          hsv: np.ndarray | None = None) -> list[tuple[int, int, int]]:
     """Health bars on the field (x, y, width) of the colour a hero at
     ``health`` shows: green, orange about half way, red when low (of these
     saturations at least: by default, a bar as it shows while she's seen)."""
     scale = screen.shape[1] / FRAME_WIDTH
-    hsv = cv2.cvtColor(screen[:int(screen.shape[0] * FIELD_BOTTOM)], cv2.COLOR_BGR2HSV)
-    hue = hsv[..., 0].astype(int)
+    top_h = int(screen.shape[0] * FIELD_BOTTOM)
+    hsv_top = hsv[:top_h] if hsv is not None else cv2.cvtColor(screen[:top_h], cv2.COLOR_BGR2HSV)
+    hue = hsv_top[..., 0]
     green = (hue >= FIELD_GREEN_FROM) & (hue <= FIELD_GREEN)  # (the scenery's glow is a bluer green)
     warm = (hue <= armybar.BAR_HUE_WARM) | (hue >= 180 - armybar.BAR_HUE_RED)  # yellow, orange, red
     colour = green if health > 0.6 else warm if health < 0.4 else green | warm
@@ -233,7 +235,7 @@ def _bars(screen: np.ndarray, health: float, sats: tuple[int, ...] = ()) -> list
     # (Also of the strongest colour only: 18 Nov, lime grass of her bar's hue just over it, less
     # strong, ran into it, and the two made one blotch too tall for a bar.)
     for sat in sats or (FIELD_SAT, FIELD_SAT_STRONG):
-        bright = (hsv[..., 1] > sat) & (hsv[..., 2] > FIELD_VALUE)
+        bright = (hsv_top[..., 1] > sat) & (hsv_top[..., 2] > FIELD_VALUE)
         mask = cv2.morphologyEx((bright & colour).astype(np.uint8), cv2.MORPH_OPEN,
                                 np.ones((2, max(3, round(min(7.0, shortest) * scale))), np.uint8))
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -258,14 +260,16 @@ def sight(screen: np.ndarray | None, before: np.ndarray | None, near: Point, hea
     spell; 18 Nov, saturation 75-95 by 170-245 seen). Only near her: a
     pale bar is too like grass (``since`` s since she was seen there). With
     its fill's colour, to tell (``hidden``)."""
-    spot = find(screen, before, near, health, reach, hue)
     if screen is None:
+        spot = find(screen, before, near, health, reach, hue)
         return Sighting(spot, False) if spot is not None else None
     scale = screen.shape[1] / FRAME_WIDTH
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    spot = (find(screen, before, near, health, reach, hue, _hsv=hsv)
+            if find is _REAL_FIND else find(screen, before, near, health, reach, hue))
     pale = False
     if spot is None:
-        bars = [(x, y, w) for x, y, w in _bars(screen, health, (FIELD_SAT_PALE,))
+        bars = [(x, y, w) for x, y, w in _bars(screen, health, (FIELD_SAT_PALE,), hsv=hsv)
                 if _badge(hsv, x, y, scale, BADGE_SAT_PALE)
                 and _like_hers(hsv, x, y, w, health, hue, scale, FIELD_SAT_PALE)]
         # (Of its own paleness: 18 Nov, under a spell on grass, her bar unseen 9 s, spells where she'd been.)
@@ -305,7 +309,7 @@ def _family(hue: int) -> str:
 
 
 def find(screen: np.ndarray | None, before: np.ndarray | None, near: Point, health: float,
-         reach: float = FIELD_REACH, hue: int | None = None) -> Point | None:
+         reach: float = FIELD_REACH, hue: int | None = None, *, _hsv: np.ndarray | None = None) -> Point | None:
     """Where she is on the field, by the health bar over her head (it shows
     once she's hurt, and not while she's invisible): a bar that wasn't there
     before she went in, with her level badge, as long as her health says and
@@ -314,17 +318,21 @@ def find(screen: np.ndarray | None, before: np.ndarray | None, near: Point, heal
     if screen is None:
         return None
     scale = screen.shape[1] / FRAME_WIDTH
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    hsv = _hsv if _hsv is not None else cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     there = _there(before, health) if before is not None and before.shape == screen.shape else []
     # (Not what was there before she went in, of its colour: 18 Nov, her green bar over an
     # orange building's lights was left out.)
-    new = [(x, y, w) for x, y, w in _bars(screen, health)
+    new = [(x, y, w) for x, y, w in _bars(screen, health, hsv=hsv)
            if not any(abs(x - a) <= 4 * scale and abs(y - b) <= 4 * scale and _near_hue(_fill(hsv, x, y, w, scale), f)
                       for a, b, f in there)
            and _badge(hsv, x, y, scale) and _like_hers(hsv, x, y, w, health, hue, scale)]
     spots = [(round(x + BAR_TO_HERO[0] * scale), round(y + BAR_TO_HERO[1] * scale)) for x, y, _ in new]
     spots = [p for p in spots if math.dist(p, near) <= reach * scale]
     return min(spots, key=lambda p: math.dist(p, near)) if spots else None
+
+
+_REAL_FIND = find
+_REAL_HERO_HEALTH = armybar.hero_health
 
 
 _THERE: dict = {}
@@ -339,7 +347,7 @@ def _there(before: np.ndarray, health: float) -> list[tuple[int, int, int]]:
             _THERE.clear()
         scale = before.shape[1] / FRAME_WIDTH
         was = cv2.cvtColor(before, cv2.COLOR_BGR2HSV)
-        _THERE[key] = [(x, y, _fill(was, x, y, w, scale)) for x, y, w in _bars(before, health)]
+        _THERE[key] = [(x, y, _fill(was, x, y, w, scale)) for x, y, w in _bars(before, health, hsv=was)]
     return _THERE[key]
 
 
@@ -361,7 +369,11 @@ def _like_hers(hsv: np.ndarray, x: int, y: int, w: int, health: float, hue: int 
 
 def _fill(hsv: np.ndarray, x: int, y: int, w: int, scale: float) -> int:
     """The OpenCV hue of a bar's fill at (x, y)."""
-    fill = hsv[y:y + max(1, round(2 * scale)), x:x + w, 0].astype(int).ravel()
+    y0, y1 = max(y, 0), max(y + max(1, round(2 * scale)), 0)
+    x0, x1 = max(x, 0), max(x + w, 0)
+    fill = hsv[y0:y1, x0:x1, 0].astype(int).ravel()
+    if fill.size == 0:
+        return -1
     return int(np.median(np.where(fill >= 90, fill - 180, fill))) % 180  # (red runs round)
 
 
@@ -373,11 +385,13 @@ def _near_hue(a: int, b: int, slack: int = HUE_SLACK) -> bool:
 def _strip(hsv: np.ndarray, x: int, y: int, w: int, fill: int, scale: float, floor: int = FIELD_SAT) -> bool:
     """Her bar is a thin strip of its colour with none of it just above or
     below (a lamp or a lit roof edge is a blotch: 18 Nov)."""
-    hue = hsv[..., 0].astype(int)
-    rows = slice(max(y - round(7 * scale), 0), y + round(9 * scale))  # (its top row can be just over y)
-    cols = slice(x + 1, x + max(2, w - 1))
-    off = np.abs(hue[rows, cols] - fill)
-    middle = hsv[y:y + max(1, round(2 * scale)), cols, 1]
+    rows = slice(max(y - round(7 * scale), 0), max(y + round(9 * scale), 0))  # (its top row can be just over y)
+    cols = slice(max(x + 1, 0), max(x + max(2, w - 1), 0))
+    hue = hsv[rows, cols, 0].astype(int)
+    if hue.size == 0:
+        return False
+    off = np.abs(hue - fill)
+    middle = hsv[max(y, 0):max(y + max(1, round(2 * scale)), 0), cols, 1]
     sat = max(floor, STRIP_SAT * float(np.median(middle))) if middle.size else floor
     near = (np.minimum(off, 180 - off) <= HUE_SLACK) & (hsv[rows, cols, 1] > sat) & (hsv[rows, cols, 2] > FIELD_VALUE)
     share = near.mean(axis=1)
@@ -680,7 +694,12 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
         screen = game.refresh()
         if pick_reward(game):
             continue
-        health = armybar.hero_health(screen, done.hero)
+        if armybar.hero_health is _REAL_HERO_HEALTH and screen is not None:
+            bar_read = armybar.hero_bar(screen, done.hero)
+            health = bar_read[0] if bar_read else None
+        else:
+            bar_read = None
+            health = armybar.hero_health(screen, done.hero)
         now = game.clock()
         if seen and _down(screen, done.hero, cfg, done.fired):
             # Her card greys out once she's down (its bar still shows, red): the army goes in.
@@ -718,7 +737,8 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
             spot = None
             hid = False
             if needs_sight:
-                bar = armybar.hero_bar(screen, done.hero) if screen is not None else None
+                bar = bar_read if armybar.hero_health is _REAL_HERO_HEALTH else (
+                    armybar.hero_bar(screen, done.hero) if screen is not None else None)
                 # Unseen a while, she may be further off: the reach grows as she walks, from when she was
                 # last seen or else went down (18 Nov: first hurt 270 px in, past a fixed reach, she
                 # was never found and every spell went on where she went down).
@@ -843,7 +863,7 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
                     done.cast += 1
                     done.casts.append(now)
                     done.cast_at, done.held, done.missed, done.still = now, None, False, False
-                    done.cast_on = there
+                    done.cast_on = target
                     hidden_until = now + INVISIBLE_FOR
                     if left[id(spell)] is not None:
                         left[id(spell)] -= 1

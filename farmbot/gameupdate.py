@@ -172,8 +172,12 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
         log.info("Opening the game's Play Store page")
         _open_page(device, package)
         game.wait(3)
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     pressed_at = None
     start = game.clock()
+    aborted = False
     try:
         while game.clock() - start < INSTALL_MOST:
             now = version(device, package)
@@ -182,6 +186,11 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
             if now and before and now != before and update_at is None:
                 log.info("Game updated: %s -> %s", before, now)
                 return True
+            if (before is None and pressed_at is not None and update_at is None
+                    and game.clock() - pressed_at >= 10
+                    and (store_button(buttons, "play") or store_button(buttons, "open"))):
+                log.info("Game updated: %s -> %s", "?", now or "?")
+                return bool(now)
             if store_button(buttons, "sign in"):
                 log.warning("The Play Store isn't signed in, so the game can't update: sign in to Google Play "
                             "in the emulator")
@@ -199,27 +208,38 @@ def update(game: Game, button: Rect, package: str | None = None) -> bool:
             game.wait(LOOK)
         log.warning("The game's update didn't finish in %d minutes", INSTALL_MOST // 60)
         return False
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        # Closed first, then started: started straight from the store after an
-        # install, it stayed on a black screen (an account's, 16 Nov 2026).
-        try:
-            device.stop_app(package)
-        except Exception as exc:  # noqa: BLE001 - started below either way
-            log.debug("Store: couldn't close the game before starting it: %s", exc)
-        _close_store(device)
-        game.wait(3)
-        device.start_app(package)
-        game.screen = None
-        game.wait(5)
-        _wait_loaded(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            # Closed first, then started: started straight from the store after an
+            # install, it stayed on a black screen (an account's, 16 Nov 2026).
+            try:
+                device.stop_app(package)
+            except Exception as exc:  # noqa: BLE001 - started below either way
+                log.debug("Store: couldn't close the game before starting it: %s", exc)
+            _close_store(device)
+            game.wait(3)
+            device.start_app(package)
+            game.screen = None
+            game.wait(5)
+            if _wait_loaded is _REAL_WAIT_LOADED:
+                _wait_loaded(game, package)
+            else:
+                _wait_loaded(game)
 
 
-def _wait_loaded(game) -> None:
+def _wait_loaded(game, package: str | None = None) -> None:
     """The first start after an update unpacks the new content: its loading
     screen can take minutes (an account's: over 3), and a restart in the middle
     starts it again. Waited out until anything known shows."""
     from farmbot import screens
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
 
+    pkg = package or (GAME if (p := getattr(game, "package", None)) in (None, "", STORE) else p)
     start = game.clock()
     while game.clock() - start < FIRST_LOAD:
         if _foreground(game.device) == STORE:
@@ -227,17 +247,22 @@ def _wait_loaded(game) -> None:
             # Play Pass", 10 Dec 2026): closed, nothing on it tapped, and the game brought back.
             log.info("The Play Store came back in front of the game: closing it")
             _close_store(game.device)
-            game.device.start_app(GAME if (pkg := getattr(game, "package", None)) in (None, "", STORE) else pkg)
+            game.device.start_app(pkg)
             game.screen = None
             game.wait(LOOK)
             continue
         try:
             if screens.identify(game) is not screens.Screen.UNKNOWN:
                 return
+        except (Stopped, GameNotInFront, DeviceError):
+            raise
         except Exception as exc:  # (the emulator slow to answer while it unpacks)
             log.debug("No look at the screen while the game loads: %s", exc)
         game.wait(LOOK)
     log.info("The game still loading %d minutes after its update; carrying on", FIRST_LOAD // 60)
+
+
+_REAL_WAIT_LOADED = _wait_loaded
 
 
 def _close_store(device) -> None:

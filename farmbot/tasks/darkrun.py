@@ -74,7 +74,7 @@ def look(game: Game) -> tuple[list[Point], Point | None]:
     battle goes on without it."""
     try:
         found = darkelixir.find(game.vision, game.refresh())
-    except Stopped:
+    except ENDS_IT:
         raise
     except Exception:
         log.exception("Dark elixir run: looking for the drills and the storage failed")

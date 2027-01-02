@@ -49,3 +49,28 @@ def test_a_card_read_right_already_stays_as_it_is():
     for left in (655, 657, 659):  # (a few px either way: no change, so bars read well read as before)
         box = armybar.Rect(left, 790, 92, 110)
         assert armybar._by_header(hsv, box, cfg) == box
+
+
+def test_edge_and_narrow_cards_do_not_crash_cvtcolor_and_human_and_walk_guards():
+    import random
+    from farmbot import human
+    from farmbot.tasks import walk
+
+    screen = np.zeros((920, 1177, 3), dtype=np.uint8)
+    assert armybar.is_empty_slot(screen, armybar.Rect(100, 800, 10, 100)) is False
+    assert armybar._health_bar_share(screen, armybar.Card(100, 110, 800, 900, "single", 0.0)) == 0.0
+    # Card sitting on the right screen edge so right:right+16 is empty.
+    edge_card = armybar.Card(1100, 1185, 800, 900, "single", 0.0)
+    assert armybar.hero_bar(screen, edge_card) is None
+    assert armybar.is_selected(screen, armybar.Card(0, 2, 0, 10, "single", 0.0)) is False
+
+    # Degenerate human curve/slide inputs no longer raise ZeroDivisionError / IndexError.
+    assert human.curve(random.Random(1), 0, 0, 10, 10, 0) == [(0, 0), (10, 10)]
+    assert human.slide_path([(0, 0), (10, 0)], 0) == [(0, 0), (10, 0)]
+    assert human.slide_path([(5, 5)], 500) == [(5, 5)]
+
+    # walk._fill and walk._strip clamp negative coordinates instead of raising NaN ValueError.
+    hsv = np.zeros((920, 1177, 3), dtype=np.uint8)
+    assert walk._fill(hsv, -20, -10, 15, 1.0) == -1
+    assert walk._strip(hsv, -20, -10, 10, 50, 1.0) is False
+

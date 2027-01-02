@@ -166,10 +166,12 @@ def is_empty_slot(screen: np.ndarray, rect: Rect) -> bool:
     on a dark badge along the bottom; standalone Castle troops don't.
     Their solid cyan frame is checked separately by find_cards. (Only for
     cards that aren't greyed out yet: the bar is read before deploying.)"""
-    gray = cv2.cvtColor(screen[rect.y + int(rect.h * 0.7):rect.y + rect.h - 2, rect.x + 6:rect.x + rect.w - 6],
-                        cv2.COLOR_BGR2GRAY)
-    if gray.size == 0:
+    y0, y1 = max(rect.y + int(rect.h * 0.7), 0), max(rect.y + rect.h - 2, 0)
+    x0, x1 = max(rect.x + 6, 0), max(rect.x + rect.w - 6, 0)
+    patch = screen[y0:y1, x0:x1]
+    if patch.size == 0:
         return False
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
     return float((gray > 220).mean()) < SLOT_WHITE
 
 
@@ -255,9 +257,11 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
             sides = _frame_sides(hsv, rel, cfg)
             if max(sides) < cfg.min_frame_share:
                 sides = _pale_sides(hsv, rel, cfg)
+            if max(sides) < cfg.min_frame_share:
+                continue
             empty = is_empty_slot(screen, rect)
             kind = _classify(hsv, rel, cfg, no_level=_no_level_badge(screen, rect))
-            if max(sides) < cfg.min_frame_share or (empty and kind != "castle"):
+            if empty and kind != "castle":
                 continue
             candidates.append((sum(sides) / 2 - WIDTH_PENALTY * abs(rect.w - cfg.card_width) / cfg.card_width, rect))
     picked: list[Rect] = []
@@ -368,7 +372,10 @@ def shows_equipment(screen: np.ndarray, card: Card, picture: np.ndarray) -> bool
 def _health_bar_share(screen: np.ndarray, card: Card) -> float:
     """Share of bright green (a unit's health bar) across the top of the
     card and just above it, where it sits whether or not the card is raised."""
-    hsv = cv2.cvtColor(screen[max(card.top - 30, 0):card.top + 25, card.left + 8:card.right - 8], cv2.COLOR_BGR2HSV)
+    patch = screen[max(card.top - 30, 0):max(card.top + 25, 0), max(card.left + 8, 0):max(card.right - 8, 0)]
+    if patch.size == 0:
+        return 0.0
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     green = (hsv[:, :, 0] >= 45) & (hsv[:, :, 0] <= 85) & (hsv[:, :, 1] > 150) & (hsv[:, :, 2] > 150)
     return float(green.mean()) if green.size else 0.0
 
@@ -405,8 +412,9 @@ def is_selected(screen: np.ndarray, card: Card) -> bool:
     leaves a Revive Spell's card unselected while no hero has fallen.)"""
     h, w = screen.shape[:2]
     t, b, left, right, pad = card.top, card.bottom, card.left, card.right, SELECTED_PAD
-    strips = [screen[max(t - pad, 0):t + 4, left:right], screen[t:b, max(left - pad, 0):left + 4],
-              screen[t:b, right - 4:min(right + pad, w)]]
+    strips = [screen[max(t - pad, 0):max(t + 4, 0), max(left, 0):max(right, 0)],
+              screen[max(t, 0):max(b, 0), max(left - pad, 0):max(left + 4, 0)],
+              screen[max(t, 0):max(b, 0), max(right - 4, 0):min(max(right + pad, 0), w)]]
     shares = []
     for strip in strips:
         if strip.size == 0:
@@ -512,9 +520,13 @@ def hero_bar(screen: np.ndarray, card: Card) -> tuple[float, int] | None:
     # over a Champion's card read 100% while her bar, just under it, showed 28%); her bar stops at
     # the card's border (18 Nov: a full bar runs to the far side of the looked-at width, and
     # taking that for grass read flecks of her equipment icons as 22%).
-    past = cv2.cvtColor(screen[top:card.top + 32, right:right + 16], cv2.COLOR_BGR2HSV)
-    beyond = ((past[:, :, 1] > 150) & (past[:, :, 2] > 150) & ((past[:, :, 0] <= 85) | (past[:, :, 0] >= 180 - BAR_HUE_RED))
-              if past.size else np.zeros((len(green), 1), bool))
+    past_patch = screen[top:max(card.top + 32, 0), max(right, 0):max(right + 16, 0)]
+    if past_patch.size:
+        past = cv2.cvtColor(past_patch, cv2.COLOR_BGR2HSV)
+        beyond = ((past[:, :, 1] > 150) & (past[:, :, 2] > 150)
+                  & ((past[:, :, 0] <= 85) | (past[:, :, 0] >= 180 - BAR_HUE_RED)))
+    else:
+        beyond = np.zeros((len(green), 1), bool)
     def _past(i: int) -> bool:  # (the strip's rows, any: its soft top row is patchier)
         up, down = _block(runs, i)
         return max(beyond[r].mean() for r in range(up + 1, down)) >= 0.8

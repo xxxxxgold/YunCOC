@@ -159,7 +159,10 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
         return 0
     if busy_since is not None:
         busy_since.clear()
-    done, handed = 0, False
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
+    done, handed, aborted = 0, False, False
     lst = HOME if ucfg.town_hall else leaving_town_hall(HOME)
     try:
         forget_filters(game)  # a new round: its filters as the game has them, not known
@@ -207,8 +210,12 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)
             hand_over.update(loot=replace(loot, **budget), builders=still_free)
             handed = True
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        if not handed:
+        stop = getattr(game, "stop_event", None)
+        if not handed and not aborted and not (stop is not None and stop.is_set()):
             close_all_windows(game)
             if not last:
                 deselect(game)  # a pinch on what's still selected would move it
@@ -267,8 +274,12 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
     budget = _open(game, read_resources, full)
     if budget is None:
         return 0
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     done = 0
     opened = False  # (shut, nothing was tapped: nothing to close or drop)
+    aborted = False
     try:
         forget_filters(game)  # a new round: its filters as the game has them, not known
         only_kinds = kinds
@@ -322,7 +333,7 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
             log.info("Upgrades: toward B.O.B first: %s", ", ".join(toward.buildings + toward.research
                                                                    + (("heroes",) if toward.heroes else ())))
             first = [k for k in kinds if (k == "hero" and toward.heroes) or (k == "research" and toward.research)
-                     or k == "building"]
+                     or (k == "building" and toward.buildings)]
             done = _in_order(game, first, BUILDER_SPEND, bcfg.upgrade_first, bcfg.upgrade_heroes, budget, builders,
                              read_resources, BUILDER, left=left, only=toward.buildings, research=toward.research or None)
             builders = left.get("builders", builders)
@@ -350,8 +361,12 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
                 report["lab_free"] = 0
             elif "research" in kinds:
                 report["lab_free"] = tab_free(game, "army", BUILDER) if _list_open(game, BUILDER) else None
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        if opened:
+        stop = getattr(game, "stop_event", None)
+        if opened and not aborted and not (stop is not None and stop.is_set()):
             close_all_windows(game)
             # Walls next open the list themselves, which drops what's
             # selected: no opening and shutting it in between to drop it.

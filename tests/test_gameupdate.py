@@ -342,3 +342,17 @@ def test_a_label_is_found_however_its_letters_are_written():
     # Persian's Update, with the joiner the store writes between its two words
     assert gameupdate.store_button(gameupdate.store_buttons(_Page("به‌روزرسانی")), "update") == (140, 450)
     assert gameupdate.store_button(gameupdate.store_buttons(_Page("Updaten")), "update") == (140, 450)  # (Dutch)
+
+
+def test_wait_loaded_reraises_stopped_and_device_error(monkeypatch):
+    from farmbot.device import DeviceError
+    from farmbot.game import Stopped
+
+    for exc_type in (Stopped, DeviceError):
+        device = Store()
+        game = Game(device)
+        monkeypatch.setattr(screens, "identify", lambda g, _e=exc_type: (_ for _ in ()).throw(_e("abort")))
+        with pytest.raises(exc_type):
+            WAIT_LOADED(game)
+        assert game.now == 0.0  # stopped immediately, never spun FIRST_LOAD (600s)
+

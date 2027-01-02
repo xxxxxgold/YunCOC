@@ -499,6 +499,7 @@ def start_search(game: Game, super_troops: bool = False, dark: int | None = None
 
         if clear_popups(game, rounds=2):
             log.info("A window opened instead of the battle menu: closed it")
+            game.refresh()
         if not (game.find(T.FIND_MATCH) or game.click(T.BATTLE)) or not _find_a_match(game, timeout=5):
             raise SearchError("find-a-match button did not appear")
     # Newer versions confirm the army first; older ones go straight to scouting.

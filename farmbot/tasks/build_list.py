@@ -602,20 +602,32 @@ def upgradable_names(game: Game, lst: BuildList = HOME, which: str = "buildings"
     what can still be upgraded (or built) there. Filtered by nothing; only
     a list read through to its end with every row's name read counts, else
     None (so one misread never makes a building look maxed)."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import row_names
 
     if not set_filter(game, None, None, T.SORT_COST_MAX, lst):
         return None
     to_top(game)
+    aborted = False
     try:
         return _names_to_the_end(game, lst, which)
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        to_top(game)  # (as the upgrades after it expect: a list from its top)
+        stop = getattr(game, "stop_event", None)
+        if (not aborted and not (stop is not None and stop.is_set())
+                and getattr(game, "list_scrolled", False)
+                and (getattr(game, "vision", None) is None or list_shown(game))):
+            to_top(game)  # (as the upgrades after it expect: a list from its top)
 
 
 @_swiping
 def to_top(game: Game) -> None:
     """Scroll the open list up to its top, wherever it was."""
+    if getattr(game, "vision", None) is not None and not list_shown(game):
+        return
     w, h = game.size
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
     game.refresh()

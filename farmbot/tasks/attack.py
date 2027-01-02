@@ -85,11 +85,19 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
     sources: dict[str, str] = {}
     center: Point | None = None
     outline: list[Point] = []  # the whole base's edge, as first found (see :func:`loot_front`)
+    zone_empty = False
+
+    def _detect_zone():
+        nonlocal zone_empty
+        res = deployzone.detect(screen, cfg.zone, fallback_busy=True)
+        zone_empty = res is None
+        return res
+
     detectors = (
         ("red line", cfg.redline.enabled, lambda: rl.detect(screen, cfg.redline), cfg.redline.min_side_points),
-        ("building ring", cfg.zone.enabled, lambda: deployzone.detect(screen, cfg.zone), 1),
+        ("building ring", cfg.zone.enabled, _detect_zone, 1),
         # busy scenery round the map: the ring round the base's clutter, cut loose from it
-        ("building ring", cfg.zone.enabled, lambda: deployzone.detect_busy(screen, cfg.zone), 1),
+        ("building ring", cfg.zone.enabled, lambda: None if zone_empty else deployzone.detect_busy(screen, cfg.zone), 1),
     )
     def take(name, result, minimum, on):
         nonlocal center
@@ -1674,6 +1682,16 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
     The bar goes troops, siege machines, heroes, spells. When it holds more
     than fits on the screen, it's deployed a screenful at a time, in that
     order, scrolling on until its end."""
+    try:
+        return _attack_body(game, cfg, target, room, for_stars, war_map, village, push, again)
+    finally:
+        game.bar_shift, game.bar_top = (), None  # (the village's buttons are where they are)
+        game.during_wait = None
+
+
+def _attack_body(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, int] | None = None,
+                 for_stars: bool = False, war_map: bool = False, village: Village | None = None,
+                 push: bool = True, again: list[str] | None = None) -> float | None:
     league = cfg.attack.league_bonus and not for_stars
     if league:
         cfg = league_settings(cfg)
@@ -1903,6 +1921,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         fixed_points = cycle_points(fixed_lines(game.size[0], cfg), sides, game.rng, _rhythm(cfg), spare)
         edge_points.war_map = fixed_points.war_map = war_map
         edge_points.all_round = league
+        game.reward_points = edge_points
         over_base = spell_points(edges, center, acfg.spell_reach, game.rng)
         spot = aim()
         quake_at = (path_spots(troop_edges, center, sides, game.size[0]) if quakes_first

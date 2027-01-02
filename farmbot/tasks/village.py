@@ -134,10 +134,21 @@ def open_event_chests(game: Game, limit: int = 3) -> int:
             if game.find(T.CONTINUE):
                 break
         if not game.find(T.CONTINUE) and not game.wait_for(T.CONTINUE, timeout=CHEST_CONTINUE_WAIT):
-            skip = chest_room(game, refresh=True)
-            if skip is not None and skip[0].name.startswith(T.CHEST_SKIP):
+            game.refresh()
+            skip_match = None
+            if game.has(T.CHEST_SKIP):
+                w, h = game.size
+                from farmbot.villageparts.popups import SKIP_AREA
+
+                skip_match = game.find(T.CHEST_SKIP, region=Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
+                                                                 w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1])))
+            if skip_match is None:
+                skip = chest_room(game, refresh=False)
+                if skip is not None and skip[0].name.startswith(T.CHEST_SKIP):
+                    skip_match = skip[0]
+            if skip_match is not None:
                 log.info("The chest didn't open with taps: pressing Skip")
-                game.tap(skip[0].x, skip[0].y)
+                game.tap(skip_match.x, skip_match.y)
                 game.wait(CHEST_SKIP_SETTLE)
         if not game.click_when_visible(T.CONTINUE, timeout=CHEST_SKIP_CONTINUE):
             log.info("No Continue button after the chest")
@@ -465,7 +476,11 @@ def upgrade_walls(game: Game, cfg: WallsConfig, read_resources: Callable[..., Lo
         in_list = set_filter(game, sort=T.SORT_COST_MIN)
         if not in_list:
             close_all_windows(game)
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     start, upgraded = loot, {}
+    aborted = False
     try:
         for i, kind in enumerate(budget):
             if i and not payable(loot, [kind], keep, known):
@@ -473,14 +488,19 @@ def upgrade_walls(game: Game, cfg: WallsConfig, read_resources: Callable[..., Lo
             count, price, loot, in_list = _upgrade_walls(game, cfg, loot, [kind], keep, known, in_list)
             if count:
                 upgraded[kind] = (count, price)
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
         # Selecting a wall moved the camera to it and zoomed in, and the
         # walls just upgraded stay selected: close the list and, unless a
         # battle is next, drop them and zoom out.
-        close_all_windows(game)
-        if not last:
-            game.deselect()
-            game.zoom_out()
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_all_windows(game)
+            if not last:
+                game.deselect()
+                game.zoom_out()
     if not upgraded:
         return 0
     game.wait(COUNTERS_SETTLE)
@@ -555,8 +575,8 @@ def _upgrade_walls(game: Game, cfg: WallsConfig, loot: Loot, budget: list[str], 
         count = 1
     if count > 1:
         count = select_more(game, count)
-    game.refresh()
-    buttons = {cost_kind(game.screen, m.x, m.y, _icon_offset(m)): m for m in game.find_all(T.UPGRADE)}
+        game.refresh()
+        buttons = {cost_kind(game.screen, m.x, m.y, _icon_offset(m)): m for m in game.find_all(T.UPGRADE)}
     if kind not in buttons:
         log.info("Walls: the %s Upgrade button went away", kind)
         return 0, None, loot, False
@@ -725,6 +745,10 @@ def collect_treasury(game: Game) -> bool:
     if not spots:
         log.info("Treasury: the Clan Castle wasn't found (no \"Full!\" or \"Request\" over it, no badge picture match)")
         return False
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
+    aborted = False
     try:
         opened = False
         for x, y, unit, taps in spots:
@@ -761,6 +785,11 @@ def collect_treasury(game: Game) -> bool:
             return False
         log.info("Collected the Clan Castle treasury")
         return True
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        close_all_windows(game)
-        deselect(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_all_windows(game)
+            deselect(game)

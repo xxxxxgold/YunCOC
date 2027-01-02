@@ -145,19 +145,22 @@ def _settle_home(game: Game) -> None:
         before = after
 
 
-def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None) -> str | None:
+def end_reached(screen: np.ndarray, cfg: BuilderConfig, font: text.Font | None, *,
+                damage: int | None = None, stars: int | None = None, stars_checked: bool = False) -> str | None:
     """Why the battle should end now, by ``end_at_damage`` or ``end_at_stars``
     (the Overall Damage, both bases together, and the stars so far, bottom
     right); None while neither is reached or can be read."""
     wanted = round(cfg.end_at_damage * 100)
     if wanted and font is not None:
-        damage = result.overall_damage(screen, font, most=200)
+        if not stars_checked:
+            damage = result.overall_damage(screen, font, most=200)
         if damage is not None and damage >= wanted:
             return "%d%% damage reached (Builder base → Attacking → More battle options → End at this damage: %d%%; 0 turns it " \
                    "off)" % (damage, wanted)
     if cfg.end_at_stars:
-        lit = result.battle_stars(screen)
-        stars = None if lit is None else result.stars_earned(lit, builder=True)
+        if not stars_checked:
+            lit = result.battle_stars(screen)
+            stars = None if lit is None else result.stars_earned(lit, builder=True)
         if stars is not None and stars >= cfg.end_at_stars:
             return "%d star%s earned (Builder base → Attacking → More battle options → End at this many stars: %d; 0 turns it " \
                    "off)" % (stars, "" if stars == 1 else "s", cfg.end_at_stars)
