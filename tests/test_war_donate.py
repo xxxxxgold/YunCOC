@@ -305,3 +305,21 @@ def test_give_breaks_after_nothing_fits_instead_of_rechecking_remaining_units(mo
     monkeypatch.setattr(war_donate, "_nothing_fits", lambda g, p, dy, name: checks.append(name) or True)
     assert war_donate.give(game, WarConfig(), 1, []) == 0
     assert len(checks) == 1  # broke on first unit instead of looping over all 4
+
+
+def test_nothing_fits_flicks_back_when_scrolled_page_only_has_grey_cards(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    screen = np.zeros((920, 1177, 3), dtype=np.uint8)
+    game = SimpleNamespace(screen=screen, size=(1177, 920), refresh=lambda: screen)
+    monkeypatch.setattr(war_donate, "_window_open", lambda g: True)
+    flicked = []
+    monkeypatch.setattr(donate, "_flick_along", lambda *a, **k: flicked.append(k.get("back")) or screen)
+    pages = [
+        [donate.DonateCard("Furnace", 100, 300, 80, 90, False)],  # late page: all grey
+        [donate.DonateCard("Archer", 100, 300, 80, 90, True)],    # page 1: 1-space Archer fits!
+    ]
+    monkeypatch.setattr(donate, "read_cards", lambda *a, **k: pages.pop(0))
+    assert war_donate._nothing_fits(game, [], 0, "Furnace") is False
+    assert flicked == [True]

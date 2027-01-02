@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **部落捐兵、都城突袭、部落战、装备升级与配兵方案热路径提速**：
+  - `tasks/clan.py` 在 `donate()` 中复用捐兵关窗后的现有帧并向紧邻的 `_chat_shown()` 传入 `refresh=False`，每次捐兵请求省去 2 次冗余 ADB 截屏（单次访问至多省 24 次）。
+  - `tasks/capital.py` 在 `read_army()` 预缩放并缓存卡面模板与均值供 `bar_card()` 跨槽复用（避免每场突袭重复执行 ~1,250 次 `cv2.resize`），并在 `_drop()` 复用已有帧免除每次投放前的冗余 `refresh()`。
+  - `tasks/war.py` 在 `_late()` 与 `open_war()` 之间缓存同帧战争按钮（消除重复截屏与至多 8 轮/2.8 秒轮询）；`tasks/donate.py` 在单次 `requested_units()` 内复用缩放后的兵种图标模板；`tasks/equipment.py` 复用末页已读 OCR 省去 ~0.5 秒重复识别；`tasks/recipes.py` 跳过末轮无意义的 `_scroll()` 与 1 秒等待。
 - **画面识别预取分层、缩屏去冗余截屏、战利品 ROI 裁剪与战局星标缓存提速**：
   - `screens.py` 的 `_identify()` 将预取拆为两段：先仅预取高频弹窗、`T.BATTLE` 与夜世界 `T.BB_BATTLE`，命中弹窗/夜世界/主世界即直接返回，免除 95% 以上常规判屏中对登录/都城/部落战 7 个低频全屏模板的无效匹配。
   - `game.py` 为 `selected()` 与 `deselect()` 增加 `refresh: bool = True` 开关，并在 `_zoom_out_inner()` 调用 `deselect(refresh=False)` 复用刚截取的 `after` 帧，消除每次缩屏（含每场战斗与夜世界阶段）多余的 1–2 次 ADB 截屏。
@@ -43,6 +47,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **部落战宽屏适配、捐兵翻页回退、夜世界清障与 14 个任务模块防崩/中止保护加固**：
+  - `tasks/war.py` 按宽屏居中偏移 `_dx()` 适配 `PANEL`/`TITLE`/`PREVIOUS`/`NEXT`/`STARS`/`BASE_TAPS`，修复 16:9+ 宽屏下部落战进攻与部落战捐兵切基地点偏关闭面板的问题；`tasks/export.py` 同步为 `LIST_SWIPE` 补齐宽屏居中偏移。
+  - `tasks/war_donate.py` 修复 `_nothing_fits()` 停在末页且满屏高费兵灰卡时直接中止而不回翻首页补填 1 空间弓箭手的缺陷；`tasks/donate.py` 仅在翻页成功时递增 `pages` 避免单页行触发多余回弹；`tasks/equipment.py` 修复到达 `MAX_PAGES` 时仍多滚一页导致 `at` 页码错位漏升及回滚关窗未感知的问题。
+  - `tasks/builder_obstacles.py` 在清障淡出后清空 `game.screen` 防下一轮扫到旧帧重拍空位，并在非 4:3 分辨率提前跳过无效拖屏点击。
+  - `tasks/{capital,army,donate,player_tag,war,row_names,snacks}.py` 全面补齐 `cv2.cvtColor`/`cv2.resize`/`cv2.matchTemplate` 空切片与相对负终止索引回绕防护（修复高 `ui_scale`/贴边/短屏下的 `cv2.error`、全屏回绕与 `NaN` 误判）；`tasks/{war,snacks,player_tag,clan,ready,recipes,army,capital}.py` 统一为 `finally:`/`except` 收尾补齐 `Stopped`/`GameNotInFront`/`DeviceError` 与 `stop_event` 守卫，杜绝停止/切后台/断连后的幽灵点击与卡顿。
 - **热更新状态并发、冻结 ADB 端口切换、多开共享状态与核心根模块稳定性加固**：
   - `update.py`、`recovery.py` 与 `whatsnew.py` 引入全局状态锁 `_STATE_LOCK`、PID+TID 临时文件原子替换及 `_mutate_state()` 增量合并：后台线程 `update.check()` 在 HTTP 请求结束后仅合并自身检查字段，彻底消除与主线程 `recovery.started()` / `whatsnew.unseen()` / `finished_install()` 竞态覆写 `update.json` 触发误回滚的风险；并为 PowerShell 更新脚本的 `templates` 拷贝补齐 `Retry` 重试包装。
   - `device.py` 在 `_adb()`、`connect()` 与 `tap_once()` 构造 `adb.exe` 命令前先调用 `_sync_port()`，修复同一 ADB 路径下多农场遇冻结服务端切至新端口后，其余农场回退 `adb.exe` 仍发往旧冻结端口并卡死 30 秒的故障；`adb_server.py` 新增 `_read_hex_length()` 拦截非十六进制 4 字节头并统一抛出 `DeviceError`。

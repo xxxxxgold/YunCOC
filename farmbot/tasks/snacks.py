@@ -79,7 +79,7 @@ def _lower_right(game: Game) -> Rect:
 
 def _band(game: Game, box) -> Rect:
     top = max(round(box.y - BAND_TOP * box.h), 0)
-    return Rect(0, top, min(box.x + box.w, game.size[0]), round(box.y - BAND_BOTTOM * box.h) - top)
+    return Rect(0, top, min(box.x + box.w, game.size[0]), max(round(box.y - BAND_BOTTOM * box.h) - top, 0))
 
 
 def badge(game: Game, box: Match) -> np.ndarray | None:
@@ -120,7 +120,12 @@ def green_ribbons(game: Game, band: Rect) -> list:
 
 
 def _strip(game: Game, band: Rect) -> np.ndarray:
-    return cv2.cvtColor(game.screen[band.y:band.y + band.h, band.x:band.x + band.w], cv2.COLOR_BGR2GRAY)
+    y0, x0 = max(band.y, 0), max(band.x, 0)
+    y1, x1 = max(band.y + band.h, 0), max(band.x + band.w, 0)
+    area = game.screen[y0:y1, x0:x1]
+    if area.size == 0:
+        return np.empty((0, 0), dtype=np.uint8)
+    return cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
 
 
 def _find_green(game: Game, box, band: Rect):
@@ -170,7 +175,10 @@ def _swipe_start(game: Game, box) -> tuple[int, int] | None:
 
 
 def _moved(game: Game, band: Rect, before: np.ndarray) -> float:
-    return float(np.abs(_strip(game, band).astype(np.int16) - before.astype(np.int16)).mean())
+    cur = _strip(game, band)
+    if not cur.size or cur.shape != before.shape:
+        return 0.0
+    return float(np.abs(cur.astype(np.int16) - before.astype(np.int16)).mean())
 
 
 def _settle(game: Game, band: Rect) -> None:
@@ -187,6 +195,7 @@ def use_snacks(game: Game) -> int:
     """Open the box when it shows a number and use every green ("Use")
     item, then close it. Returns how many were used; -1 when the box shows
     no number (nothing to look at)."""
+    from farmbot.device import DeviceError
     from farmbot.game import GameNotInFront, Stopped
 
     if not (game.has(T.SNACK_USE) and game.has(T.SNACK_USE_WINDOW)):
@@ -229,7 +238,7 @@ def use_snacks(game: Game) -> int:
                 log.info("Snacks: a window stayed open after Use; closed it and left the rest")
                 return used
             used += 1
-    except (Stopped, GameNotInFront):
+    except (Stopped, GameNotInFront, DeviceError):
         aborted = True
         raise
     finally:

@@ -135,12 +135,14 @@ def _copy(game: Game, clipboard: Clipboard, now: Callable[[], float]) -> str | N
     game.tap_match(more)
     game.wait(MORE_SETTINGS_WAIT)
     row = None
+    sx1, sy1, sx2, sy2 = LIST_SWIPE
+    dx = max(0, (game.size[0] - 1177) // 2)
     for i in range(MAX_SWIPES + 1):
         game.refresh()
         row = game.find(T.DATA_EXPORT)
         if row is not None or i == MAX_SWIPES:
             break
-        game.swipe(*LIST_SWIPE, 600)
+        game.swipe(sx1 + dx, sy1, sx2 + dx, sy2, 600)
         game.wait(LIST_SWIPE_WAIT)
     if row is None:
         log.info("Village data: no Data Export in More Settings")

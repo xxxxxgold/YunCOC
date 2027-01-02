@@ -314,8 +314,8 @@ def _nothing_fits(game: Game, pictures: Sequence[tuple[str, np.ndarray]], dy: in
     if not _window_open(game):
         return True
     shown = cards()
-    if any(c.name == name for c in shown):
-        return not any(c.available for c in shown)
+    if any(c.name == name for c in shown) and any(c.available for c in shown):
+        return False
     donate._flick_along(game, layout.troop_rows, dy, back=True, win=layout)
     return not any(c.available for c in cards())
 

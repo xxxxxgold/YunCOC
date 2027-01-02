@@ -149,7 +149,7 @@ def _columns(screen: np.ndarray, y0: int, y1: int, win: Layout | None = None) ->
     """Left and right edge of each whole card in a row, from the gaps between them."""
     win = win or CHAT
     top, bot = y0 + 7, y1 - 7
-    if top < 0 or bot <= top or top >= screen.shape[0]:
+    if y0 < 0 or top < 0 or bot <= top or top >= screen.shape[0]:
         return []
     x0, x1 = win.panel_x
     band = screen[top:bot, x0:x1].astype(np.int16)
@@ -187,7 +187,10 @@ def read_cards(screen: np.ndarray, rows: Sequence[tuple[int, int]], pictures: li
         y0, y1 = y0 + dy, y1 + dy
         for left, right in _columns(screen, y0, y1, win):
             card = screen[y0:y1, left:right]
-            saturation = float(cv2.cvtColor(_art(card), cv2.COLOR_BGR2HSV)[:, :, 1].mean())
+            art = _art(card)
+            if art.size == 0:
+                continue
+            saturation = float(cv2.cvtColor(art, cv2.COLOR_BGR2HSV)[:, :, 1].mean())
             cards.append(DonateCard(name_card(card, pictures), left, y0, right - left, y1 - y0,
                                     saturation >= IN_COLOUR))
     return cards
@@ -276,8 +279,12 @@ def requested_units(screen: np.ndarray, button: tuple[int, int],
     that by the donate window's ``cards`` on ``screen`` (an icon is its
     card's picture, smaller: some don't frame the unit as the pictures do)."""
     x, y, w, h = REQUESTED
+    sh, sw = screen.shape[:2]
     x0, y0 = max(button[0] + x, 0), max(button[1] + y, 0)
-    strip = screen[y0:button[1] + y + h, x0:button[0] + x + w]
+    x1, y1 = min(max(button[0] + x + w, 0), sw), min(max(button[1] + y + h, 0), sh)
+    if x1 <= x0 or y1 <= y0:
+        return []
+    strip = screen[y0:y1, x0:x1]
     if strip.size == 0:
         return []
     hx, hy, hw, hh = CHAT_HEADER
@@ -307,24 +314,33 @@ def requested_units(screen: np.ndarray, button: tuple[int, int],
             runs.append([i, end])
         i = end
     names = []
+    resized: dict[tuple[int, int, int], np.ndarray] = {}
     for start, end in runs:
         if ICON_W[0] <= end - start <= ICON_W[1]:
-            name = _name_icon(grey[:, start:end], pictures) or _card_for_icon(grey[:, start:end], screen, cards)
+            name = _name_icon(grey[:, start:end], pictures, resized) or _card_for_icon(grey[:, start:end], screen, cards)
             if name:
                 names.append(name)
     return names
 
 
-def _name_icon(icon: np.ndarray, pictures: Sequence[tuple[str, np.ndarray]]) -> str | None:
+def _name_icon(icon: np.ndarray, pictures: Sequence[tuple[str, np.ndarray]],
+               resized: dict[tuple[int, int, int], np.ndarray] | None = None) -> str | None:
     best, best_score = None, SAME_ICON
-    for name, picture in pictures:
+    for idx, (name, picture) in enumerate(pictures):
         ph, pw = picture.shape
         for scale in ICON_SCALES:
             w = int(icon.shape[1] * scale)
             h = int(ph * w / pw)
-            if not w or h > icon.shape[0] or w > icon.shape[1]:
+            if not w or not h or h > icon.shape[0] or w > icon.shape[1]:
                 continue
-            score = float(cv2.matchTemplate(icon, cv2.resize(picture, (w, h)), cv2.TM_CCOEFF_NORMED).max())
+            if resized is not None:
+                key = (idx, w, h)
+                tpl = resized.get(key)
+                if tpl is None:
+                    tpl = resized[key] = cv2.resize(picture, (w, h))
+            else:
+                tpl = cv2.resize(picture, (w, h))
+            score = float(cv2.matchTemplate(icon, tpl, cv2.TM_CCOEFF_NORMED).max())
             if score > best_score:
                 best, best_score = name, score
     return best
@@ -338,11 +354,18 @@ SAME_CARD = 0.65  # likeness of a card's unit to an icon to name it (the right o
 def _card_for_icon(icon: np.ndarray, screen: np.ndarray, cards: Sequence[DonateCard]) -> str | None:
     best, best_score = None, SAME_CARD
     top, bottom, left, right = CARD_PORTRAIT
+    sh, sw = screen.shape[:2]
     for c in cards:
         if not c.name:
             continue
-        card = cv2.cvtColor(screen[c.y:c.y + c.h, c.x:c.x + c.w], cv2.COLOR_BGR2GRAY)
+        cy0, cy1 = max(c.y, 0), min(max(c.y + c.h, 0), sh)
+        cx0, cx1 = max(c.x, 0), min(max(c.x + c.w, 0), sw)
+        if cy1 <= cy0 or cx1 <= cx0:
+            continue
+        card = cv2.cvtColor(screen[cy0:cy1, cx0:cx1], cv2.COLOR_BGR2GRAY)
         unit = card[int(c.h * top):int(c.h * bottom), int(c.w * left):int(c.w * right)]
+        if unit.size == 0:
+            continue
         for scale in CARD_TO_ICON:
             sized = cv2.resize(unit, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
             if sized.shape[0] > icon.shape[0] or sized.shape[1] > icon.shape[1]:
@@ -578,6 +601,7 @@ def _at_rest(game: Game, rows, dy: int, win: Layout = CHAT) -> np.ndarray:
     """The screen once a row let go of has stopped (a flick coasts, and
     may bounce at the row's end): two looks in a row the same."""
     y0, y1 = _row_band(rows, dy)
+    y0, y1 = max(y0, 0), max(y1, 0)
     x0, x1 = win.panel_x
     game.wait(SCROLL_SETTLE, exact=True)
     last = game.refresh()
@@ -587,7 +611,8 @@ def _at_rest(game: Game, rows, dy: int, win: Layout = CHAT) -> np.ndarray:
         if _title_on(game, now, win) != dy:
             return now
         band = (slice(y0, y1), slice(x0, x1))
-        if float(np.abs(now[band].astype(np.int16) - last[band].astype(np.int16)).mean()) < ROW_RESTING:
+        a, b = now[band].astype(np.int16), last[band].astype(np.int16)
+        if not a.size or a.shape != b.shape or float(np.abs(a - b).mean()) < ROW_RESTING:
             return now
         last = now
     return last
@@ -600,6 +625,7 @@ def scroll_row(game: Game, rows: Sequence[tuple[int, int]], dy: int, to_end: boo
     move (it was at that end) or the window closed."""
     before = game.screen if game.screen is not None else game.refresh()
     y0, y1 = _row_band(rows, dy)
+    y0, y1 = max(y0, 0), max(y1, 0)
     x0, x1 = win.panel_x
     if back:
         _drag_row(game, rows, dy, -FLICK, FLICK_MS, slow_end=False, win=win)
@@ -610,7 +636,10 @@ def scroll_row(game: Game, rows: Sequence[tuple[int, int]], dy: int, to_end: boo
     after = _at_rest(game, rows, dy, win)
     if _title_on(game, after, win) != dy:
         return None
-    moved = float(np.abs(after[y0:y1, x0:x1].astype(np.int16) - before[y0:y1, x0:x1].astype(np.int16)).mean())
+    a, b = after[y0:y1, x0:x1].astype(np.int16), before[y0:y1, x0:x1].astype(np.int16)
+    if not a.size or a.shape != b.shape:
+        return None
+    moved = float(np.abs(a - b).mean())
     return after if moved >= ROW_STILL else None
 
 
@@ -695,8 +724,8 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             if not unseen:
                 break
             moved = scroll_row(game, rows, dy, win=win) if pages < MAX_PAGES else None
-            pages += 1
             if moved is not None:
+                pages += 1
                 screen = moved
                 continue
             # None: the row's end, or the window closed as it moved. The screen

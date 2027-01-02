@@ -238,3 +238,36 @@ def test_equipment_upgrade_exits_early_on_max_tries_any_size_and_rejects_empty_t
     # _scroll stops cleanly if the Build list closed instead of dragging the village map.
     monkeypatch.setattr(equipment, "list_shown", lambda g: False)
     assert equipment._scroll(g_empty) is False
+
+
+def test_picks_in_order_stops_scrolling_at_max_pages_and_reuses_last_page_ocr(monkeypatch):
+    from types import SimpleNamespace
+
+    page_idx = [0]
+    pages_data = [[(200, f"Piece {i}")] for i in range(equipment.MAX_PAGES)]
+    ocr_calls = []
+    upgraded = []
+    screen_obj = object()
+    game = SimpleNamespace(screen=screen_obj, clock=lambda: 0.0)
+
+    def _fake_names(g, lst):
+        ocr_calls.append(page_idx[0])
+        return pages_data[page_idx[0]]
+
+    def _fake_scroll(g):
+        page_idx[0] += 1
+        return True
+
+    monkeypatch.setattr(equipment, "_names", _fake_names)
+    monkeypatch.setattr(equipment, "list_ends_here", lambda g: False)
+    monkeypatch.setattr(equipment, "_scroll", _fake_scroll)
+    monkeypatch.setattr(equipment, "to_top", lambda g: page_idx.__setitem__(0, 0))
+    monkeypatch.setattr(equipment, "_try", lambda g, name, y, lst, passed: upgraded.append((name, page_idx[0])) or 1)
+
+    last_name = f"Piece {equipment.MAX_PAGES - 1}"
+    done = equipment._picks_in_order(game, (last_name, "Nonexistent"), equipment.HOME, {}, 1)
+    assert done == 1
+    assert upgraded == [(last_name, equipment.MAX_PAGES - 1)]
+    assert page_idx[0] == equipment.MAX_PAGES - 1  # did NOT scroll past last page
+    assert len(ocr_calls) == equipment.MAX_PAGES   # reused last page OCR without re-running it
+

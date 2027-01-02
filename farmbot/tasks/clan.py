@@ -284,14 +284,23 @@ def empty_castle(game: Game) -> bool | None:
     if missing:
         log.warning("Cannot empty the Clan Castle; missing pictures: %s", ", ".join(missing))
         return None
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     band = _open_army(game)
     if band is None:
         return None
+    aborted = False
     try:
         removed = _remove(game, band)
         return None if removed == REQUEST_OPEN else removed
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        _close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            _close_army(game)
 
 
 def request_from_army(game: Game, cfg: ClanConfig) -> bool | None:
@@ -306,10 +315,14 @@ def request_from_army(game: Game, cfg: ClanConfig) -> bool | None:
     if missing:
         log.warning("Cannot request troops from the army window; missing pictures: %s", ", ".join(missing))
         return None
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     _close_chat(game)  # (left open by the clan check)
     band = _open_army(game)
     if band is None:
         return None
+    aborted = False
     try:
         if game.find(T.CASTLE_REQUEST) is None:
             log.info("Request is on cooldown (the army window's request button isn't free)")
@@ -329,8 +342,13 @@ def request_from_army(game: Game, cfg: ClanConfig) -> bool | None:
         log.info("Requested Clan Castle troops (from the army window)")
         game.wait_for(T.CASTLE_ROW, timeout=WINDOW_CLOSE_TIMEOUT, interval=CLOSE_POLL)  # (the request window closing)
         return True
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        _close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            _close_army(game)
 
 
 def _drop_open_request(game: Game) -> Rect | None:
@@ -501,11 +519,12 @@ def _chat_to_newest(game: Game) -> None:
             return
 
 
-def _chat_shown(game: Game) -> bool:
+def _chat_shown(game: Game, refresh: bool = True) -> bool:
     """The chat is open, or opened again: a tap meant for a donate window
     that closed just then (others filled its request) lands on the village
     and can shut it, with requests still waiting."""
-    game.refresh()
+    if refresh or game.screen is None:
+        game.refresh()
     if game.find(T.CLOSE_CHAT):
         return True
     if game.find(T.DONATE_WINDOW):
@@ -542,9 +561,11 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
     donated = done = pages = opened = 0
     top = back = False  # at the oldest message; at the newest again, after looking further up
     handled: list[np.ndarray] = []  # the bubbles of requests done with, as they look now
+    fresh_chat = False
     while opened < MAX_OPENS:
-        if (opened or pages or back) and not _chat_shown(game):
+        if (opened or pages or back) and not _chat_shown(game, refresh=not fresh_chat):
             break
+        fresh_chat = False
         chat = game.screen  # the requests' bubbles, before a window covers them
         chat_area = game.region(CHAT_PANEL)
         requests = [m for m in sorted(game.find_all(T.DONATE, region=chat_area), key=lambda m: m.y)
@@ -581,7 +602,8 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
         # As it looks now (fuller), if it's still where it was (the chat
         # didn't move): not opened again unless it changes. (One that moved
         # is opened again, gives nothing more, and is known by then.)
-        after = game.refresh()
+        after = game.screen if game.screen is not None else game.refresh()
+        fresh_chat = True
         still = [m for m in game.find_all(T.DONATE, region=chat_area) if abs(m.y - request.y) <= SAME_PLACE]
         if still:
             handled.append(bubble(after, still[0].point))

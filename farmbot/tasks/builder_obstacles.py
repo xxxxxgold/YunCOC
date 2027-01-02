@@ -209,6 +209,7 @@ def remove_one(game: Game, outline: np.ndarray, read_bank: Callable[[], Loot | N
             else:
                 _pay(game, read_bank, action, label, currency, price, before)
                 game.wait(GONE)
+                game.refresh()
                 return "removed"
         passed.append((target.x, target.y))
         if second and found is None:
@@ -278,6 +279,9 @@ def remove_obstacles(game: Game, read_bank: Callable[[], Loot | None], keep: dic
     """Remove what obstacles can be paid for on both bases, keeping
     ``keep`` of each resource. Ends on the first base. Returns how many."""
     if not pictures(game):
+        return 0
+    size = getattr(game, "size", VIEW)
+    if isinstance(size, tuple) and size != VIEW:
         return 0
     game.zoom_out()
 

@@ -197,11 +197,29 @@ def time_left(game: Game, button: Match) -> timedelta | None:
     return None
 
 
+def _dx(width: int) -> int:
+    """Horizontal shift of centered war dialogs on screens wider than 4:3 (1177px)."""
+    return max(0, (width - 1177) // 2)
+
+
+def _width(game: Game) -> int:
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0:
+        return int(size[0])
+    screen = getattr(game, "screen", None)
+    return int(screen.shape[1]) if screen is not None else 1177
+
+
+def _panel(width: int) -> Rect:
+    dx = _dx(width)
+    return Rect(PANEL.x + dx, PANEL.y, PANEL.w, PANEL.h)
+
+
 def attacks_waiting(game: Game, button: Match) -> bool:
     """The red badge at the war button's corner: attacks this account can
     still make (it shows only on battle day, and goes with the last one)."""
     x0, y0, x1, y1 = (button.x + BADGE[0], button.y + BADGE[1], button.x + BADGE[2], button.y + BADGE[3])
-    patch = game.screen[max(y0, 0):y1, max(x0, 0):x1].astype(int)
+    patch = game.screen[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)].astype(int)
     if not patch.size:
         return False
     red = (patch[..., 2] > 170) & (patch[..., 1] < 110) & (patch[..., 0] < 130)
@@ -220,10 +238,16 @@ def open_war(game: Game, any_day: bool = False) -> bool | None:
     """The war, from the home village. False if there's no war button (no
     clan, or no war) or it didn't open; None if the button shows no attacks
     to make (the war isn't opened), unless ``any_day``."""
-    game.refresh()
-    if on_war_screen(game):
-        return True
-    button = war_button(game)
+    cached = getattr(game, "_war_btn", None)
+    if cached is not None:
+        game._war_btn = None
+    if cached is not None and cached[0] is not None and cached[0] is getattr(game, "screen", None):
+        button = cached[1]
+    else:
+        game.refresh()
+        if on_war_screen(game):
+            return True
+        button = war_button(game)
     if button is None:
         return False
     if not any_day and not attacks_waiting(game, button):
@@ -281,7 +305,7 @@ def show_enemy_map(game: Game) -> None:
 # -- a base's panel ----------------------------------------------------------
 def panel_open(game: Game) -> bool:
     """Whether a tapped base's panel (with its Scout button) is open."""
-    return game.find(T.WAR_SCOUT, region=game.region(PANEL)) is not None
+    return game.find(T.WAR_SCOUT, region=game.region(_panel(_width(game)))) is not None
 
 
 def open_panel(game: Game) -> str:
@@ -292,7 +316,8 @@ def open_panel(game: Game) -> str:
     if panel_open(game):
         return "any"
     label = game.find(T.WAR_RECOMMENDED)
-    spots = ([(label.x, label.y - LABEL_TO_BASE)] if label else []) + list(BASE_TAPS)
+    dx = _dx(_width(game))
+    spots = ([(label.x, label.y - LABEL_TO_BASE)] if label else []) + [(x + dx, y) for x, y in BASE_TAPS]
     for i, (x, y) in enumerate(spots):
         game.tap(x, y)
         game.wait(PANEL_WAIT, exact=True)
@@ -305,9 +330,11 @@ def open_panel(game: Game) -> str:
 
 
 def _title(game: Game, *, refresh: bool = True) -> np.ndarray:
-    r = TITLE
     screen = game.refresh() if refresh else game._current()
-    return screen[r.y:r.y + r.h, r.x:r.x + r.w].astype(np.int16)
+    dx = _dx(screen.shape[1])
+    x0 = max(TITLE.x + dx, 0)
+    y0 = max(TITLE.y, 0)
+    return screen[y0:max(y0 + TITLE.h, 0), x0:max(x0 + TITLE.w, 0)].astype(np.int16)
 
 
 def step(game: Game, to: tuple[int, int]) -> bool:
@@ -315,13 +342,16 @@ def step(game: Game, to: tuple[int, int]) -> bool:
     (the panel still shows the same base, looked at again and the arrow
     tapped once more: a slow game would number every base wrong)."""
     before = _title(game, refresh=False)
+    tap_at = (to[0] + _dx(_width(game)), to[1]) if to in (PREVIOUS, NEXT) else to
     for tap in (True, False, True):
         if tap:
-            game.tap(*to)
+            game.tap(*tap_at)
         game.wait(STEP_WAIT, exact=True)
         after = _title(game)
         if not panel_open(game):
             raise WarError("the base's panel closed while stepping through the bases")
+        if not before.size or after.shape != before.shape:
+            return False
         change = np.abs(after - before)
         if float(change.mean()) > 4.0 or int((change.max(axis=2) > 80).sum()) >= 12:  # (or just its number)
             return True
@@ -331,9 +361,13 @@ def step(game: Game, to: tuple[int, int]) -> bool:
 def stars(screen: np.ndarray) -> int:
     """The stars taken from the base whose panel shows (its "Clan best
     attack"), 0 if nobody attacked it yet."""
+    dx = _dx(screen.shape[1])
     got = 0
     for x, y in STARS:
-        patch = screen[y - STAR_HALF:y + STAR_HALF, x - STAR_HALF:x + STAR_HALF]
+        sx = x + dx
+        patch = screen[max(y - STAR_HALF, 0):max(y + STAR_HALF, 0), max(sx - STAR_HALF, 0):max(sx + STAR_HALF, 0)]
+        if not patch.size:
+            return 0
         value = float(patch.max(axis=2).mean())
         if UNEARNED <= value <= EARNED:  # neither kind of star: the war win bonus shows there instead
             return 0
@@ -359,10 +393,12 @@ def survey(game: Game) -> tuple[list[Base], int]:
 def attack_button(game: Game) -> Match | None:
     """The panel's orange Attack!, or None: greyed (no attacks left, or this
     account already attacked the base) or not there."""
-    match = game.find(T.WAR_ATTACK, region=game.region(PANEL))
+    match = game.find(T.WAR_ATTACK, region=game.region(_panel(_width(game))))
     if match is None:
         return None
-    patch = game.screen[match.y - 14:match.y + 14, match.x - 50:match.x + 50]
+    patch = game.screen[max(match.y - 14, 0):max(match.y + 14, 0), max(match.x - 50, 0):max(match.x + 50, 0)]
+    if not patch.size:
+        return None
     blue, red = float(patch[..., 0].mean()), float(patch[..., 2].mean())
     return match if red >= ORANGE[0] and red - blue >= ORANGE[1] else None
 
@@ -371,11 +407,15 @@ def greyed_out(game: Game) -> bool:
     """Whether the panel's Attack! is seen, and grey (``attack_button`` finds none either where there's none)."""
     if not game.has(T.WAR_ATTACK):
         return False
-    r = PANEL
-    panel = game.screen[r.y:r.y + r.h, r.x:r.x + r.w]
+    r = _panel(game.screen.shape[1])
+    panel = game.screen[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)]
+    if not panel.size:
+        return False
     grey = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
     for _, picture in game.vision.library.get(T.WAR_ATTACK):
         h, w = picture.shape[:2]
+        if h > grey.shape[0] or w > grey.shape[1]:
+            continue
         likeness = cv2.matchTemplate(grey, cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), cv2.TM_CCOEFF_NORMED)
         _, best, _, (x, y) = cv2.minMaxLoc(likeness)
         if best >= GREYED:
@@ -405,12 +445,17 @@ def attacks(game: Game, cfg: Config, dry_run: bool = False) -> int:
     """Every war attack there is to make, from the home village and back to
     it. Returns how many were made. ``dry_run``: everything but the tap on
     Attack! (to look at what would be attacked)."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront
+
     try:
         done = _attacks(game, cfg, dry_run)
-    except Stopped:
+    except (Stopped, GameNotInFront, DeviceError):
         raise  # (stopped, or you're playing yourself: going home would tap End Battle in a battle still on)
     except Exception:
-        leave(game)
+        stop = getattr(game, "stop_event", None) if game is not None else None
+        if not (stop is not None and stop.is_set()):
+            leave(game)
         raise
     leave(game)
     return done
@@ -422,6 +467,8 @@ def _late(game: Game) -> bool:
     (``game.plays_for``, set by the bot) don't count."""
     game.refresh()
     button = war_button(game)
+    if getattr(game, "screen", None) is not None and not on_war_screen(game):
+        game._war_btn = (game.screen, button)
     left = None if button is None else time_left(game, button)
     game.war_left = left  # (for the bot, if this look fails)
     if left is None:

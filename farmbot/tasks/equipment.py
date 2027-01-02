@@ -144,7 +144,7 @@ def upgrade_equipment(game: Game, picks: tuple[str, ...] | None = None, lst: Bui
             return 0  # (the OCR isn't working: said in the log)
     else:
         tried: set[str] = set()
-        for _ in range(MAX_PAGES):
+        for i in range(MAX_PAGES):
             lines = _names(game, lst)
             if lines is None:
                 return done  # (the OCR isn't working: said in the log)
@@ -156,7 +156,7 @@ def upgrade_equipment(game: Game, picks: tuple[str, ...] | None = None, lst: Bui
                     continue
                 tried.add(name)
                 done += _try(game, name, here[name], lst, passed)
-            if done >= most or list_ends_here(game) or not _scroll(game):
+            if done >= most or i == MAX_PAGES - 1 or list_ends_here(game) or not _scroll(game):
                 break
     if not done:
         log.info("Upgrades: no equipment to upgrade with the ore there is%s",
@@ -181,12 +181,17 @@ def _picks_in_order(game: Game, picks: tuple[str, ...], lst: BuildList, passed: 
     list: every page is read first, then each pick is gone back to.
     ``None``: the names couldn't be read."""
     pages: list[list[str]] = []
-    for _ in range(MAX_PAGES):
+    last_screen: object = None
+    last_lines: list[tuple[int, str | None]] | None = None
+    for i in range(MAX_PAGES):
         lines = _names(game, lst)
         if lines is None:
             return None
         pages.append([name for _, name in lines if name])
-        if all(any(p in names for names in pages) for p in picks) or list_ends_here(game) or not _scroll(game):
+        last_screen = getattr(game, "screen", None)
+        last_lines = lines
+        if (i == MAX_PAGES - 1 or all(any(p in names for names in pages) for p in picks)
+                or list_ends_here(game) or not _scroll(game)):
             break
     done, at = 0, len(pages) - 1
     for name, page in pages_of(pages, picks):
@@ -195,11 +200,19 @@ def _picks_in_order(game: Game, picks: tuple[str, ...], lst: BuildList, passed: 
         if passed.get(name, 0.0) > game.clock():
             continue
         if page != at:
+            last_screen = None
             to_top(game)
             for _ in range(page):
-                _scroll(game)
+                if not _scroll(game) and not list_shown(game):
+                    return done
             at = page
-        here = {n: y for y, n in (_names(game, lst) or []) if n}
+        if (page == at and last_screen is not None
+                and getattr(game, "screen", None) is last_screen and last_lines is not None):
+            lines_now = last_lines
+        else:
+            lines_now = _names(game, lst) or []
+        last_screen = None
+        here = {n: y for y, n in lines_now if n}
         if name not in here:
             log.info("Upgrades: %s wasn't where it was seen in the list; leaving it this round", name)
             continue

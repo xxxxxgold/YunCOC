@@ -179,17 +179,20 @@ def use_recipe(game: Game, name: str, using: Callable[[list], None] | None = Non
     with My Army as it is, right before Use replaces it (not if it can't be
     read: the recipe is used all the same). True once Use was pressed; False if no recipe of that name shows (none is used);
     None if it couldn't be done (the window didn't open, no OCR)."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import clan
 
     band = clan._open_army(game)
     if band is None:
         return None
+    aborted = False
     try:
         old = _army_now(game) if using is not None else None
         if not _open_tab(game):
             return None
         last = None
-        for _ in range(SCROLLS + 1):
+        for i in range(SCROLLS + 1):
             lines = _read(game)
             spot = find_name(lines, name)
             edit = _edit_for(lines, spot) if spot is not None else None
@@ -202,15 +205,20 @@ def use_recipe(game: Game, name: str, using: Callable[[list], None] | None = Non
                 log.info("Army: the saved recipe \"%s\" is the army now", name)
                 return True
             seen = [plain(t) for _, t in lines]
-            if seen == last:
+            if seen == last or i == SCROLLS:
                 break  # the end of the list: scrolling moves nothing
             last = seen
             _scroll(game, lines)
         log.warning("Army: no saved recipe called \"%s\" (Battle, Edit Army, Saved Recipes): the army is left "
                     "as it is", name)
         return False
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        clan._close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            clan._close_army(game)
 
 
 def _army_now(game: Game) -> list | None:
@@ -761,11 +769,14 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
     is (its name, None, True). None if the
     window or the tab didn't open, the list didn't end, or names showed
     but no panel ever did. The army window is closed after."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import army as A
     from farmbot.tasks import clan
 
     if clan._open_army(game) is None:
         return None
+    aborted = False
     try:
         if not _open_tab(game):
             return None
@@ -774,7 +785,7 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
         out: dict[str, tuple[str, list | None, bool]] = {}
         tried: set[str] = set()  # (the recipes whose panel showed whole)
         last, quiet = None, False
-        for _ in range(LIST_SCROLLS + 1):
+        for i in range(LIST_SCROLLS + 1):
             lines = _read(game)
             new = False
             whole = [(panel, found) for panel in panels(lines, game.screen)
@@ -800,8 +811,15 @@ def read_recipes(game: Game) -> list[tuple[str, list | None, bool]] | None:
                     _unread(out[key][0], "it never showed whole")
                 return list(out.values())
             quiet, last = not new, seen
+            if i == LIST_SCROLLS:
+                break
             _scroll(game, lines)
         log.warning("Saved recipes: the list didn't end after %d scrolls: not read", LIST_SCROLLS)
         return None
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        clan._close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            clan._close_army(game)

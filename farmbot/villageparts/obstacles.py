@@ -274,8 +274,10 @@ def _lowest(kind: str, game: Game | None = None) -> float:
     if game is not None:
         key = f"obstacles/map/{kind}"
         lib = getattr(getattr(game, "vision", None), "library", None)
-        if lib is not None and game.has(key) and not any("haze" in name.rsplit("/", 1)[-1] for name, _ in lib.get(key)):
-            return base
+        if lib is not None and game.has(key):
+            if not any("haze" in name.rsplit("/", 1)[-1] for name, _ in lib.get(key)):
+                return base
+            return min(base, GEM_BOX_HAZE_CONFIDENCE if kind == "gem_box" else OBSTACLE_HAZE_CONFIDENCE)
     return min(base, OBSTACLE_HAZE_CONFIDENCE)
 
 

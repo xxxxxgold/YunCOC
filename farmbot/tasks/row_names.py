@@ -217,7 +217,7 @@ def _clean_row_bw(screen: np.ndarray, row: Row) -> np.ndarray | None:
     x0 = max(w - NAMES_FROM_RIGHT, 0)
     x1 = min(max(x0 + 1, w - ICON_COLUMN // 2), x0 + 270)
     y0 = max(0, row.y + WALL_ROW_BAND[0] - 4)
-    y1 = min(h, row.y + WALL_ROW_BAND[1] - 4)
+    y1 = min(h, max(0, row.y + WALL_ROW_BAND[1] - 4))
     crop = screen[y0:y1, x0:x1]
     if not crop.size:
         return None
@@ -241,7 +241,7 @@ def read_row(game: Game, row: Row, which: str = "buildings") -> str | None:
     x0 = max(w - NAMES_FROM_RIGHT, 0)
     x1 = max(x0 + 1, w - ICON_COLUMN // 2)
     y0 = max(0, row.y + WALL_ROW_BAND[0] - 8)
-    y1 = min(h, row.y + WALL_ROW_BAND[1] + 6)
+    y1 = min(h, max(0, row.y + WALL_ROW_BAND[1] + 6))
     crop = screen[y0:y1, x0:x1]
     if not crop.size:
         return None

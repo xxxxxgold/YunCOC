@@ -258,7 +258,7 @@ class AdbDevice:
 
     def _sync_port(self) -> None:
         """Follow if another farm on the same ``adb_path`` already moved off a frozen server."""
-        if not self._own_server:
+        if not getattr(self, "_own_server", False):
             return
         current = server_port_for(self.adb_path)
         if current and current != self._port:

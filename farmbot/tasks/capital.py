@@ -451,7 +451,11 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
     else:
         log.info("Clan Capital: raid attacks left; opening the capital")
         game.tap(badge.x - 15, badge.y + 50)  # the airship under the badge
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     done = 0
+    aborted = False
     try:
         if not _open_raid_map(game):
             log.warning("Clan Capital: the raid map didn't open")
@@ -460,8 +464,13 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
             return 0
         while done < MAX_RAIDS and _raid_once(game, cfg, history):
             done += 1
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        _go_home(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            _go_home(game)
     return done
 
 
@@ -739,8 +748,11 @@ def _battle_starts(game: Game) -> bool:
 def _coloured(screen: np.ndarray, match, hue: tuple[int, int] | None = None, least: int = COLOURFUL) -> bool:
     """Whether a match is in colour (not greyed out), and of that hue."""
     x0, y0 = max(0, match.x - match.w // 2), max(0, match.y - match.h // 2)
-    hsv = cv2.cvtColor(screen[y0:y0 + match.h, x0:x0 + match.w], cv2.COLOR_BGR2HSV)
-    if hsv.size == 0 or hsv[..., 1].mean() < least:
+    patch = screen[y0:max(y0 + match.h, 0), x0:max(x0 + match.w, 0)]
+    if patch.size == 0:
+        return False
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    if hsv[..., 1].mean() < least:
         return False
     if hue is None:
         return True
@@ -758,7 +770,10 @@ def slot_x(slot: int) -> int:
 def card_xs(screen: np.ndarray) -> list[int]:
     """The middles of the lit cards in the troop bar, left to right (a
     greyed one doesn't light up: read them before the battle)."""
-    hsv = cv2.cvtColor(screen[BAR_Y - 52:BAR_Y - 38], cv2.COLOR_BGR2HSV)
+    strip = screen[BAR_Y - 52:BAR_Y - 38]
+    if strip.size == 0:
+        return []
+    hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
     lit = np.r_[0, (hsv[..., 2].mean(axis=0) > CARD_HEADER).astype(np.int8), 0]
     edges = np.flatnonzero(np.diff(lit))
     runs: list[list[int]] = []
@@ -770,24 +785,38 @@ def card_xs(screen: np.ndarray) -> list[int]:
     return [(a + b) // 2 for a, b in runs if CARD_WIDTH[0] <= b - a <= CARD_WIDTH[1]]
 
 
-def bar_card(screen: np.ndarray, x: int, cards: dict[str, np.ndarray]) -> str | None:
+def bar_card(screen: np.ndarray, x: int, cards: dict[str, np.ndarray],
+             _scaled: dict[str, list[tuple[np.ndarray, np.ndarray]]] | None = None) -> str | None:
     """The card in the troop bar around x: one of ``cards`` (name to
     picture), "" for a card it has no picture of, None for an empty slot."""
-    header = cv2.cvtColor(screen[BAR_Y - 52:BAR_Y - 38, x - 35:x + 35], cv2.COLOR_BGR2HSV)
-    if header.size == 0 or header[..., 2].mean() < CARD_HEADER:  # the dark bar through an empty slot's outline
+    header_patch = screen[BAR_Y - 52:BAR_Y - 38, max(x - 35, 0):max(x + 35, 0)]
+    if header_patch.size == 0:
         return None
-    crop = screen[BAR_Y - 65:BAR_Y + 65, max(x - 55, 0):x + 55]
+    header = cv2.cvtColor(header_patch, cv2.COLOR_BGR2HSV)
+    if header[..., 2].mean() < CARD_HEADER:  # the dark bar through an empty slot's outline
+        return None
+    crop = screen[BAR_Y - 65:BAR_Y + 65, max(x - 55, 0):max(x + 55, 0)]
+    if crop.size == 0:
+        return ""
     found = []  # (score, name, the colour gap where it matched)
     for name, image in cards.items():
+        if _scaled is not None and name in _scaled:
+            variants = _scaled[name]
+        else:
+            variants = []
+            for scale in BAR_CARD_SCALES:
+                small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                variants.append((small, small.reshape(-1, 3).mean(axis=0)))
+            if _scaled is not None:
+                _scaled[name] = variants
         best = None
-        for scale in BAR_CARD_SCALES:
-            small = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        for small, small_mean in variants:
             if small.shape[0] > crop.shape[0] or small.shape[1] > crop.shape[1]:
                 continue
             _, score, _, (lx, ly) = cv2.minMaxLoc(cv2.matchTemplate(crop, small, cv2.TM_CCOEFF_NORMED))
             if best is None or score > best[0]:
                 patch = crop[ly:ly + small.shape[0], lx:lx + small.shape[1]]
-                gap = float(np.abs(patch.reshape(-1, 3).mean(axis=0) - small.reshape(-1, 3).mean(axis=0)).mean())
+                gap = float(np.abs(patch.reshape(-1, 3).mean(axis=0) - small_mean).mean())
                 best = (float(score), name, gap)
         if best is not None and best[0] > BAR_CARD_LIKENESS and best[2] <= CARD_COLOUR_GAP:
             found.append(best)
@@ -825,10 +854,11 @@ def read_army(screen: np.ndarray, cards: dict[str, np.ndarray], font: Font | Non
     each with its count where it could be read (else ALL: the card is
     used until it greys out)."""
     army = Army(xs=card_xs(screen))
+    scaled_cards: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
     for slot in range(BAR_SLOTS):
         if slot >= len(army.xs):
             army.xs.append(slot_x(slot) if not army.xs else army.xs[-1] + BAR_STEP)
-        name = bar_card(screen, army.xs[slot], cards)
+        name = bar_card(screen, army.xs[slot], cards, _scaled=scaled_cards)
         if name is None:
             break
         unknown = not name
@@ -1306,13 +1336,16 @@ def slot_ready(screen: np.ndarray, x: int | None) -> bool:
     """Whether the bar's card around x still has units (it greys out at x0)."""
     if x is None:
         return False
-    hsv = cv2.cvtColor(screen[BAR_Y - 40:BAR_Y + 40, x - 35:x + 35], cv2.COLOR_BGR2HSV)
-    return hsv.size > 0 and hsv[..., 1].mean() > SLOT_LIT
+    patch = screen[BAR_Y - 40:BAR_Y + 40, max(x - 35, 0):max(x + 35, 0)]
+    if patch.size == 0:
+        return False
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
+    return hsv[..., 1].mean() > SLOT_LIT
 
 
 def _corner(screen: np.ndarray, x: int) -> np.ndarray:
     """The card's top right, where its count ("x2") shows."""
-    return screen[BAR_Y - 65:BAR_Y - 38, x:x + 45].astype(np.int16)
+    return screen[BAR_Y - 65:BAR_Y - 38, max(x, 0):max(x + 45, 0)].astype(np.int16)
 
 
 # What a card's count corner looked like at each count, learned on a drop made
@@ -1345,7 +1378,7 @@ def _drop(game: Game, card: int | None, point: tuple[int, int], n: int, have: in
     card's count is known, all but its last unit go in quick taps; with
     ``have`` (the units the card shows, read off it) all but the last of
     the n, the first time too (live 2026-12-19: 34 units took 33 s)."""
-    if card is None or n <= 0 or not slot_ready(game.refresh(), card):
+    if card is None or n <= 0 or not slot_ready(game._current(), card):
         return 0
     game.tap(card, BAR_Y)
     game.wait(CARD_TAP_WAIT)
@@ -1362,7 +1395,7 @@ def _drop(game: Game, card: int | None, point: tuple[int, int], n: int, have: in
         game.wait(BURST_WAIT)
         screen = game.refresh()
         now = _corner(screen, card)
-        change = float(np.abs(now - before).mean())
+        change = 0.0 if not before.size or now.shape != before.shape else float(np.abs(now - before).mean())
         log.info("Clan Capital: card at x %d, %d quick taps at %s: its count changed by %.1f", card, quick, point,
                  change)
         learn = False  # only a drop made one at a time is counted from
@@ -1386,7 +1419,7 @@ def _drop(game: Game, card: int | None, point: tuple[int, int], n: int, have: in
                 _counts[card] = [(image, total - done) for image, done in seen]
             return dropped + 1
         now = _corner(screen, card)
-        change = float(np.abs(now - before).mean())
+        change = 0.0 if not before.size or now.shape != before.shape else float(np.abs(now - before).mean())
         if not dropped:
             log.info("Clan Capital: card at x %d, dropped at %s: its count changed by %.1f", card, point, change)
         if change < DEPLOYED:

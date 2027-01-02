@@ -198,6 +198,8 @@ def _best(area: np.ndarray, pictures, kinds: tuple[str, ...] | None = None, show
     columns are compared (the next card covers the rest)."""
     from farmbot import army
 
+    if area.size == 0:
+        return None
     greyed, area_grey = _grey(area), cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
     best, score = None, CARD_LIKENESS
     for picture in pictures:
@@ -218,7 +220,10 @@ def _art(screen: np.ndarray, rect: Rect) -> np.ndarray:
     """The card at ``rect`` made CARD square, and its art with SLACK round it."""
     h, w = screen.shape[:2]
     x0, y0 = max(rect.x, 0), max(rect.y, 0)
-    card = screen[y0:min(rect.y + rect.h, h), x0:min(rect.x + rect.w, w)]
+    x1, y1 = min(max(rect.x + rect.w, 0), w), min(max(rect.y + rect.h, 0), h)
+    card = screen[y0:y1, x0:x1]
+    if card.size == 0:
+        return card
     card = cv2.resize(card, (CARD, CARD), interpolation=cv2.INTER_AREA)
     top, bottom, left, right = ART
     return card[max(int(CARD * top) - SLACK, 0):int(CARD * bottom) + SLACK,
@@ -650,8 +655,12 @@ def _swipe(game: Game, band: Rect, cards: list[tuple[Rect, int, bool]], towards_
 
 
 def _moved(before: np.ndarray, after: np.ndarray, band: Rect) -> bool:
-    a = before[band.y:band.y + band.h, band.x:band.x + band.w].astype(np.int16)
-    b = after[band.y:band.y + band.h, band.x:band.x + band.w].astype(np.int16)
+    y0, x0 = max(band.y, 0), max(band.x, 0)
+    y1, x1 = max(band.y + band.h, 0), max(band.x + band.w, 0)
+    a = before[y0:y1, x0:x1].astype(np.int16)
+    b = after[y0:y1, x0:x1].astype(np.int16)
+    if not a.size or a.shape != b.shape:
+        return False
     return float(np.abs(a - b).mean()) >= SAME_ROW
 
 
@@ -660,8 +669,11 @@ def _read_row(game: Game, screen: np.ndarray, band: Rect, row: str, lines, visio
     """A row's units and counts, left to right. A row with more units than
     fit is swiped along to its end and read at each stop (a unit shows once
     in a row: one seen again is the same card), then swiped back."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     found: dict[int, int] = {}
-    swipes, stuck = 0, False
+    swipes, stuck, aborted = 0, False, False
     try:
         while True:
             cards = _cards_in(screen, band, size_hint)
@@ -703,8 +715,12 @@ def _read_row(game: Game, screen: np.ndarray, band: Rect, row: str, lines, visio
             after = game.refresh()
             stuck = not _moved(screen, after, band)
             screen = after
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        if swipes:
+        stop = getattr(game, "stop_event", None)
+        if swipes and not aborted and not (stop is not None and stop.is_set()):
             before = game.screen if game.screen is not None else game.refresh()
             for _ in range(swipes):  # (back to its start)
                 _swipe(game, band, _cards_in(before, band, size_hint), towards_end=False)
@@ -789,7 +805,12 @@ def _hero_columns(screen: np.ndarray, troop: Rect) -> list[Rect]:
     among them)."""
     y = int(troop.y + HERO_ROW * troop.h)
     right = max(int(troop.x - CARDS_LEFT * troop.h), 0)
-    hsv = cv2.cvtColor(screen[y:y + int(HERO_ROWS * troop.h), :right], cv2.COLOR_BGR2HSV)
+    if y < 0 or y >= screen.shape[0] or troop.h <= 0 or right <= 0:
+        return []
+    strip = screen[y:max(y + int(HERO_ROWS * troop.h), 0), :right]
+    if strip.size == 0:
+        return []
+    hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
     purple = ((hsv[..., 0] >= HERO_HUE[0]) & (hsv[..., 0] <= HERO_HUE[1]) & (hsv[..., 1] >= HERO_SATURATION)
               & (hsv[..., 2] >= HERO_VALUE)).any(axis=0)  # (purple in any of the rows; the gaps between columns in none)
     runs: list[list[int]] = []
@@ -805,9 +826,11 @@ def _hero_columns(screen: np.ndarray, troop: Rect) -> list[Rect]:
 
 def _purple_at(screen: np.ndarray, column: Rect, y: int) -> bool:
     """Whether the hero column's purple shows across ``column`` at pixel row ``y``."""
-    if not 0 <= y < screen.shape[0]:
+    x0 = max(column.x, 0)
+    x1 = min(max(column.x + column.w, 0), screen.shape[1])
+    if not 0 <= y < screen.shape[0] or x1 <= x0:
         return False
-    hsv = cv2.cvtColor(screen[y:y + 1, column.x:column.x + column.w], cv2.COLOR_BGR2HSV)[0]
+    hsv = cv2.cvtColor(screen[y:y + 1, x0:x1], cv2.COLOR_BGR2HSV)[0]
     purple = ((hsv[:, 0] >= HERO_HUE[0]) & (hsv[:, 0] <= HERO_HUE[1]) & (hsv[:, 1] >= HERO_SATURATION)
               & (hsv[:, 2] >= HERO_VALUE))
     return bool(purple.any())
@@ -820,7 +843,10 @@ def _window_hero(screen: np.ndarray, column: Rect, troop: Rect, pictures) -> int
     its hero has no picture."""
     above, high, wide = HERO_WINDOW
     y0 = max(int(troop.y + above * troop.h), 0)
-    return _best(screen[y0:y0 + int(high * troop.h), column.x:column.x + wide * column.w], pictures, ("hero",))
+    y1 = max(y0 + int(high * troop.h), 0)
+    x0 = max(column.x, 0)
+    x1 = max(column.x + wide * column.w, 0)
+    return _best(screen[y0:y1, x0:x1], pictures, ("hero",))
 
 
 def _close_select_hero(game: Game, spot: tuple[int, int], shows, known_open: bool | None = None) -> None:
@@ -840,6 +866,9 @@ def _hero(game: Game, column: Rect, troop: Rect, pictures) -> int | None:
     """The hero in ``column``: its Select Hero window opened (a tap on its
     portrait), the hero's card at the window's top read, the window closed
     again (the same tap, once the window is seen open)."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     spot = (column.x + column.w // 2, int(troop.y + HERO_TAP * troop.h))
     screen = game.screen if game.screen is not None else game.refresh()
     if not _purple_at(screen, column, spot[1]):
@@ -847,14 +876,20 @@ def _hero(game: Game, column: Rect, troop: Rect, pictures) -> int | None:
     game.tap(*spot)
     game.screen = None
     known_open: bool | None = None
+    aborted = False
     try:
         game.wait(HERO_WAIT)
         hero = _window_hero(game.refresh(), column, troop, pictures)
         known_open = hero is not None
         return hero
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        _close_select_hero(game, spot, lambda screen: _window_hero(screen, column, troop, pictures) is not None,
-                           known_open=known_open)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            _close_select_hero(game, spot, lambda screen: _window_hero(screen, column, troop, pictures) is not None,
+                               known_open=known_open)
 
 
 # ---------------------------------------------------------------------------

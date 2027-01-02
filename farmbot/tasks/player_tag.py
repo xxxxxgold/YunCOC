@@ -40,8 +40,12 @@ def can_read(game: Game) -> bool:
 def read(game: Game) -> str:
     """The tag of the account playing, as read (:func:`identity.tag_read`),
     or "". Leaves the village as it found it, with the windows closed."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
+
     if not can_read(game):
         return ""
+    aborted = False
     try:
         tab = None
         for _ in range(2):  # (a popup may take the first tap)
@@ -60,14 +64,19 @@ def read(game: Game) -> str:
         screen = game.refresh()
         arrows = game.find(T.SWITCH_ACCOUNT)
         return in_picture(screen, arrows.x, arrows.y) if arrows is not None else ""
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        close_all_windows(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_all_windows(game)
 
 
 def in_picture(screen: np.ndarray, x: int, y: int) -> str:
     """The tag on the Settings page ``screen``, its round arrows' middle at ``x``, ``y``."""
     dx, dy, w, h = TAG_AREA
-    area = screen[max(y + dy, 0):y + dy + h, max(x + dx, 0):x + dx + w]
+    area = screen[max(y + dy, 0):max(y + dy + h, 0), max(x + dx, 0):max(x + dx + w, 0)]
     if not area.size:
         return ""
     light = cv2.normalize(cv2.cvtColor(area, cv2.COLOR_BGR2GRAY), None, 0, 255, cv2.NORM_MINMAX)

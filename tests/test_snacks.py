@@ -232,3 +232,16 @@ def test_snacks_are_used_unless_switched_off(tmp_path):
     path = tmp_path / "farmbot.toml"
     path.write_text("[bot]\nuse_snacks = false\n")
     assert load_config(path).bot.use_snacks is False  # (an account that has it off keeps it off)
+
+
+def test_snacks_empty_band_does_not_crash():
+    import numpy as np
+    from types import SimpleNamespace
+
+    g = SimpleNamespace(screen=np.zeros((920, 1177, 3), dtype=np.uint8), size=(1177, 920))
+    box = SimpleNamespace(x=100, y=5, w=40, h=40)
+    band = snacks._band(g, box)
+    assert band.h == 0
+    strip = snacks._strip(g, band)
+    assert strip.size == 0
+    assert snacks._moved(g, band, strip) == 0.0

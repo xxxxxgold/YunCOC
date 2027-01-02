@@ -443,3 +443,43 @@ def test_war_step_reuses_current_screen_for_before_snapshot(monkeypatch, tmp_pat
     assert war.step(game, (900, 500)) is True
     assert taps == [(900, 500)]
     assert captures == 2  # initial refresh + 1 after tap; no redundant refresh before tap
+
+
+def test_war_widescreen_panel_shift_and_short_screen_guards(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    from farmbot.tasks import war
+
+    # 16:9 screen (1636x920) shifts centered war panel by dx = (1636 - 1177) // 2 = 229.
+    assert war._dx(1636) == 229
+    wide = np.zeros((920, 1636, 3), np.uint8)
+    for x, y in war.STARS[:2]:
+        wide[y - 7:y + 7, x + 229 - 7:x + 229 + 7] = 220
+    assert war.stars(wide) == 2
+
+    # Short screen (height 767 from ui_scale=1.2) does not produce NaN or crash.
+    short = np.zeros((767, 1177, 3), np.uint8)
+    assert war.stars(short) == 0
+    g_short = SimpleNamespace(screen=short, size=(1177, 767), has=lambda n: True,
+                              vision=SimpleNamespace(library=SimpleNamespace(get=lambda n: [])))
+    assert war.greyed_out(g_short) is False
+    assert war.attacks_waiting(g_short, SimpleNamespace(x=10, y=50)) is False
+
+    # step() shifts PREVIOUS/NEXT on 16:9 while preserving custom coordinates.
+    taps = []
+    frames = [np.zeros((920, 1636, 3), np.uint8)]
+    changed = frames[0].copy()
+    changed[war.TITLE.y:war.TITLE.y + war.TITLE.h, war.TITLE.x + 229:war.TITLE.x + 229 + war.TITLE.w] = 180
+    frames.append(changed)
+    idx = [0]
+
+    def _refresh():
+        idx[0] = min(idx[0] + 1, len(frames) - 1)
+        g_wide.screen = frames[idx[0]]
+        return g_wide.screen
+
+    g_wide = SimpleNamespace(screen=frames[0], size=(1636, 920), tap=lambda x, y: taps.append((x, y)),
+                             wait=lambda *a, **k: None, refresh=_refresh, _current=lambda: g_wide.screen)
+    monkeypatch.setattr(war, "panel_open", lambda g: True)
+    assert war.step(g_wide, war.NEXT) is True
+    assert taps == [(war.NEXT[0] + 229, war.NEXT[1])]

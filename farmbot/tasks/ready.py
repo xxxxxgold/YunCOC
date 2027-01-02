@@ -119,14 +119,22 @@ class Look:
 def look(game: Game) -> Look | None:
     """The army, looked at from the home village and back to it. None if the
     army window didn't open."""
+    from farmbot.device import DeviceError
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import clan
 
     if clan._open_army(game) is None:
         return None
+    aborted = False
     try:
         return read(game)
+    except (Stopped, GameNotInFront, DeviceError):
+        aborted = True
+        raise
     finally:
-        clan._close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            clan._close_army(game)
 
 
 def read(game: Game) -> Look:
