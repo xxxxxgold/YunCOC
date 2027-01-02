@@ -740,6 +740,10 @@ def upgrade_row(game: Game, row: Row, lst: BuildList = HOME) -> str:
         while confirm is None and game.clock() < deadline:
             game.wait(CONFIRM_POLL)
             game.refresh()
+            if lst.builder_base:
+                game.prefetch([(T.UPGRADE_LOCKED, None), (T.CLOSE, None)])
+            else:
+                game.prefetch([(T.UPGRADE_LOCKED, None), (T.UPGRADE_CONFIRM, None), (T.CLOSE, None)])
             if placing(game):
                 return PLACED if place(game) else FAILED
             if game.has(T.UPGRADE_LOCKED) and game.find(T.UPGRADE_LOCKED):

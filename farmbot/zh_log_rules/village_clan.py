@@ -5,6 +5,7 @@ from __future__ import annotations
 EXACT: dict[str, str] = {
     "A Confirm window shows gems; leaving it alone": "确认升级弹窗提示需消耗宝石，已安全跳过",
     "Clan Castle: a request of ours is open (the game won't empty the castle then)": "部落城堡：存在未完成的自家要兵请求（此时游戏不允许清空城堡）",
+    "Clan Castle is full: not requesting troops": "部落城堡已满，本次不发送要兵请求",
     "Clan Castle: already empty": "部落城堡：当前已是空的",
     "Clan Castle: no Okay under \"Remove troops?\"": "部落城堡：“移除部队？”弹窗未见“确定”按钮",
     "Clan Castle: our open request's bubble isn't in sight in the chat: it's left as it is": "部落城堡：聊天中未看到自家要兵气泡，保持现状",

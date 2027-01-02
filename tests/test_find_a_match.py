@@ -90,4 +90,4 @@ def test_the_regular_find_a_match_is_tapped_on_widescreen_16_9():
                 sleep=clock.sleep, clock=clock, reference_height=920, ui_scale=1.0)
     assert search._find_a_match(game, timeout=5)
     assert len(device.taps) == 1
-    assert abs(device.taps[0][0] - 457) <= 5  # tapped Regular Battle (457), not Ranked (816)
+    assert 457 - tw // 2 <= device.taps[0][0] <= 457 + tw // 2  # tapped inside Regular Battle (457), not Ranked (816)

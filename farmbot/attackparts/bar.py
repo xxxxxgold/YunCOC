@@ -177,9 +177,10 @@ def _placed_on_show(game: Game, cfg: Config) -> list[Card]:
     return sorted(out + hurt, key=lambda c: c.left)
 
 
-def _bar_cards(game: Game, cfg: Config) -> list[Card]:
+def _bar_cards(game: Game, cfg: Config, *, refresh: bool = True) -> list[Card]:
     acfg = cfg.attack
-    cards = armybar.find_cards(game.refresh(), cfg.bar)
+    screen = game.refresh() if refresh else game._current()
+    cards = armybar.find_cards(screen, cfg.bar)
     if not acfg.use_siege and any(c.kind == "siege" for c in cards):
         log.info("Leaving the siege machine out (turn on Use siege machines to deploy it)",
                  extra=diag.links(("Use siege machines", "attack.use_siege")))

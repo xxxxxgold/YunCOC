@@ -35,6 +35,8 @@ from __future__ import annotations
 import logging
 import math
 import random
+import threading
+from collections.abc import MutableMapping, MutableSequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -58,8 +60,78 @@ log = logging.getLogger(__name__)
 WEEKEND_START = (4, 7)  # weekday (Monday 0), hour
 WEEKEND_HOURS = 72
 MAX_RAIDS = 6  # raid attacks a weekend (5, and a bonus one)
+class _ThreadLocalList(MutableSequence):
+    """Per-thread list so concurrent farms never overwrite each other's raid state."""
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    def _data(self) -> list:
+        data = getattr(self._local, "data", None)
+        if data is None:
+            data = []
+            self._local.data = data
+        return data
+
+    def __getitem__(self, index):
+        return self._data()[index]
+
+    def __setitem__(self, index, value) -> None:
+        self._data()[index] = value
+
+    def __delitem__(self, index) -> None:
+        del self._data()[index]
+
+    def __len__(self) -> int:
+        return len(self._data())
+
+    def insert(self, index: int, value) -> None:
+        self._data().insert(index, value)
+
+    def __eq__(self, other) -> bool:
+        return self._data() == (other._data() if isinstance(other, _ThreadLocalList) else other)
+
+    def __repr__(self) -> str:
+        return repr(self._data())
+
+
+class _ThreadLocalDict(MutableMapping):
+    """Per-thread dict so concurrent farms never share learned card-count signatures."""
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    def _data(self) -> dict:
+        data = getattr(self._local, "data", None)
+        if data is None:
+            data = {}
+            self._local.data = data
+        return data
+
+    def __getitem__(self, key):
+        return self._data()[key]
+
+    def __setitem__(self, key, value) -> None:
+        self._data()[key] = value
+
+    def __delitem__(self, key) -> None:
+        del self._data()[key]
+
+    def __iter__(self):
+        return iter(self._data())
+
+    def __len__(self) -> int:
+        return len(self._data())
+
+    def __eq__(self, other) -> bool:
+        return self._data() == (other._data() if isinstance(other, _ThreadLocalDict) else other)
+
+    def __repr__(self) -> str:
+        return repr(self._data())
+
+
 # The last raid_capital's raids: (district, % before, % after), None where unread.
-results: list[tuple[str, int | None, int | None]] = []
+results: MutableSequence[tuple[str, int | None, int | None]] = _ThreadLocalList()
 # What kept the last raid_capital from raiding, when it's for the player to know ("" for nothing).
 problem = ""
 ARMY_NOT_FULL = ("The capital army isn't full, so the game won't raid with it. Fill it in the game: "
@@ -367,6 +439,7 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
     (which army did what on which district), for picking the army."""
     global problem
     problem = ""
+    game.capital_problem = ""
     results.clear()
     if not ready(game):
         return 0
@@ -383,6 +456,7 @@ def raid_capital(game: Game, cfg: CapitalConfig, history: Path | None = None) ->
         if not _open_raid_map(game):
             log.warning("Clan Capital: the raid map didn't open")
             problem = MAP_NOT_OPEN
+            game.capital_problem = MAP_NOT_OPEN
             return 0
         while done < MAX_RAIDS and _raid_once(game, cfg, history):
             done += 1
@@ -595,6 +669,7 @@ def _raid_once(game: Game, cfg, history: Path | None = None) -> bool:
                     "fill it in the game (Edit army)")
         global problem
         problem = ARMY_NOT_FULL
+        game.capital_problem = ARMY_NOT_FULL
         game.click(T.CLOSE)
         return False
     game.tap_match(go)
@@ -830,7 +905,7 @@ def buildings(screen: np.ndarray) -> np.ndarray:
     return cv2.morphologyEx(found, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(np.float32)
 
 
-_scenery: list[tuple[int, int]] = []  # what looked like bars before this battle's drop
+_scenery: MutableSequence[tuple[int, int]] = _ThreadLocalList()  # what looked like bars before this battle's drop
 
 
 def note_scenery(screen: np.ndarray) -> None:
@@ -1243,7 +1318,7 @@ def _corner(screen: np.ndarray, x: int) -> np.ndarray:
 # What a card's count corner looked like at each count, learned on a drop made
 # one tap at a time: the raids after it (the same army, the same card) drop
 # all but the last unit in quick taps. Kept by the card's place in the bar.
-_counts: dict[int, list[tuple[np.ndarray, int]]] = {}
+_counts: MutableMapping[int, list[tuple[np.ndarray, int]]] = _ThreadLocalDict()
 
 
 def _units_left(card: int, corner: np.ndarray) -> int:

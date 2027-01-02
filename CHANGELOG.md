@@ -10,9 +10,10 @@
 - **夜世界与主世界全链路视觉与计算提速**：
   - `zoom_out(quick=True)` 识别 `>=1%` 的比例缩小（`QUICK_ZOOM_RATIO = 0.99`），避免第二阶段轻度缩放画面重复双轮捏合；主世界满库且无工坊活动建筑时跳过 5 秒冗余缩放；收敛夜世界 `builder/speed_1x`、建造列表 `list_shown()` 顶部条、部落聊天 `buttons/donate` 与搜鱼 `buttons/next` 检索区域，在 `clear_popups()` 补齐 `buttons/new_content` 并行预取，并消除 `search.storage_max()` 每次读取多余的 2 次截屏（夜世界单轮视觉耗时由 `9.8s` 降至 `3.6s`）。
   - `armybar.is_spent()` 与 `armybar.find_cards()` 改为局部裁剪后再转 HSV（实测分别提速约 `64×` 与 `18×`）；`result.stars()` 取消全帧 HSV 转换；`deployzone.detect()`、`deploy_edges` 与 `DeployPoints.redraw()` 复用单次 `hsv`/`open_ground`/Sobel `texture()` 避免跨边重复计算。
-  - 消除进攻前读兵栏（`_cards_like()`、`warden_card()`）及部落战翻页（`war.step()`）的冗余截屏，并收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
+  - 消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **部落援兵状态识别与多农场并发安全**：修复部落城堡已满且要兵按钮置灰时 `clan.request_troops()` 仍额外刷屏并误报“按钮空闲但未发出”的问题（现直接识别满仓并记录中文日志）；将 `capital.py`（`results`/`_scenery`/`_counts`/`capital_problem`）与 `clangamesparts/board.py`（`_scroll`）的共享可变全局状态改为线程隔离，避免多农场并发串扰。
 - **战斗状态机与宽屏适配**：修复 `attack.cast_due()` 原地改写 `spell.card` 导致滚动出兵栏上同卡后续法术坐标与页码失步的问题；`opening.into_battle()` 确认进攻框改为围绕标题横向居中，且 `search.regular_match_right()` 与 `ranked.ranked_button()` 按屏幕宽度自适应分界线，修复 16:9 宽屏下裁切 `Attack!` 与普通 `Find a Match` 按钮的缺陷，并补齐 `attack.py`、`opening.py`、`search.py` 的可选模板缺失保护与重连回村直通逻辑。
 - **建造列表与多模块模板健壮性**：修复 `town_hall_row()` 遇到列表意外关闭时返回 `None` 导致解包崩溃及 `find_row()` 未捕获 `ListClosed` 的缺陷；为 `war.py`、`clangamesparts/board.py` 与 `clan.py` 补齐缺失模板/字库保护及聊天气泡切片边界防护；修复部落都城 `CAPITAL_BATTLE_HEAL` 兜底识别未激活治疗次数的逻辑问题。
 - **AI 录制器线程安全与日志汉化**：为 `TraceRecorder.close()` 与统计计数加锁防多实例并发误关调试日志，初始化失败自动回收文件句柄，修正超限丢帧漏计及悬空帧路径，并在黑匣子快照落盘核心文件后立即唤醒界面避免 8 秒误报超时；修复 `zh_log.py` 单数/空 `%s` 模板及 `then the rest` 逗号格式漏译。

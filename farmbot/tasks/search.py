@@ -623,6 +623,7 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
         next_reg = _next_region(game)
         if game.find(T.NEXT, region=next_reg):
             return True
+        game.prefetch([(T.ARMY_ATTACK, None), (T.NEW_CONTENT, None), (T.RETURN_HOME, None)])
         if _unable_to_attack(game):
             raise _blocked(game, "its words")
         if game.clock() - tapped >= ARMY_RETAP and game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK):

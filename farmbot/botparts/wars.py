@@ -51,6 +51,8 @@ class WarsMixin:
         self._centred()
         self.status("Raiding the Clan Capital")
         self._capital_after = now + timedelta(hours=1)
+        if hasattr(self.game, "capital_problem"):
+            delattr(self.game, "capital_problem")
         try:
             raids = capital.raid_capital(self.game, self.config.capital, self._raids_path())
         except capital.NotAllowed:
@@ -65,8 +67,9 @@ class WarsMixin:
             log.info("Clan Capital: %d raid(s) made", raids)
             self.notifier.send(f"Clan Capital · {raids} raid{'s' if raids > 1 else ''}", raid_report(capital.results),
                                event="on_raids")
-        if capital.problem:
-            self._raid_problem(capital.problem, now)
+        cap_problem = getattr(self.game, "capital_problem", capital.problem)
+        if cap_problem:
+            self._raid_problem(cap_problem, now)
         # Back home the village is shown at its default zoom.
         self.game.zoom_out()
 

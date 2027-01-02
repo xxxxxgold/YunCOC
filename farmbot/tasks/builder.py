@@ -150,15 +150,19 @@ def _marked_boat(game: Game) -> tuple[int, int] | None:
 
 def go_to_builder_base(game: Game) -> bool:
     """Sail from the home village to the builder base. True once there."""
+    mem = memory(game)
+    already = mem.already_zoomed
+    mem.already_zoomed = False
     if in_builder_base(game):
         return True
-    memory(game).on_second = False  # the boat lands on the first base
-    game.zoom_out()
+    mem.on_second = False  # the boat lands on the first base
+    if not already:
+        game.zoom_out()
     boat = _home_boat(game)
     if boat is None:
         raise BuilderError("boat to the builder base not visible; is the home village showing?")
     game.tap(*boat)
-    if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT):
+    if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT, region=game.region(BATTLE_AREA)):
         raise BuilderError("builder base didn't load")
     log.info("Sailed to the builder base")
     return True
@@ -316,7 +320,11 @@ def collect_resources(game: Game, tries: int = 4, second_base: bool = True,
     be emptied) by tapping their bubbles (never the elixir cart's tag), on
     the first base and then, with ``second_base``, the second one, after
     which (with ``restore``) the view is put back. Returns what was collected."""
-    game.zoom_out()
+    mem = memory(game)
+    already = mem.already_zoomed
+    mem.already_zoomed = False
+    if not already:
+        game.zoom_out()
     view = game.refresh().copy()
     collected = _collect_in_view(game, tries, kinds, view)
     mem = memory(game)
@@ -367,6 +375,7 @@ class Memory:
     second_rest_until: float = 0.0  # game clock: the second base had nothing to collect, not visited till then
     second_rest_kinds: set[str] = field(default_factory=set)  # ...of these (more wanted than looked for: it's visited)
     on_second: bool = False  # the view was left on the second base (a battle, or the boat, brings it back)
+    already_zoomed: bool = False  # the previous step just zoomed out without moving the camera
 
     def remember_cart(self, screen: np.ndarray, point: tuple[int, int]) -> None:
         """Keeps where the cart was seen, and the screen it was seen on."""
@@ -505,6 +514,7 @@ def collect_elixir_cart(game: Game, full_only: bool = False) -> bool:
     screen = game.screen if game.screen is not None else game.refresh()
     spots = _cart_spots(game, screen, full_only)
     if not spots:
+        memory(game).already_zoomed = True
         if not full_only:
             # (The score, for a bug report: a cart that's there but not known scores a little under 0.75.)
             log.info("Elixir cart: nothing to collect (its drop scores %.2f by the dock)",

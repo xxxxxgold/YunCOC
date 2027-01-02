@@ -723,3 +723,34 @@ def test_greyed_out_request_button_is_not_tapped(make_game):
     screen[858:900, 414:486] = (80, 190, 90)
     game.refresh()
     assert clan._request_grey(game, btn) is False
+    assert clan._request_free(game) is True
+
+
+def test_request_troops_skips_grey_request_and_reuses_open_chat_frame(make_game, caplog):
+    from farmbot.vision import Match
+
+    screen = np.full((920, 1177, 3), 155, np.uint8)
+    captures = 0
+
+    def shot(_d):
+        nonlocal captures
+        captures += 1
+        return screen.copy()
+
+    game, device = make_game(shot)
+    close_btn = Match(T.CLOSE_CHAT, 500, 450, 0.95, 40, 40)
+    req_btn = Match(T.REQUEST, 450, 879, 0.91, 72, 42)
+    game.has = lambda name: True
+    game.find = lambda name, threshold=None, region=None: (
+        close_btn if name == T.CLOSE_CHAT else req_btn if name == T.REQUEST else None
+    )
+    assert clan.in_clan(game, close=False) is True
+    assert captures == 1
+    with caplog.at_level("INFO"):
+        sent, wait = clan.request_troops(game, ClanConfig(request_troops=True), close=False)
+    assert (sent, wait) == (False, None)
+    assert captures == 1  # reused open-chat frame, no redundant refresh in _open_chat or _request_free
+    assert device.taps == []
+    assert "Clan Castle is full: not requesting troops" in caplog.text
+    assert "though its button is free" not in caplog.text
+    assert clan._request_free(game) is False

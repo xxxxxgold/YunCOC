@@ -874,3 +874,35 @@ def test_heal_fallback_activates_when_bar_template_found_without_army_count(monk
     capital._heal(game, army, 0.7, 0.0)
     assert seen_card == [310]
 
+
+def test_capital_and_clan_games_state_isolated_across_threads():
+    import threading
+    from farmbot.clangamesparts import board
+
+    barrier = threading.Barrier(2)
+    seen = {}
+
+    def worker(tag: str, page: int, card_x: int):
+        capital.results.clear()
+        capital.results.append((tag, 10, 50))
+        capital._scenery[:] = [(card_x, 100)]
+        capital._counts.clear()
+        capital._counts[card_x] = [(np.zeros((4, 4, 3), np.uint8), page)]
+        board._scroll.update(page=page, swipe=(card_x, 1, 2))
+        barrier.wait(timeout=5)
+        seen[tag] = (
+            list(capital.results),
+            list(capital._scenery),
+            list(capital._counts.keys()),
+            dict(board._scroll),
+        )
+
+    t1 = threading.Thread(target=worker, args=("farm1", 0, 111))
+    t2 = threading.Thread(target=worker, args=("farm2", 1, 222))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert seen["farm1"] == ([("farm1", 10, 50)], [(111, 100)], [111], {"page": 0, "swipe": (111, 1, 2)})
+    assert seen["farm2"] == ([("farm2", 10, 50)], [(222, 100)], [222], {"page": 1, "swipe": (222, 1, 2)})
+

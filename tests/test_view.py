@@ -272,3 +272,21 @@ def test_recentre_waits_for_coast_before_caching_zoomed_view():
     game.deselect = lambda always=False: False
     assert game.recentre(settled) is not None
     assert game.zoom_out() and device.pinches == 0  # settled view cached: next zoom_out skips pinching
+
+
+def test_zoom_out_reuses_initial_refresh_before_first_pinch():
+    class CountingPinchDevice(PinchingDevice):
+        def __init__(self):
+            super().__init__(steps=1)
+            self.before_first_pinch = 0
+
+        def screenshot(self):
+            if self.pinches == 0:
+                self.before_first_pinch += 1
+            return super().screenshot()
+
+    device = CountingPinchDevice()
+    game = make(device)
+    game.deselect = lambda always=False: False
+    assert game.zoom_out()
+    assert device.before_first_pinch == 1  # initial _still_zoomed_out capture reused as first 'before'

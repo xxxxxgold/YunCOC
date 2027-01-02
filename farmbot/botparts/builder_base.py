@@ -52,6 +52,7 @@ class BuilderBaseMixin:
                 return  # (most rounds: no need to read the gems first)
             gems = self.read_resources()
             if builder.boost_clock_tower(self.game):
+                builder.memory(self.game).already_zoomed = False
                 after = self.read_resources()
                 if gems is not None and after is not None and after.dark < gems.dark:
                     log.error("Clock Tower boost: gems went from %d to %d; not boosting again this session",
@@ -91,15 +92,18 @@ class BuilderBaseMixin:
             if where is screens.Screen.HOME:
                 self._centre_due = True  # (the boat: wherever the village was left)
                 self._centred(zoom=True)
+                builder.memory(self.game).already_zoomed = True
             try:
                 builder.go_to_builder_base(self.game)
             except builder.BuilderError as exc:
+                builder.memory(self.game).already_zoomed = False
                 if self.config.bot.mode != "auto" or "not visible" not in str(exc):
                     raise
                 # Auto: the home village is farmed too, so farm it rather than stop.
                 log.warning("No boat to the builder base (%s): farming the home village only", exc)
                 self._no_boat = True
                 return self.cycle()
+            builder.memory(self.game).already_zoomed = False
             self.game.refresh()
         if self.check_account():
             return self.cycle()
@@ -122,6 +126,7 @@ class BuilderBaseMixin:
         # boat home finds its way to the first base).
         # Both on the first base ("Village jobs in a new order": either first).
         builder.back_to_first_base(self.game)
+        builder.memory(self.game).already_zoomed = False
         carted: list[bool] = []
         for job in human.order(self.game.rng, [self._clock_tower, lambda: carted.append(self._elixir_cart())],
                                self.game.uses("chore_order")):
@@ -130,6 +135,7 @@ class BuilderBaseMixin:
         self.checkpoint()
         if bcfg.collect_resources:
             self._bb_collect(bcfg)
+        builder.memory(self.game).already_zoomed = False
         self.checkpoint()
         if bcfg.remove_obstacles and self._obstacles_due("builder"):
             self._bb_obstacles_guarded(bcfg)

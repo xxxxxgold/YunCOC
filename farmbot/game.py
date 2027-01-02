@@ -749,17 +749,20 @@ class Game:
                             "left zoomed in stays so, and troops dropped on it may be refused")
             return done
 
-        if not force and self._still_zoomed_out(self.refresh()):
-            # The view the last zoom-out ended on, unmoved: still all the
-            # way out. Another pinch would only make the map spring back.
-            log.debug("Still zoomed out: no pinch")
-            return True
+        current = None
+        if not force:
+            current = self.refresh()
+            if self._still_zoomed_out(current):
+                # The view the last zoom-out ended on, unmoved: still all the
+                # way out. Another pinch would only make the map spring back.
+                log.debug("Still zoomed out: no pinch")
+                return True
         if force:
             self._zoomed_view = None
-        for _ in range(ZOOM_TRIES):
+        for attempt in range(ZOOM_TRIES):
             # Pinch again while the view keeps changing: a pinch the game misses
             # (it happens on LDPlayer) must not leave a battle zoomed in.
-            before = self.refresh()
+            before = current if (attempt == 0 and current is not None) else self.refresh()
             still = False
             for i in range(ZOOM_PASSES):
                 log.debug("Pinching out")

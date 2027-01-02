@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import MutableMapping
+import threading
+
 import cv2
 import numpy as np
 
@@ -89,9 +92,44 @@ def _clock(game: Game):
     return game.find(T.CG_GOING, threshold=GOING_SURE) if game.has(T.CG_GOING) else None
 
 
+class _ThreadLocalScroll(MutableMapping):
+    """Per-thread scroll state so concurrent farms don't clobber each other's Clan Games board."""
+
+    def __init__(self) -> None:
+        self._local = threading.local()
+
+    def _data(self) -> dict:
+        data = getattr(self._local, "data", None)
+        if data is None:
+            data = {"page": 0, "swipe": None}
+            self._local.data = data
+        return data
+
+    def __getitem__(self, key):
+        return self._data()[key]
+
+    def __setitem__(self, key, value) -> None:
+        self._data()[key] = value
+
+    def __delitem__(self, key) -> None:
+        del self._data()[key]
+
+    def __iter__(self):
+        return iter(self._data())
+
+    def __len__(self) -> int:
+        return len(self._data())
+
+    def __eq__(self, other) -> bool:
+        return self._data() == (other._data() if isinstance(other, _ThreadLocalScroll) else other)
+
+    def __repr__(self) -> str:
+        return repr(self._data())
+
+
 # Where the board is scrolled to, and the swipe that scrolled it (from the
 # medals: they're only found on a board that opened at its top).
-_scroll: dict = {"page": 0, "swipe": None}
+_scroll: MutableMapping = _ThreadLocalScroll()
 
 
 def _show_page(game: Game, page: int) -> None:

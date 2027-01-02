@@ -64,13 +64,17 @@ WAIT_LOOK = 5.0  # s between looks at the button while waiting it out
 
 
 def _open_chat(game: Game) -> bool:
+    if game.screen is not None and getattr(game, "_clan_chat_screen", None) is game.screen:
+        return True  # already verified open on this exact frame (previous clan step kept it open)
     game.refresh()
     if game.find(T.CLOSE_CHAT):
+        game._clan_chat_screen = game.screen
         return True  # already open
     if not game.click(T.OPEN_CHAT) or not game.wait_for(T.CLOSE_CHAT, timeout=CHAT_TIMEOUT):
         return False
     game.wait(CHAT_SLIDE)
     game.refresh()
+    game._clan_chat_screen = game.screen
     return True
 
 
@@ -80,10 +84,12 @@ def close_chat(game: Game) -> None:
 
 
 def _close_chat(game: Game) -> None:
+    game._clan_chat_screen = None
     if not game.has(T.CLOSE_CHAT):
         return
     game.refresh()
     if game.click(T.CLOSE_CHAT):
+        game.screen = None
         game.wait(CHAT_SLIDE)
 
 
@@ -155,6 +161,12 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
         log.info("Not in a clan: can't request troops")
         _close_chat(game)
         return False, None
+    request_btn = game.find(T.REQUEST, region=game.region(REQUEST_AREA))
+    if request_btn is not None and _request_grey(game, request_btn):
+        log.info("Clan Castle is full: not requesting troops")
+        if close:
+            _close_chat(game)
+        return False, None
     sent = _send_request(game)
     wait = None if sent else request_cooldown(game)
     if not sent and wait is not None and wait <= WAIT_OUT:
@@ -190,7 +202,8 @@ def request_troops(game: Game, cfg: ClanConfig, close: bool = True) -> tuple[boo
 
 def _request_free(game: Game) -> bool:
     game.refresh()
-    return game.find(T.REQUEST, region=game.region(REQUEST_AREA)) is not None
+    button = game.find(T.REQUEST, region=game.region(REQUEST_AREA))
+    return button is not None and not _request_grey(game, button)
 
 
 # Emptying the Clan Castle: Battle → Edit Army → the bin on the castle's row
@@ -377,6 +390,7 @@ def _send_request(game: Game) -> bool:
     button = game.find(T.REQUEST, region=game.region(REQUEST_AREA))
     if button is None or _request_grey(game, button):
         return False
+    game._clan_chat_screen = None
     game.tap_match(button)
     if game.click_when_visible(T.REQUEST_SEND, timeout=SEND_TIMEOUT):
         log.info("Requested Clan Castle troops")
@@ -529,7 +543,7 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
     top = back = False  # at the oldest message; at the newest again, after looking further up
     handled: list[np.ndarray] = []  # the bubbles of requests done with, as they look now
     while opened < MAX_OPENS:
-        if not _chat_shown(game):
+        if (opened or pages or back) and not _chat_shown(game):
             break
         chat = game.screen  # the requests' bubbles, before a window covers them
         chat_area = game.region(CHAT_PANEL)
