@@ -97,8 +97,10 @@ def speed_up(game: Game, cfg: Config) -> bool:
 
 def _speed_green(game: Game, button: Match) -> bool:
     """The speed button found is green: it can be tapped (grey: just pressed)."""
-    box = game.screen[max(button.y - button.h // 2, 0):button.y + button.h // 2,
-                      max(button.x - button.w // 2, 0):button.x + button.w // 2]
+    if game.screen is None:
+        return False
+    box = game.screen[max(button.y - button.h // 2, 0):max(button.y + button.h // 2, 0),
+                      max(button.x - button.w // 2, 0):max(button.x + button.w // 2, 0)]
     hsv = cv2.cvtColor(box, cv2.COLOR_BGR2HSV) if box.size else None
     return hsv is not None and float(((hsv[:, :, 0] >= 30) & (hsv[:, :, 0] <= 90)
                                       & (hsv[:, :, 1] >= 90)).mean()) >= SPEED_GREEN

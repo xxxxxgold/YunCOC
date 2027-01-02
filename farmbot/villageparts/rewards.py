@@ -45,11 +45,51 @@ REWARD_FRAMES_TOP = REWARD_CARDS[0] - 20  # the frames' top below the banner's c
 REWARD_THUMB_SHARE = 0.12  # of that corner orange for a thumbs-up
 
 
+_UNSET = object()
+
+
+def _frame_light_u8(band: np.ndarray) -> np.ndarray:
+    """uint8 0/255 mask where ``band`` looks like a card's frame (light grey or gold)."""
+    grey = cv2.inRange(band, (REWARD_FRAME_LIGHT + 1,) * 3, (255, 255, 255))
+    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (15, 101, 221), (30, 255, 255))
+    return cv2.bitwise_or(grey, gold)
+
+
 def _frame_light(band: np.ndarray) -> np.ndarray:
     """Where ``band`` looks like a card's frame: light grey, or gold on a special reward."""
-    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-    gold = (hsv[:, :, 0] >= 15) & (hsv[:, :, 0] <= 30) & (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 220)
-    return (band.min(axis=2) > REWARD_FRAME_LIGHT) | gold
+    return _frame_light_u8(band).astype(bool)
+
+
+def _frames_from_light(light_u8: np.ndarray, top: int) -> tuple[int, int] | None:
+    if light_u8.shape[0] < REWARD_FRAME_RUN or light_u8.shape[1] == 0:
+        return None
+    col_sums = cv2.reduce(light_u8, 0, cv2.REDUCE_SUM, dtype=cv2.CV_32S)[0]
+    cand = np.flatnonzero(col_sums >= REWARD_FRAME_RUN * 255)
+    if not cand.size:
+        return None
+    h = light_u8.shape[0]
+    padded = np.zeros(h + 2, dtype=np.int8)
+    starts: list[int] = []
+    bests: list[int] = []
+    for col_idx in cand:
+        padded[1:-1] = (light_u8[:, col_idx] != 0)
+        diffs = np.diff(padded)
+        run_starts = np.flatnonzero(diffs == 1)
+        run_ends = np.flatnonzero(diffs == -1)
+        if not run_starts.size:
+            continue
+        lengths = run_ends - run_starts
+        best_i = int(np.argmax(lengths))
+        best = int(lengths[best_i])
+        if best >= REWARD_FRAME_RUN:
+            starts.append(int(run_starts[best_i]))
+            bests.append(best)
+    if not starts:
+        return None
+    s_arr = np.asarray(starts)
+    b_arr = np.asarray(bests)
+    return top + int(np.median(s_arr)), top + int(np.median(s_arr + b_arr))
 
 
 def reward_frames(screen: np.ndarray, banner_y: int) -> tuple[int, int] | None:
@@ -59,29 +99,29 @@ def reward_frames(screen: np.ndarray, banner_y: int) -> tuple[int, int] | None:
     bottom = min(screen.shape[0], banner_y + REWARD_FRAMES_SEARCH[1])
     if bottom - top < REWARD_FRAME_RUN:
         return None
-    light = _frame_light(screen[top:bottom])
-    run = np.zeros(light.shape[1], int)
-    best, start = np.zeros_like(run), np.zeros_like(run)
-    for y, row in enumerate(light):  # (each column's longest run of light rows)
-        run = np.where(row, run + 1, 0)
-        longer = run > best
-        best, start = np.where(longer, run, best), np.where(longer, y - run + 1, start)
-    cols = np.flatnonzero(best >= REWARD_FRAME_RUN)
-    if not cols.size:
-        return None
-    return top + int(np.median(start[cols])), top + int(np.median(start[cols] + best[cols]))
+    return _frames_from_light(_frame_light_u8(screen[top:bottom]), top)
 
 
-def reward_cards(screen: np.ndarray, banner_x: int, banner_y: int) -> list[tuple[int, int]]:
-    """Centres of the reward cards (left to right) under the banner."""
-    frames = reward_frames(screen, banner_y)
+def reward_cards_with_frames(
+    screen: np.ndarray, banner_x: int, banner_y: int,
+) -> tuple[list[tuple[int, int]], tuple[int, int] | None]:
+    """Centres of the reward cards (left to right) and their frame bounds in a single pass."""
+    search_top = max(0, banner_y + REWARD_FRAMES_SEARCH[0])
+    search_bottom = min(screen.shape[0], banner_y + REWARD_FRAMES_SEARCH[1])
+    light_u8 = _frame_light_u8(screen[search_top:search_bottom]) if search_bottom - search_top >= REWARD_FRAME_RUN else None
+    frames = _frames_from_light(light_u8, search_top) if light_u8 is not None else None
     if frames is None:
         top, bottom = banner_y + REWARD_CARDS[0], min(banner_y + REWARD_CARDS[1], screen.shape[0])
     else:  # (a few px in from the frames' ends: their corners are round)
         top, bottom = frames[0] + 15, frames[1] - 15
     if bottom - top < 50:
-        return []
-    light = _frame_light(screen[top:bottom]).mean(axis=0) >= REWARD_FRAME_SHARE
+        return [], frames
+    if light_u8 is not None and top >= search_top and bottom <= search_bottom:
+        sub_u8 = light_u8[top - search_top:bottom - search_top]
+    else:
+        sub_u8 = _frame_light_u8(screen[top:bottom])
+    col_sums = cv2.reduce(sub_u8, 0, cv2.REDUCE_SUM, dtype=cv2.CV_32S)[0]
+    light = (col_sums / (255.0 * (bottom - top))) >= REWARD_FRAME_SHARE
     edges = []
     xs = np.flatnonzero(light)
     for run in np.split(xs, np.flatnonzero(np.diff(xs) > 1) + 1) if xs.size else []:
@@ -95,13 +135,20 @@ def reward_cards(screen: np.ndarray, banner_x: int, banner_y: int) -> list[tuple
             i += 2
         else:
             i += 1
-    return cards
+    return cards, frames
 
 
-def recommended_card(screen: np.ndarray, cards: list[tuple[int, int]], banner_y: int) -> int | None:
+def reward_cards(screen: np.ndarray, banner_x: int, banner_y: int) -> list[tuple[int, int]]:
+    """Centres of the reward cards (left to right) under the banner."""
+    return reward_cards_with_frames(screen, banner_x, banner_y)[0]
+
+
+def recommended_card(screen: np.ndarray, cards: list[tuple[int, int]], banner_y: int,
+                     frames: tuple[int, int] | None | object = _UNSET) -> int | None:
     """Which card the game marks with its thumbs-up (the rightmost if several do), or None if none does.
     A card greyed out "Full!" isn't among ``cards``, so the one taken is never full."""
-    frames = reward_frames(screen, banner_y)
+    if frames is _UNSET:
+        frames = reward_frames(screen, banner_y)
     top = frames[0] if frames is not None else banner_y + REWARD_FRAMES_TOP
     marked = []
     for i, (x, _) in enumerate(cards):

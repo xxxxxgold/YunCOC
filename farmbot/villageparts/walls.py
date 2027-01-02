@@ -137,9 +137,10 @@ def first_wall(game: Game) -> Match | None:
     for _ in range(MAX_SORTED_SCROLLS):
         if walls and walls[0].y + round(ROW_BELOW * walls[0].h) < bottom:
             return walls[0]
-        before = game.screen
+        before = game.screen.copy() if game.screen is not None else None
         # Short swipes, slow enough not to glide: a single wall row can't be skipped.
-        game.swipe(x, y, x, y - (LIST_STEP if walls else LIST_PAGE), duration_ms=SLOW_SWIPE_MS)
+        distance = min(LIST_STEP if walls else LIST_PAGE, max(1, y - LIST_TOP))
+        game.swipe(x, y, x, y - distance, duration_ms=SLOW_SWIPE_MS)
         walls = _walls_in_view(game)
         if list_still(before, game.screen):
             return walls[0] if walls else None  # the list's end
@@ -158,10 +159,12 @@ def wall_price(game: Game, entry: Match) -> int | None:
     r = _price_rect(entry)
     price = game.read_number(r, T.LOOT_FONT)
     if price is None and game.screen is not None:
-        whitened = game.screen.copy()
-        box = whitened[max(r.y, 0):r.y + r.h, max(r.x, 0):r.x + r.w]
-        box[_red_digits(box)] = 255
-        price = game.vision.read_number(whitened, r, T.LOOT_FONT)
+        y0, y1 = max(r.y, 0), max(r.y + r.h, 0)
+        x0, x1 = max(r.x, 0), max(r.x + r.w, 0)
+        box = game.screen[y0:y1, x0:x1].copy()
+        if box.size:
+            box[_red_digits(box)] = 255
+            price = game.vision.read_number(box, Rect(0, 0, box.shape[1], box.shape[0]), T.LOOT_FONT)
     return price
 
 
@@ -177,8 +180,10 @@ RED_PRICE_SHARE = 0.05  # of the price's box in red digits: more than there is t
 def price_is_red(game: Game, entry: Match) -> bool:
     """True if the row's price shows in the game's red: there isn't enough
     to pay it (the digits are white when there is)."""
+    if game.screen is None:
+        return False
     r = _price_rect(entry)
-    box = game.screen[max(r.y, 0):r.y + r.h, max(r.x, 0):r.x + r.w].astype(np.int16)
+    box = game.screen[max(r.y, 0):max(r.y + r.h, 0), max(r.x, 0):max(r.x + r.w, 0)].astype(np.int16)
     if box.size == 0:
         return False
     b, g, red = box[..., 0], box[..., 1], box[..., 2]
@@ -233,6 +238,8 @@ def _wait_for_any(game: Game, names: str | tuple[str, ...], timeout: float):
     if isinstance(names, str):
         return game.wait_for(names, timeout=timeout)
     names = [n for n in names if game.has(n)]
+    if not names:
+        return None
     deadline = game.clock() + timeout
     while True:
         game.refresh()

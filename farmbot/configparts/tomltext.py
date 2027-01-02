@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import threading
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -28,7 +30,7 @@ def _toml_value(value: Any) -> str:
 
 
 def _toml_key(key: str) -> str:
-    return key if key and all(c.isalnum() or c in "_-" for c in key) else _toml_value(key)
+    return key if key and all(c.isascii() and (c.isalnum() or c in "_-") for c in key) else _toml_value(key)
 
 
 BACKUPS = "backups"  # beside the settings file
@@ -45,14 +47,20 @@ def backup_settings(path: Path, today: date | None = None, keep: int = BACKUP_DA
     copy = folder / f"{path.stem}.{day}{path.suffix}"
     if copy.exists():
         return None
+    tmp = folder / f".{copy.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         folder.mkdir(exist_ok=True)
-        copy.write_bytes(path.read_bytes())
+        tmp.write_bytes(path.read_bytes())
+        os.replace(tmp, copy)
         dated = re.compile(rf"{re.escape(path.stem)}\.\d{{4}}-\d{{2}}-\d{{2}}{re.escape(path.suffix)}$")
         old = sorted(p for p in folder.iterdir() if dated.match(p.name))
         for stale in old[:max(0, len(old) - keep)]:
             stale.unlink()
     except OSError as exc:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
         log.warning("Settings not backed up to %s: %s", folder, exc)
         return None
     return copy
@@ -70,13 +78,17 @@ def _leaves(data: dict[str, Any], prefix: tuple[str, ...] = ()) -> dict[tuple[st
 
 def _table_of(line: str) -> tuple[str, ...] | None:
     stripped = line.strip()
-    if not (stripped.startswith("[") and stripped.endswith("]")) or stripped.startswith("[["):
+    if not stripped.startswith("[") or stripped.startswith("[["):
         return None
-    path, node = [], tomllib.loads(stripped)
+    try:
+        node = tomllib.loads(stripped)
+    except tomllib.TOMLDecodeError:
+        return None
+    path = []
     while isinstance(node, dict) and len(node) == 1:
         key, node = next(iter(node.items()))
         path.append(key)
-    return tuple(path)
+    return tuple(path) if isinstance(node, dict) and not node and path else None
 
 
 def _key_of(line: str) -> str | None:
@@ -99,11 +111,13 @@ def _set_line(lines: list[str], table: tuple[str, ...], key: str, value: Any) ->
             if header == table:
                 start = last = i
             continue
-        if current == table and _key_of(line) is not None:
-            last = i
-            if _key_of(line) == key:
-                lines[i] = entry
-                return
+        if current == table:
+            line_key = _key_of(line)
+            if line_key is not None:
+                last = i
+                if line_key == key:
+                    lines[i] = entry
+                    return
     if start is None:
         lines.extend(["", "[" + ".".join(_toml_key(k) for k in table) + "]", entry])
     else:

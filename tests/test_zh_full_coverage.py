@@ -127,6 +127,33 @@ def test_all_gui_visible_logs_translated():
             "12:00:00  Leaving the Builder Base alone for 2 hours: it failed 2 rounds in a row (err)")[0] == (
             "12:00:00  已暂停挂机 夜世界（持续 2 小时）：连续失败 2 轮（err）")
         assert zh_log.translate_log("12:00:00  Trying the Builder Base again")[0] == "12:00:00  正在重试：夜世界"
+
+        # Cycle 45 regression checks: %r challenge quotes, -es plurals, multi-resource walls, %s%s, coords, empty )%s.
+        assert "Star Collector" not in zh_terms.zh_challenge("'Star Collector'")
+        assert zh_terms.zh_entity("2 Witches") == "2 女巫"
+        up_bb = zh_log.translate_log("12:00:00  Upgraded 5 builder base walls with gold (5,000,000)")[0]
+        assert "夜世界城墙" in up_bb and "金币" in up_bb and "5,000,000" in up_bb
+        spare_w = zh_log.translate_log("12:00:00  Walls: 500,000 gold and 300,000 elixir spare, a wall costs 1,000,000")[0]
+        assert "金币 500,000" in spare_w and "圣水 300,000" in spare_w and "elixir" not in spare_w
+        cg_done = zh_log.translate_log("12:00:00  Clan Games: 'Star Collector' done after 2 battle(s), 4.5 min")[0]
+        assert "Star Collector" not in cg_done and "2 场战斗" in cg_done
+        cap_drop = zh_log.translate_log("12:00:00  Clan Capital: miner army; dropping the troops at (100, 200)")[0]
+        assert "正在 (100, 200) 投放部队" in cap_drop
+        war_army = zh_log.translate_log("12:00:00  War: the army: 10 Dragon, 8 Balloon")[0]
+        assert "飞龙" in war_army and "气球兵" in war_army
+        funnel = zh_log.translate_log("12:00:00  Funnel: 2 hero(es) at the ends of the way in, (100, 200) and (300, 400)")[0]
+        assert "(100, 200)、(300, 400)" in funnel
+        spell_c = zh_log.translate_log("12:00:00  Lightning Spell on (100, 200)")[0]
+        assert "(100, 200)" in spell_c and "，200)" not in spell_c
+        walk_out = zh_log.translate_log(
+            "12:00:00  Archer Queen walk: she walked out of the Invisibility Spell's circle ((120, 300) from (100, 200))")[0]
+        assert "距 (100, 200) (120, 300)" in walk_out
+        spear = zh_log.translate_log("12:00:00  Archer Queen walk: the Rocket Spear on her (30 s)")[0]
+        assert "火箭长矛" in spear
+        emu_hold = zh_log.translate_log("12:00:00  Switch accounts: this emulator holds 3 account(s)")[0]
+        assert "3 个账号" in emu_hold
+        up_full = zh_log.translate_log("12:00:00  Upgrades: they start once a storage is full (gold)")[0]
+        assert "满时启动" in up_full
     finally:
         i18n.use(i18n.ENGLISH)
 

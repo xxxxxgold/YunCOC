@@ -21,10 +21,14 @@ def _ocr(image: np.ndarray, zoom: float) -> list[str]:
 MOST_NEEDED = 50_000_000  # the most a challenge (or the score) counts to: loot goes into the millions
 
 
+_FRACTION_RE = re.compile(
+    r"(?<!\d)(\d{1,3}(?:[,. ]\d{3})+|\d+(?:[,.]\d+)*)\s*/\s*(\d{1,3}(?:[,. ]\d{3})+|\d+(?:[,.]\d+)*)(?!\d)"
+)
+
+
 def _fraction(lines: list[str]) -> tuple[int, int] | None:
     for line in lines:
-        found = re.search(r"(\d[\d,. ]*)\s*/\s*(\d[\d,. ]*)", line)
-        if found:
+        for found in _FRACTION_RE.finditer(line):
             a, b = (int(re.sub(r"\D", "", g)) for g in found.groups())
             if 0 < b <= MOST_NEEDED and a <= b:
                 return a, b
@@ -41,15 +45,27 @@ def _glyph_fraction(part: np.ndarray, vision) -> tuple[int, int] | None:
     character is in doubt."""
     from farmbot import text
 
-    glyphs = []
+    loaded = []
     for name in FRACTION_FONTS:
         try:
-            glyphs += vision.font(name).glyphs
+            loaded.append(vision.font(name))
         except (FileNotFoundError, ValueError):
             continue
-    if not glyphs:
+    if not loaded:
         return None
-    font = text.Font(glyphs)
+    key = tuple((id(f), len(f.glyphs)) for f in loaded)
+    cache = getattr(vision, "_cg_fraction_font", None)
+    if cache is not None and cache[0] == key:
+        font = cache[1]
+    else:
+        glyphs = [g for f in loaded for g in f.glyphs]
+        if not glyphs:
+            return None
+        font = text.Font(glyphs)
+        try:
+            vision._cg_fraction_font = (key, font)
+        except (AttributeError, TypeError):
+            pass
     said = ""
     for _, mask in text._split_joined(text.pieces(part, Rect(0, 0, part.shape[1], part.shape[0]))):
         char, likeness = font.classify(mask)

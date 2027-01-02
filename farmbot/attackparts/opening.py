@@ -128,6 +128,8 @@ def mend_slid_pinch(game: Game) -> bool:
     log.info("Zooming out isn't working: putting the game in the background and back before deploying")
     try:
         refocus(game.package)
+    except Stopped:
+        raise
     except Exception as exc:  # noqa: BLE001 (the battle goes on as it is)
         log.info("Couldn't put the game in the background and back (%s)", exc)
         return False

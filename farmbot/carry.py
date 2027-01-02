@@ -40,7 +40,7 @@ def registered_folder() -> Path | None:
             location, _ = winreg.QueryValueEx(key, "InstallLocation")
     except OSError:
         return None
-    return Path(location) if location else None
+    return Path(location) if isinstance(location, str) and location.strip() else None
 
 
 def has_data(folder: Path) -> bool:

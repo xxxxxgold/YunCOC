@@ -91,13 +91,18 @@ def _shrink(items: list, space: int, problems: list, kind: str) -> list:
     items = keep
     total = _total(items)
     if total > space:
-        items = [{"id": e["id"], "count": max(1, e["count"] * space // total)} for e in items]
+        items = [{"id": e["id"],
+                  "count": max(1, e["count"] * space // total) if (housing(e["id"]) or 0) > 0 else e["count"]}
+                 for e in items]
     while items and _total(items) > space:
-        big = max(items, key=lambda e: e["count"])
+        sized = [e for e in items if (housing(e["id"]) or 0) > 0]
+        if not sized:
+            break
+        big = max(sized, key=lambda e: e["count"])
         if big["count"] > 1:
             big["count"] -= 1
         else:
-            worst = max(items, key=lambda e: housing(e["id"]) or 0)
+            worst = max(sized, key=lambda e: housing(e["id"]) or 0)
             items.remove(worst)
             problems.append(f"{name_of(worst['id'])} doesn't fit in the space")
     return items

@@ -7,6 +7,9 @@
 ## [未发布]
 
 ### 优化
+- **活动奖励弹窗视觉检测、刷墙价格提亮与部落竞赛数字字库大幅提速**：
+  - `villageparts/rewards.py` 与 `tasks/village.py` 将 `_frame_light()` 改为 OpenCV `cv2.inRange` + `bitwise_or` 掩码，将 `reward_frames()` 改为 `cv2.reduce` 预筛候选列，并在 `reward_cards_with_frames()` 与 `recommended_card()` 间复用单次检测结果，活动奖励弹窗定位由 `194.5ms` 降至 `11.1ms`（提速约 `17.5×`）。
+  - `villageparts/walls.py` 的 `wall_price()` 改为仅拷贝并提亮 `~140×28` 价格框（替代整张 4.5MB 全屏拷贝，单次提亮提速约 `257×`）；`clangamesparts/reading.py` 的 `_glyph_fraction()` 在 `vision` 上缓存合并后的 `text.Font`（省去每次 `~3.1ms` 重复堆叠构建）。
 - **桌面端脱敏拖拽、图像转码、表单联动与搜索索引全面提速**：
   - `guiparts/canvas.py` 在 `RedactEditor` 缓存底图 `_base_pixmap`，鼠标拖拽遮罩框期间直接按预渲染预览矩形重绘并将 `redact.cover()` 延迟至松手或调用 `view()` 时执行（拖拽每帧由 `29.4ms` 降至 `<0.2ms`，提速 `>100×`）。
   - `guiparts/looks.py` 的 `to_pixmap()` 改用延迟导入的 `cv2.cvtColor()` 并去除冗余的 `QImage.copy()` 深拷贝（兼容灰度/4 通道/空图安全返回，截图转码由 `26.17ms` 降至 `5.76ms`，提速 `4.5×`）。
@@ -59,6 +62,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **TOML 非 ASCII 键防损、中文日志乱码/漏译、部落竞赛边缘裁图、刷墙/弹窗判空与端口扫描全面修复**：
+  - `configparts/tomltext.py` 限制裸键必须为 ASCII（修复含中文键名的 `device.picture_scales`/`upgrade.plans` 写盘生成非法 TOML 导致下次启动 `TOMLDecodeError` 崩溃），修复 `_table_of()` 无法识别带行尾注释的节头（如 `[attack] # comment`）导致保存时清空全部用户注释的问题，并将 `backup_settings()` 改为原子临时文件替换防断电残留损坏备份；`configparts/older.py` 修复 `_siege_out_of_main()` 漏迁移 `donate_main` 中旧攻城机器 slug；`carry.py` 校验 Windows 注册表 `InstallLocation` 字符串类型防非字符串键值触发 `TypeError`。
+  - `clangamesparts/board.py` 钳位 `read_tiles()`、`is_builder_card()` 与 `_green()` 的负上界切片防顶部贴边回绕误判；`clangamesparts/reading.py` 改用带数字边界的 `re.finditer` 修复 `_fraction()` 吞并相邻数字及遇首个无效分数即中止的问题；`villageparts/walls.py` 钳位 `first_wall()` 滑动距离至 `LIST_TOP` 并拷贝基准帧、保护 `price_is_red()` 遇 `game.screen is None` 及 `_wait_for_any()` 空模板列表空转；`villageparts/popups.py` 同步放宽 `other_device_reload()` OCR 高度并补齐 `_confirm_is_free()` 判空与 `_await_reload()` 模板检查；`attackparts/opening.py` 放行 `Stopped`；`attackparts/pace.py` 保护 `_speed_green()` 判空；`army.py` 的 `_shrink()` 跳过未知空间（0 人口）小队避免无效减数；`ports.py` 支持 IPv6 监听、跳过 PID 0 并扩展长路径查询缓冲。
+  - `zh_terms.py` 修复 `zh_challenge()` 未剥离 `%r` 引号导致 20 条部落竞赛日志全量保留英文原名及 `_singular_entity()` 漏处理 `-es` 复数（如 `Witches`/`Bushes`/`Gem Boxes`）；`zh_log.py` 与 `zh_log_rules/` 修复 `)%s` 空尾回溯、相邻 `%s%s` 吞参、多资源刷墙拆分乱码、法术坐标内逗号截断与 `%r %s` 截断挑战名并清理冗余阴影规则。
 - **桌面端延迟建页回滚、更新竞态、画布防除零、主题联动与控件生命周期全面加固**：
   - `guiparts/making.py` 将 `pickers` 与 `preset_errors` 纳入 `_BY_PATH` 追踪与 `_undo_tab()` 清理（修复建页中途异常回滚后遗留悬空已删控件导致后续 `_changed()` 抛出 `RuntimeError`），保护 `_filling()` 与 `build_all_pages()` 对已同步填充 `FoldCard` 的重入崩溃，并在 `_build_pages_idle()` 中单次计算并隔离异常防空闲预建链路中断。
   - `guiparts/pickers.py` 修复 `CastleArmies._copy_up()` 在最高等级触发 `IndexError`、`binding()` 启用时误激活末级复制按钮以及切回可用大本后 `copy_button` 永久卡灰的缺陷，并为 `_add_menu()` 的 `RoundMenu` 补齐 `WA_DeleteOnClose` 消除点击泄漏。

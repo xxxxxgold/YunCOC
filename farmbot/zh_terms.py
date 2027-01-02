@@ -442,7 +442,11 @@ def zh_emulator(name: str) -> str:
 
 
 def zh_challenge(name: str) -> str:
-    return CHALLENGES_ZH.get(name.strip().lower(), name)
+    s = name.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
+        hit = CHALLENGES_ZH.get(s[1:-1].strip().lower())
+        return f"「{hit}」" if hit else name
+    return CHALLENGES_ZH.get(s.lower(), name)
 
 
 def zh_date(text: str) -> str:
@@ -500,6 +504,8 @@ def _singular_entity(name: str) -> str:
         return ENTITY_ZH[name]
     if name.endswith("ies") and (name[:-3] + "y") in ENTITY_ZH:
         return ENTITY_ZH[name[:-3] + "y"]
+    if name.endswith("es") and name[:-2] in ENTITY_ZH:
+        return ENTITY_ZH[name[:-2]]
     if name.endswith("s") and name[:-1] in ENTITY_ZH:
         return ENTITY_ZH[name[:-1]]
     return ""

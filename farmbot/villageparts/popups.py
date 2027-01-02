@@ -97,7 +97,7 @@ def other_device_reload(game: Game) -> tuple[int, int] | None:
     if not game.find(T.RELOAD, OTHER_DEVICE_LIKE, region=reload_area):
         return None
     try:
-        lines = wordbuttons.read(game.screen[y0:int(h * bottom), x0:int(w * right)])
+        lines = wordbuttons.read(game.screen[y0:int(h * min(bottom + 0.08, 1.0)), x0:int(w * right)])
     except Exception as exc:  # noqa: BLE001 - (no OCR on this Windows: as before)
         log.debug("Couldn't read the disconnect window: %s", exc)
         return None
@@ -143,7 +143,7 @@ def _confirm_is_free(game: Game) -> bool:
     when it costs nothing: no gem anywhere in it. Gem spends never go
     through the bot."""
     button = game.find(T.CONFIRM)
-    if button is None:
+    if button is None or game.screen is None:
         return False
     if not game.has(T.GEM):
         return False  # can't check for gems, so don't risk it
@@ -193,7 +193,7 @@ def _await_reload(game: Game) -> None:
     deadline = game.clock() + RELOAD_WAIT
     while game.clock() < deadline:
         game.refresh()
-        if game.find(T.BATTLE) or any(game.has(b) and game.find(b) for b in POPUP_BUTTONS):
+        if (game.has(T.BATTLE) and game.find(T.BATTLE)) or any(game.has(b) and game.find(b) for b in POPUP_BUTTONS):
             game.wait(RELOAD_AFTER, exact=True)
             return
         game.wait(ANY_POLL, exact=True)

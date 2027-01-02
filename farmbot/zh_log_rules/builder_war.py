@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from farmbot import zh_terms
+
 EXACT: dict[str, str] = {
     "Back in the builder base without a result screen (the game reloaded, a reconnect?); the battle counts as over": "夜世界未见结算页即返回村庄（可能触发了重载或重连），视为本场战斗已结束",
     "Boat home not in view: looking for it at the first base": "未看到返回主世界的大船，正在第一区域寻找",
@@ -75,6 +77,15 @@ EXACT: dict[str, str] = {
     "War: this account isn't in the war (War Spectator)": "部落战：本账号未参战（观战中）",
 }
 
+REGEX_RULES: list[tuple[str, object]] = [
+    (r"^([^:]+): the army: (.+?)(\. Mind: .+)?$",
+     lambda m: f"{m.group(1)}：使用配兵 {zh_terms.zh_entity(m.group(2))}{m.group(3) or ''}"),
+    (r"^Clan Capital: (.+?) army; dropping the troops at ([^;]+)(; .+)?$",
+     lambda m: f"部落都城：采用「{m.group(1)}」阵容，正在 {m.group(2)} 投放部队{m.group(3) or ''}"),
+    (r"^Clan Games: ('[^']+'|\"[^\"]+\"|\S+) (.+?) after (\d+) battle\(s\), ([\d.]+) min(.*)$",
+     lambda m: f"部落竞赛：挑战 {zh_terms.zh_challenge(m.group(1))} 在 {m.group(3)} 场战斗（{m.group(4)} 分钟）后 {m.group(2)}{m.group(5)}"),
+]
+
 TEMPLATES: list[tuple[str, str]] = [
     ("%d troop card(s) couldn't be placed", "有 {1} 张兵种卡未能成功投放"),
     ("%d troop card(s) didn't go out; trying again", "有 {1} 张兵种卡未成功放兵，正在重试"),
@@ -89,7 +100,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("%s: no built-in strategy for Town Hall %s: fought with the Home village → Attacking settings", "{1}：{2} 本暂无内置战术方案，改用主世界进攻设置"),
     ("%s: no saved recipe \"%s\" in the game: fought with the army there is", "{1}：游戏内未找到已保存配方“{2}”，改用当前军队出战"),
     ("%s: the army isn't as it was made (%s): made again", "{1}：军队与预期不符（{2}），正在重新配兵"),
-    ("%s: the army: %s%s", "{1}：使用配兵 {2:ent}{3}"),
     ("%s: the attack setup \"%s\" can't be read (%s): fought with the Home village → Attacking settings", "{1}：无法读取进攻方案“{2}”（{3}），改用主世界进攻设置"),
     ("%s: the mode \"%s\" can't be read (%s): fought with the Home village → Attacking settings", "{1}：无法读取模式“{2:tr}”（{3}），改用主世界进攻设置"),
     ("%s: the saved recipes couldn't be looked at: fought with the army there is", "{1}：无法查看已保存配方，改用当前军队出战"),
@@ -99,7 +109,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Builder base %s: the bubble stayed (storage full?)", "夜世界收集 {1:res}：气泡未消失（资源库可能已满）"),
     ("Builder base obstacles: %s costs %d %s; keeping %d", "夜世界清障：{1} 需花费 {2} {3:res}，按保留线（{4}）跳过"),
     ("Builder base obstacles: left a %s quoted %d %s (not one known)", "夜世界清障：跳过未知价格的障碍物 {1}（报价 {2} {3:res}）"),
-    ("Builder base: %d obstacle%s removed", "夜世界本轮已清理 {1} 个障碍物"),
     ("Builder base: no opponent after %d s; cancelled the search to search again", "夜世界匹配超过 {1} 秒未找到对手，已取消并重新搜索"),
     ("Builder base: nothing to collect on the second base; back in %d min", "夜世界第二区域暂无可收集资源，{1} 分钟后再查"),
     ("Builder base: the second base isn't where it was (%s off); dragging on", "夜世界第二区域位置偏移（{1}），正在继续拖动定位"),
@@ -107,7 +116,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Builder battle: %s star(s), %s%% damage, %d s", "夜世界战果：{1} 星，摧毁率 {2}%，用时 {3} 秒"),
     ("Builder collectors: next in %d min", "夜世界收集器：{1} 分钟后再次采集"),
     ("Builder gained gold %s, elixir %s", "夜世界实得：金币 {1}，圣水 {2}"),
-    ("Builder walls: %s %s spare, a wall costs %s", "夜世界刷墙：可用{2:res} {1}，单面城墙需 {3}"),
     ("Builder walls: couldn't read the price; it was %s", "夜世界刷墙：未能识别城墙价格（读数：{1}）"),
     ("Builder walls: no Upgrade button under the wall (%.2f alike)", "夜世界刷墙：城墙下方未找到升级按钮（相似度 {1}）"),
     ("Builder walls: no upgrade payable with %s (buttons cost %s)", "夜世界刷墙：当前{1:res}不足以升级（按钮标价：{2}）"),
@@ -117,7 +125,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Chose the %s for the first base", "第一阶段选用夜世界英雄：{1:ent}"),
     ("Builder base %s removal debit could not be verified; stopping this run.", "夜世界清理 {1} 扣费核验失败，为安全起见已停止本轮"),
     ("Clan Capital: %d raid(s) made", "部落都城：已完成 {1} 场突袭"),
-    ("Clan Capital: %s army; dropping the troops at %s%s", "部落都城：采用「{1}」阵容，正在 {2} 投放部队{3}"),
     ("Clan Capital: %s at %s", "部落都城：在 {2} 投放 {1:ent}"),
     ("Clan Capital: %s can't go at %s; trying elsewhere", "部落都城：{1:ent} 无法落在 {2}，尝试其他落点"),
     ("Clan Capital: %s has no Attack button", "部落都城：{1} 未显示“进攻”按钮"),
@@ -138,7 +145,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Clan Capital: the card at x %d changed while dragging the view: the drag may have cast it", "部落都城：拖动视野时 x={1} 卡片状态变化，可能已被误放"),
     ("Clan Games rewards: picked %d (check them in the game: these screens are new to the bot)", "部落竞赛奖励：已选 {1} 项（请在游戏内复查确认）"),
     ("Clan Games: %d more challenge(s) further down the board", "部落竞赛：面板下方还有 {1} 个挑战"),
-    ("Clan Games: %r %s after %d battle(s), %.1f min%s", "部落竞赛：挑战 {1:ch} 在 {3} 场战斗（{4} 分钟）后 {2}{5}"),
     ("Clan Games: %r (%s points): %s", "部落竞赛：挑战 {1:ch}（{2} 分）：{3}"),
     ("Clan Games: %r didn't start", "部落竞赛：未能接取挑战 {1:ch}"),
     ("Clan Games: %r is completed: the board is opened for its points", "部落竞赛：挑战 {1:ch} 已完成，打开面板领取积分"),
@@ -174,8 +180,7 @@ TEMPLATES: list[tuple[str, str]] = [
     ("No boat to the builder base (%s): farming the home village only", "未找到前往夜世界的大船（{1}），仅挂机主世界"),
     ("Ranked: %d attack(s) made", "排位赛：已完成 {1} 场进攻"),
     ("Sailing home %s", "正在乘船返回主世界（{1}）"),
-    ("Builder base: %d obstacle removed", "夜世界：已清理 {1} 个障碍物"),
-    ("Builder base: %d obstacles removed", "夜世界：已清理 {1} 个障碍物"),
+    ("Builder base: %d obstacle%s removed", "夜世界：已清理 {1} 个障碍物"),
     ("Builder base wall upgrade with %s didn't go through (no free builder?)", "使用{1:res}升级夜世界城墙未成功（可能无空闲建筑工人）"),
     ("Stage: hero and %d troop card(s) from the %s corner", "夜世界下兵：英雄与 {1} 张兵种卡从{2:side}角进场"),
     ("Stage: %d troop card(s) from the %s corner", "夜世界下兵：{1} 张兵种卡从{2:side}角进场"),

@@ -61,3 +61,29 @@ def test_memory_load_handles_short_going_and_rewards_clips_edges(tmp_path):
     # Cached _sized_unit returns same object for identical (picture, size).
     pic = np.full((24, 24, 3), 120, np.uint8)
     assert cg_units._sized_unit(pic, 1.5) is cg_units._sized_unit(pic, 1.5)
+
+
+def test_cycle45_board_negative_slices_and_fraction_parsing():
+    from types import SimpleNamespace
+    import numpy as np
+
+    from farmbot.clangamesparts import board, reading
+    from farmbot.vision import Match
+
+    # Top-edge medal near y=20 produces cy=-77; upper slice bounds must clamp to 0 without wrapping.
+    screen = np.full((920, 1200, 3), (120, 140, 20), dtype=np.uint8)
+    assert not board.is_builder_card(screen, (-80, -77))
+    fake_font = SimpleNamespace(read_number=lambda *a: 100)
+    fake_game = SimpleNamespace(
+        screen=screen,
+        vision=SimpleNamespace(font=lambda _n: fake_font),
+        find_all=lambda _n: [Match("m", 10, 20, 1.0, 20, 20)],
+    )
+    tiles = board.read_tiles(fake_game)
+    assert len(tiles) == 1 and tiles[0].art.size == 0 and tiles[0].points is None
+
+    # _fraction handles multiple numbers on a line, invalid first match, and space-grouped thousands.
+    assert reading._fraction(["Score 1200 300/4000"]) == (300, 4000)
+    assert reading._fraction(["1/0 2/3"]) == (2, 3)
+    assert reading._fraction(["2/3 50"]) == (2, 3)
+    assert reading._fraction(["3 000 / 4 000"]) == (3000, 4000)

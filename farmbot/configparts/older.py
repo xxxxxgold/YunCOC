@@ -68,15 +68,22 @@ def _siege_out_of_main(clan: ClanConfig) -> None:
     list) move to the siege list; old slugs ("battle_blimp") become names."""
     from farmbot.units import BY_NAME, BY_SLUG
 
-    def is_siege(name: str) -> bool:
-        return name in BY_NAME and BY_NAME[name].kind == "siege"
+    def resolve_siege(name: str) -> str | None:
+        s = str(name).strip()
+        unit = BY_SLUG.get(s.lower()) or BY_NAME.get(s)
+        return unit.name if unit is not None and unit.kind == "siege" else None
 
     siege = []
     for name in clan.donate_siege:
         unit = BY_SLUG.get(str(name).strip().lower()) or BY_NAME.get(str(name).strip())
         siege.append(unit.name if unit else name)
-    siege += [n for n in clan.donate_main if is_siege(n)]
-    clan.donate_main = [n for n in clan.donate_main if not is_siege(n)]
+    main = []
+    for name in clan.donate_main:
+        if (siege_name := resolve_siege(name)) is not None:
+            siege.append(siege_name)
+        else:
+            main.append(name)
+    clan.donate_main = main
     clan.donate_siege = list(dict.fromkeys(siege))
 
 

@@ -41,7 +41,7 @@ def listening_pid(port: int, netstat: str | None = None) -> int | None:
         if sys.platform != "win32":
             return None
         try:
-            netstat = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, **CONSOLE_TEXT,
+            netstat = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, **CONSOLE_TEXT,
                                      timeout=15, check=False, creationflags=NO_WINDOW).stdout
         except (OSError, subprocess.SubprocessError):
             return None
@@ -52,8 +52,10 @@ def listening_pid(port: int, netstat: str | None = None) -> int | None:
         # The state is in Windows' language ("ABHÖREN", "IN ASCOLTO"), so a
         # listening port is told by its remote end: port 0, which a connection never has.
         if (len(parts) >= 5 and parts[0].upper() == "TCP" and parts[1].endswith(suffix)
-                and parts[2].endswith(":0")):
-            return int(parts[-1]) if parts[-1].isdigit() else None
+                and parts[2].endswith(":0") and parts[-1].isdigit()):
+            pid = int(parts[-1])
+            if pid > 0:
+                return pid
     return None
 
 
@@ -69,11 +71,16 @@ def process_path(pid: int) -> Path | None:
     if not handle:
         return None
     try:
-        size = wintypes.DWORD(1024)
-        buffer = ctypes.create_unicode_buffer(size.value)
-        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-            return None
-        return Path(buffer.value)
+        buf_len = 1024
+        for _ in range(3):
+            size = wintypes.DWORD(buf_len)
+            buffer = ctypes.create_unicode_buffer(buf_len)
+            if kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return Path(buffer.value) if buffer.value else None
+            if ctypes.get_last_error() != 122:  # ERROR_INSUFFICIENT_BUFFER
+                return None
+            buf_len *= 4
+        return None
     finally:
         kernel32.CloseHandle(handle)
 

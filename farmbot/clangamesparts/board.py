@@ -157,9 +157,11 @@ def read_tiles(game: Game, page: int = 0) -> list[Tile]:
     for medal in sorted(game.find_all(T.CG_MEDAL), key=lambda m: (round(m.y / 40), m.x)):
         x, y = medal.point
         bx, by, bw, bh = POINTS_FROM_MEDAL
-        points = font.read_number(screen, Rect(x + bx, y + by, bw, bh))
+        points = (font.read_number(screen, Rect(x + bx, y + by, bw, bh))
+                  if x + bx + bw > 0 and y + by + bh > 0 else None)
         cx, cy = x + TILE_FROM_MEDAL[0], y + TILE_FROM_MEDAL[1]
-        art = screen[max(0, cy - ART_HALF):cy + ART_HALF, max(0, cx - ART_HALF):cx + ART_HALF].copy()
+        art = screen[max(0, cy - ART_HALF):max(0, cy + ART_HALF),
+                     max(0, cx - ART_HALF):max(0, cx + ART_HALF)].copy()
         tiles.append(Tile((cx, cy), points, art, page=page, builder=is_builder_card(screen, (cx, cy))))
     return tiles
 
@@ -170,8 +172,9 @@ def is_builder_card(screen: np.ndarray, middle: tuple[int, int]) -> bool:
     board with one going, is neither)."""
     cx, cy = middle
     near, far = FRAME_SIDE
-    top, bottom = max(0, cy - FRAME_TALL), cy + FRAME_TALL
-    sides = [screen[top:bottom, max(0, cx - far):max(0, cx - near)], screen[top:bottom, cx + near:cx + far]]
+    top, bottom = max(0, cy - FRAME_TALL), max(0, cy + FRAME_TALL)
+    sides = [screen[top:bottom, max(0, cx - far):max(0, cx - near)],
+             screen[top:bottom, max(0, cx + near):max(0, cx + far)]]
     sides = [side for side in sides if side.size]
     if not sides:
         return False
@@ -203,7 +206,8 @@ def _close_popup(game: Game) -> None:
 
 
 def _green(screen: np.ndarray, match) -> bool:
-    part = screen[max(0, match.y - match.h // 2):match.y + match.h // 2, max(0, match.x - match.w // 2):match.x + match.w // 2]
+    part = screen[max(0, match.y - match.h // 2):max(0, match.y + match.h // 2),
+                  max(0, match.x - match.w // 2):max(0, match.x + match.w // 2)]
     return part.size > 0 and float(cv2.cvtColor(part, cv2.COLOR_BGR2HSV)[..., 1].mean()) >= GREEN
 
 

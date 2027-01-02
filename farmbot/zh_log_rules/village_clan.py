@@ -2,6 +2,32 @@
 
 from __future__ import annotations
 
+import re
+
+from farmbot import zh_log, zh_terms
+
+_WALL_WHAT_ZH = {
+    "wall": "城墙", "walls": "城墙",
+    "builder base wall": "夜世界城墙", "builder base walls": "夜世界城墙",
+}
+_SPARE_PART_RE = re.compile(r"^([\d,]+)\s+(.+)$")
+
+
+def _wall_what(text: str) -> str:
+    return _WALL_WHAT_ZH.get(text.strip().lower(), zh_terms.zh_entity(text))
+
+
+def _spare_amounts(text: str) -> str:
+    out = []
+    for part in text.split(" and "):
+        m = _SPARE_PART_RE.fullmatch(part.strip())
+        if m:
+            out.append(f"{zh_log.res_list(m.group(2))} {m.group(1)}")
+        else:
+            out.append(part.strip())
+    return "、".join(out)
+
+
 EXACT: dict[str, str] = {
     "A Confirm window shows gems; leaving it alone": "确认升级弹窗提示需消耗宝石，已安全跳过",
     "Clan Castle: a request of ours is open (the game won't empty the castle then)": "部落城堡：存在未完成的自家要兵请求（此时游戏不允许清空城堡）",
@@ -14,7 +40,6 @@ EXACT: dict[str, str] = {
     "Clan Castle: the bin didn't ask to remove the troops": "部落城堡：点击清空图标后未弹出确认框",
     "Cleared the gravestones": "已清理村庄墓碑",
     "Close between upgrades: Windows wasn't set to open COCFARM: waiting with it open": "满工休眠：未能设置 Windows 定时唤醒，改为保持软件开启等待",
-    "Close between upgrades: every builder base builder busy: sailing home to read when they're done": "满工休眠：夜世界工人全忙，正返回主世界读取预计完工时间",
     "Closed Google Play's \"Rate Clash of Clans\" dialog (Never)": "已关闭 Google Play“给《部落冲突》评分”弹窗（已选永不）",
     "Closing an ad with its X (never its Okay, which opens the ad)": "正在点击右上角 X 关闭推广广告（避免误点 Okay）",
     "Collected the Clan Castle treasury": "已领取部落城堡宝库资源",
@@ -63,13 +88,21 @@ EXACT: dict[str, str] = {
     "Upgrades: the laboratory is busy (only the Goblin Researcher, for gems)": "升级检查：实验室忙碌中（仅剩需宝石的哥布林研究员，已跳过）",
     "Upgrades: the laboratory is free, but there's nothing left it can research: not waiting for it": "升级检查：实验室虽空闲但已无可研究项目，无需等待",
     "Upgrades: the pet house is busy": "升级检查：战宠小屋忙碌中",
-    "Upgrades: the star laboratory is busy": "升级检查：星空实验室忙碌中",
     "Upgrades: nothing can start (no builder to use, the star laboratory busy): the Build list stays shut": "升级检查：暂无可用建筑工人且星空实验室忙碌，不打开建造列表",
     "Upgrades: waiting to read how much the storages hold (from their \"Max\" box)": "升级检查：正在等待读取各资源库上限（从 Max 提示框获取）",
     "Walls: the Build list didn't open": "刷墙检查：未能打开建造列表",
     "Walls: the list stayed open; tapping the wall again": "刷墙：建造列表仍未收起，正在重新点击城墙",
     "Walls: the upgrade asks for gems; leaving it alone": "刷墙：该次升级提示需消耗宝石，已安全跳过",
 }
+
+REGEX_RULES: list[tuple[str, object]] = [
+    (r"^Upgraded (\d+) (.+?) with ([^()]+) \(couldn't read what was spent\)$",
+     lambda m: f"已用{zh_log.res_list(m.group(3))}升级 {m.group(1)} 个{_wall_what(m.group(2))}（未能读取消耗数额）"),
+    (r"^Upgraded (\d+) (.+?) with ([^()]+) \(([^()]+)\)$",
+     lambda m: f"已用{zh_log.res_list(m.group(3))}升级 {m.group(1)} 个{_wall_what(m.group(2))}（花费 {m.group(4)}）"),
+    (r"^(Walls|Builder walls): (.+?) spare, a wall costs ([\d,]+)$",
+     lambda m: f"{'夜世界刷墙' if m.group(1) == 'Builder walls' else '刷墙检查'}：可用 {_spare_amounts(m.group(2))}，单面城墙需 {m.group(3)}"),
+]
 
 TEMPLATES: list[tuple[str, str]] = [
     ("%s Remove dispatched for %d %s", "已点击清理 {1}：预计消耗 {2} {3:res}"),
@@ -92,7 +125,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Collectors: next in %d round(s)", "收集器：{1} 轮后再采集"),
     ("Collectors: next in %d round(s)%s", "收集器：{1} 轮后再采集{2}"),
     ("Collected %s", "已采集：{1:res}"),
-    ("Couldn't close the game: %s", "未能关闭游戏：{1}"),
     ("Couldn't keep the village data: %s", "未能保存村庄数据：{1}"),
     ("Couldn't keep which reward links are claimed: %s", "未能保存奖励链接领取记录：{1}"),
     ("Couldn't read what all the %s hold; %s", "未能完整读取{1}储量上限：{2}"),
@@ -131,9 +163,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("The request names the units it wants: %s", "对方指定援兵：{1:ent}"),
     ("The storages hold more now: %s", "资源库上限已更新：{1}"),
     ("Town Hall: it's being upgraded until %s, gold and elixir are full and there's nothing left to upgrade: resting until then (looking in every %g hours)", "大本营升级中（预计 {1} 完工），金水已满且无其他可升项：进入休整，每 {2} 小时复查一次"),
-    ("Upgraded %d wall%s with %s (%s)", "已用{3:res}升级 {1} 面城墙（花费 {4}）"),
-    ("Upgraded %d %s%s with %s (%s)", "已用{4:res}升级 {1} 个 {2:ent}（花费 {5}）"),
-    ("Upgraded %d %s%s with %s (couldn't read what was spent)", "已用{4:res}升级 {1} 个 {2:ent}（未能读取消耗数额）"),
     ("Upgraded a building for %s %s", "已升级建筑，花费 {1} {2:res}"),
     ("Upgraded equipment: %s", "已升级英雄装备：{1:ent}"),
     ("Upgraded %s for %s %s", "已升级 {1:ent}，花费 {2} {3:res}"),
@@ -153,18 +182,15 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Upgrades: no %s upgrade%s for %s in the list", "升级检查：列表中暂无可用{3:res}升级的 {1} 项目"),
     ("Upgrades: no equipment to upgrade with the ore there is%s", "升级检查：当前矿石不足以升级任何英雄装备{1}"),
     ("Upgrades: no research of that picked is covered by %s", "升级检查：勾选的研究项目中暂无当前资源（{1}）足够启动的项"),
-    ("Upgrades: no upgrade of the buildings picked that %s covers", "升级检查：勾选的建筑中暂无当前资源（{1}）足够升级的项"),
     ("Upgrades: no upgrades for %s in the list", "升级检查：列表中暂无可用{1:res}升级的项目"),
     ("Upgrades: no %s: %s", "升级检查：无 {1}：{2}"),
     ("Upgrades: not enough ore for %s (%s)", "升级检查：矿石不足以升级 {1:ent}（{2}）"),
     ("Upgrades: nothing can start (no builder to use%s): the Build list stays shut", "升级检查：暂无可用建筑工人{1}，不打开建造列表"),
     ("Upgrades: nothing new to build for %s", "升级检查：当前{1:res}暂无可建新建筑"),
-    ("Upgrades: only these buildings, first to last: %s", "升级检查：仅升级以下建筑（按序）：{1:ent}"),
     ("Upgrades: only this equipment, first to last: %s", "升级检查：仅升级以下装备（按序）：{1:ent}"),
     ("Upgrades: only this research, first to last: %s", "升级检查：仅研究以下项目（按序）：{1:ent}"),
     ("Upgrades: tapped %s but the window says %r: leaving it", "升级检查：点击了 {1:ent}，但弹出窗口为 {2}，已安全退出"),
     ("Upgrades: the Town Hall costs %s %s, more than the %s there is", "升级检查：升级大本营需 {1} {2:res}，高于当前库存 {3}"),
-    ("Upgrades: the buildings picked that can be paid for, first to last: %s", "升级检查：当前资源可负担的勾选建筑（按序）：{1:ent}"),
     ("Upgrades: the upgrade (%s) didn't go through", "升级检查：未能完成 {1:ent} 的升级"),
     ("Upgrades: the upgrade window's Confirm is drawn at %.2fx its picture's size", "升级检查：升级确认按钮缩放比例为 {1}x"),
     ("Upgrades: they start once a storage is full or holds the amount set (%s)%s", "升级检查：将在资源库满或达到设定阈值时启动（{1}）{2}"),
@@ -173,7 +199,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Upgrades: %s: %s", "升级检查：{1:ent}：{2}"),
     ("Upgrades: %s", "升级检查：{1}"),
     ("Village: Town Hall %d", "村庄信息：{1} 本"),
-    ("Walls: %s %s spare, a wall costs %s", "刷墙检查：可用{2:res} {1}，单面城墙需 {3}"),
     ("Walls: %s spare, a wall costs %s", "刷墙检查：可用资源 {1}，单面城墙需 {2}"),
     ("Walls: couldn't read the price; it was %s", "刷墙检查：未能识别城墙价格（读数：{1}）"),
     ("Walls: no Upgrade More button (%.2f alike); upgrading one wall", "刷墙：未检测到“连续升级”按钮（相似度 {1}），改为单面升级"),

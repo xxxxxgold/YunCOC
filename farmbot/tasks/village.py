@@ -41,11 +41,13 @@ from farmbot.villageparts.popups import (_await_reload, _confirm_is_free, AD_CLO
                                          close_rate_dialog, deselect, DIALOG_AREA, disconnected, DISCONNECTS,
                                          leave_battle, lit_swords, OTHER_DEVICE_LIKE, other_device_reload, OTHER_DEVICE_WORDS,
                                          POPUP_BUTTONS, SKIP_AREA, TAP_AREA)
-from farmbot.villageparts.rewards import (_frame_light, _reward_gone, find_pick_reward, recommended_card,
-                                          REWARD_BANNER_AREA, reward_banner_region, REWARD_CARDS, reward_cards,
-                                          reward_choice, REWARD_FRAME_LIGHT, REWARD_FRAME_RUN, REWARD_FRAME_SHARE,
-                                          reward_frames, REWARD_FRAMES_SEARCH, REWARD_FRAMES_TOP, REWARD_RIGHTMOST,
-                                          REWARD_THUMB, REWARD_THUMB_SHARE)
+from farmbot.villageparts.rewards import (_frame_light, _reward_gone, _UNSET as _REWARD_UNSET, find_pick_reward,
+                                          recommended_card, REWARD_BANNER_AREA, reward_banner_region, REWARD_CARDS,
+                                          reward_cards, reward_cards_with_frames, reward_choice, REWARD_FRAME_LIGHT,
+                                          REWARD_FRAME_RUN, REWARD_FRAME_SHARE, reward_frames, REWARD_FRAMES_SEARCH,
+                                          REWARD_FRAMES_TOP, REWARD_RIGHTMOST, REWARD_THUMB, REWARD_THUMB_SHARE)
+_REAL_REWARD_CARDS = reward_cards
+_REAL_RECOMMENDED_CARD = recommended_card
 from farmbot.villageparts.timings import (AD_CLOSE_SETTLE, ADD_WALL_SETTLE, ADD_WALL_TAP_GAP, ADD_WALL_TIMEOUT,
                                           ANY_POLL, CART_COLLECT_TIMEOUT, CART_SETTLE, CASTLE_LOOK_GAP,
                                           CHEST_CONTINUE_WAIT, CHEST_POLL, CHEST_SKIP_CONTINUE, CHEST_SKIP_SETTLE,
@@ -226,11 +228,16 @@ def _keep_reward_screen(screen: np.ndarray) -> None:
     _keep_screen(REWARD_SCREENS, screen)
 
 
-def _settled_cards(game: Game, banner: Rect) -> tuple[list[tuple[int, int]], Rect | None]:
+def _settled_cards(game: Game, banner: Rect, *, with_frames: bool = False):
     """The popup's cards once they've all slid in: looked at again while a look
     finds more than the one before (one or two found mid-slide). The banner None:
     the popup was gone on a look again (it had closed: nothing to tap)."""
-    cards = reward_cards(game.screen, banner.x, banner.y)
+    def read(screen: np.ndarray, bx: int, by: int):
+        if reward_cards is _REAL_REWARD_CARDS:
+            return reward_cards_with_frames(screen, bx, by)
+        return reward_cards(screen, bx, by), _REWARD_UNSET
+
+    cards, frames = read(game.screen, banner.x, banner.y)
     for _ in range(REWARD_SETTLE_LOOKS):
         if len(cards) >= 3:
             break
@@ -238,12 +245,12 @@ def _settled_cards(game: Game, banner: Rect) -> tuple[list[tuple[int, int]], Rec
         game.refresh()
         again = find_pick_reward(game)
         if again is None:
-            return [], None
-        more = reward_cards(game.screen, again.x, again.y)
+            return ([], None, _REWARD_UNSET) if with_frames else ([], None)
+        more, more_frames = read(game.screen, again.x, again.y)
         if len(more) <= len(cards):
             break
-        cards, banner = more, again
-    return cards, banner
+        cards, banner, frames = more, again, more_frames
+    return (cards, banner, frames) if with_frames else (cards, banner)
 
 
 def pick_reward(game: Game) -> bool:
@@ -258,7 +265,7 @@ def pick_reward(game: Game) -> bool:
     banner = find_pick_reward(game)
     if banner is None:
         return False
-    cards, banner = _settled_cards(game, banner)
+    cards, banner, frames = _settled_cards(game, banner, with_frames=True)
     if banner is None:
         # Gone on the look again: a closing popup's banner seen a last time. The fallback tap (the right
         # card's place) would land on the base and drop troops there (live, 12 Dec: 5 s after one closed).
@@ -268,7 +275,12 @@ def pick_reward(game: Game) -> bool:
         log.info("Reward popup: %d card(s) can be taken (the others greyed out: \"Full!\")", len(cards))
     choice = reward_choice(game)
     if choice == "recommended":
-        marked = recommended_card(game.screen, cards, banner.y) if cards else None
+        if cards:
+            marked = (recommended_card(game.screen, cards, banner.y, frames=frames)
+                      if recommended_card is _REAL_RECOMMENDED_CARD and frames is not _REWARD_UNSET
+                      else recommended_card(game.screen, cards, banner.y))
+        else:
+            marked = None
         if marked is None:
             log.info("Reward popup: no card shows the game's thumbs-up; the right one")
         choice, index = ("recommended", marked) if marked is not None else ("right", -1)

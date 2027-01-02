@@ -290,9 +290,10 @@ def _compile_template(en_tmpl: str, zh_tmpl: str) -> tuple[str, int, re.Pattern,
             adjacent_next = i + 1 < len(specs) and specs[i + 1].start() == m.end()
             adjacent_prev = i > 0 and specs[i - 1].end() == m.start()
             prev_alpha = m.start() > 0 and en_tmpl[m.start() - 1].isalpha()
+            prev_paren = m.start() > 0 and en_tmpl[m.start() - 1] == ")"
             next_alpha = m.end() < len(en_tmpl) and en_tmpl[m.end()].isalpha()
             is_last = i == len(specs) - 1 and m.end() == len(en_tmpl)
-            if adjacent_next or adjacent_prev or prev_alpha or next_alpha:
+            if adjacent_next or adjacent_prev or prev_alpha or prev_paren or next_alpha:
                 parts.append(r"(.*)" if is_last else r"(.*?)")
             elif is_last:
                 parts.append(r"(.+)")

@@ -79,3 +79,30 @@ def test_save_config_escapes_control_chars_and_strips_urls(tmp_path):
     loaded.attack.recipe = "updated\nrecipe"
     save_config(loaded, path)
     assert load_config(path).attack.recipe == "updated\nrecipe"
+
+
+def test_non_ascii_dict_keys_and_commented_table_headers_round_trip(tmp_path):
+    from farmbot.config import Config, load_config, save_config
+    from farmbot.configparts import older
+
+    path = tmp_path / "farmbot.toml"
+    path.write_text("# top note\n[attack] # keep my section note\nwaves = 2\n", encoding="utf-8")
+    cfg = load_config(path)
+    cfg.attack.waves = 3
+    cfg.device.picture_scales["中文按钮"] = 1.15
+    cfg.upgrade.plans["十六本"] = ["Cannon"]
+    save_config(cfg, path)
+    raw = path.read_text(encoding="utf-8")
+    assert "# top note" in raw and "# keep my section note" in raw
+    reloaded = load_config(path)
+    assert reloaded.attack.waves == 3
+    assert reloaded.device.picture_scales["中文按钮"] == 1.15
+    assert reloaded.upgrade.plans["十六本"] == ["Cannon"]
+
+    # Siege slugs in donate_main move to donate_siege as canonical names.
+    cfg2 = Config()
+    cfg2.clan.donate_main = ["Dragon", "battle_blimp"]
+    cfg2.clan.donate_siege = []
+    older._siege_out_of_main(cfg2.clan)
+    assert cfg2.clan.donate_main == ["Dragon"]
+    assert cfg2.clan.donate_siege == ["Battle Blimp"]

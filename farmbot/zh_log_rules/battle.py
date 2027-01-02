@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from farmbot import zh_log, zh_terms
+
 EXACT: dict[str, str] = {
     "A window covered the village before the search: closed it": "搜鱼前检测到弹窗遮挡村庄，已自动关闭",
     "A window opened instead of the battle menu: closed it": "点开进攻菜单时弹出其他窗口，已自动关闭",
@@ -50,16 +52,28 @@ EXACT: dict[str, str] = {
     "Toward the loot: the base's edge wasn't found; troops spread as usual": "向资源进攻：未识别到阵型边缘，改按常规分散下兵",
     "Zooming out isn't working: putting the game in the background and back before deploying": "视野缩放失效：下兵前尝试切后台再切回游戏恢复",
     "Zooming out still moves the view; deploying as it is": "缩放操作仍有画面移动，按当前视野继续下兵",
-    "Zooming out works again": "视野缩放已恢复正常",
+    "Learn from my battles: this battle doesn't count: the army isn't the one from before": "从战斗中学习：本场战斗不计入样本（配兵与此前不一致）",
 }
+
+REGEX_RULES: list[tuple[str, object]] = [
+    (r"^([A-Za-z]+) Spell (on the troops|ahead of the troops), (.+)$",
+     lambda m: f"释放{zh_log._spell_stem_zh(m.group(1))}法术（{'部队位置' if m.group(2) == 'on the troops' else '部队前方'}，{m.group(3)}）"),
+    (r"^([A-Za-z]+) Spell on its time, on (.+)$",
+     lambda m: f"按计划释放{zh_log._spell_stem_zh(m.group(1))}法术于 {m.group(2)}"),
+    (r"^([A-Za-z]+) Spell (.+)$",
+     lambda m: f"释放{zh_log._spell_stem_zh(m.group(1))}法术 {m.group(2)}"),
+    (r"^(.+?) walk: she walked out of the Invisibility Spell's circle \((.+?) from (\([^)]+\)|[^()]+)\)(.*)$",
+     lambda m: f"{zh_terms.zh_entity(m.group(1))}滑步：已走出隐形法术范围（距 {m.group(3)} {m.group(2)}）"
+               + ("（灵狐暂掩护中）" if m.group(4).strip() == ": the fox hides her for now" else m.group(4))),
+    (r"^Funnel: (\d+) hero\(es\) at the ends of the way in, (.+?) and (.+?)(; .+)?$",
+     lambda m: f"清边：派 {m.group(1)} 名英雄于进攻路线两端（{m.group(2)}、{m.group(3)}）清边"
+               + ("（大守护者随主力同行）" if m.group(4) and "Grand Warden" in m.group(4) else (m.group(4) or ""))),
+]
 
 TEMPLATES: list[tuple[str, str]] = [
     ("%d bases without a match: now taking %s", "连续跳过 {1} 个阵型未匹配：已下调门槛，现接受 {2}"),
-    ("%s Spell on its time, on %s", "按计划释放{1:spell}法术于 {2}"),
-    ("%s Spell %s, %s", "释放{1:spell}法术（{2}，{3}）"),
     ("%s Spell, one on %s, following the troops%s", "随部队释放 1 发{1:spell}法术于 {2}{3}"),
     ("%s Spell: its card wasn't found on the bar any more", "{1:spell}法术：出兵栏中已找不到该卡片"),
-    ("%s Spell %s%s", "释放{1:spell}法术 {2}{3}"),
     ("%s on the walls in from the %s side", "在{2:side}侧城墙处投放 {1:ent}"),
     ("%s walk from the %s side; the army follows her in", "{1:ent}滑步从{2:side}侧开局，大部队随后同侧推进"),
     ("%s walk: %d Healer(s) behind her", "{1:ent}滑步：已在身后放下 {2} 个天使"),
@@ -79,7 +93,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("%s walk: seen though her Invisibility Spell should hide her: another", "{1:ent}滑步：隐形期间提前显形，立即补放一发隐形法术"),
     ("%s walk: she fell after %.0f s", "{1:ent}滑步：坚持 {2} 秒后倒地"),
     ("%s walk: she goes in at %s on the %s side; the army follows once she falls (%.0f s at most)", "{1:ent}滑步：已从{3:side}侧 {2} 进场，倒地或最多 {4} 秒后大部队跟进"),
-    ("%s walk: she walked out of the Invisibility Spell's circle (%s from %s)%s", "{1:ent}滑步：已走出隐形法术范围（距 {3} {2}）{4}"),
     ("%s walk: she wasn't placed; the army goes in as usual", "{1:ent}滑步：未能成功下场，大部队按常规进场"),
     ("%s walk: she'll walk out of the Invisibility Spell's circle in %.1f s (%s from %s): another ahead of her", "{1:ent}滑步：预计 {2} 秒后走出隐形圈（距 {4} {3}），提前在其前方补放"),
     ("%s walk: the Rocket Spear on her (%s)%s", "{1:ent}滑步：已激活火箭长矛（{2}）{3}"),
@@ -179,7 +192,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Earthquakes: one a spot %s, %d%% out", "地震法术：落点 {1}（距中心外偏 {2}%）"),
     ("Earthquakes: only %d, too few to open a wall: the troops go in as usual", "地震法术：仅剩 {1} 发不足以开墙，部队按常规进场"),
     ("Fought for stars: the army goes in from the %s side%s", "拿星模式：主力部队从{1:side}侧集中推进{2}"),
-    ("Funnel: %d hero(es) at the ends of the way in, %s and %s%s", "清边：派 {1} 名英雄于进攻路线两端（{2}、{3}）清边{4}"),
     ("Funnel: %d troop(s) at each end of the way in, %s and %s", "清边：在进攻路线两端（{2}、{3}）各放 {1} 个兵清边"),
     ("Grand Warden goes on the %s side, with the most troops (%d)", "大守护者跟随兵力最多的{1:side}侧（{2} 个单位）进场"),
     ("Grand Warden goes where most troops went out: (%d, %d) on the %s side, %d of them", "大守护者随主力从{3:side}侧 ({1}, {2}) 进场（该处已投 {4} 个单位）"),
@@ -189,7 +201,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Poison: %d one at a time, %.0f s apart", "毒药法术：依次释放 {1} 发，每发间隔 {2} 秒"),
     ("%s: %d one at a time, %.0f s apart", "{1:spell}法术：依次释放 {2} 发，每发间隔 {3} 秒"),
     ("Hero/siege/Clan Castle card at x=%d was not placed after %d tries%s", "位置 x={1} 的英雄/攻城/援兵卡尝试 {2} 次仍未成功投放{3}"),
-    ("Hero/siege/Clan Castle card at x=%d was not placed after %d tries", "位置 x={1} 的英雄/攻城/援兵卡尝试 {2} 次仍未成功投放"),
     ("Heroes and siege go on the %s side, with the troops", "英雄与攻城机器随大部队从{1:side}侧进场"),
     ("Heroes on the bar: %s", "出兵栏识别到的英雄：{1:ent}"),
     ("Placed %d of %d hero/siege/Clan Castle card(s)", "已投放英雄/攻城/援兵卡：{1}/{2} 张"),
@@ -201,8 +212,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Learn from my battles: this battle with %s (battle %d of %d)", "从战斗中学习：本场试验「{1:tuner}」（第 {2}/{3} 场）"),
     ("Learn from my battles: %s can't be read (%s): starting afresh", "从战斗中学习：无法读取 {1}（{2}），将重新开始学习"),
     ("Learn from my battles: no gain from %s after %d battles: back to %s", "从战斗中学习：测试「{1:tuner}」{2} 场后无明显提升，恢复为「{3:tuner}」"),
-    ("Learn from my battles: this battle doesn't count: the army isn't the one from before",
-     "从战斗中学习：本场战斗不计入样本（配兵与此前不一致）"),
     ("Learn from my battles: this battle doesn't count: %s", "从战斗中学习：本场战斗不计入样本（{1}）"),
     ("Learn from my battles: this battle is fought with your settings (%s)", "从战斗中学习：本场采用你当前的原设置作对照（{1}）"),
     ("Learn from my battles: this battle wasn't counted (%s)", "从战斗中学习：本场未计入统计（{1}）"),

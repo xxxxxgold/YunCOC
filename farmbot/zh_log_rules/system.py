@@ -189,7 +189,6 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Couldn't open on farm %d", "未能打开实例 {1} 窗口"),
     ("Couldn't open the Play Store: %s", "未能打开 Google Play 商店：{1}"),
     ("Couldn't pick a profile: %s", "未能选择账号档案：{1}"),
-    ("Couldn't put the game in the background and back (%s)", "未能将游戏切后台再切回（{1}）"),
     ("Couldn't read the %s language file", "未能读取语言包文件 {1}"),
     ("Couldn't read the army: %s", "读取军队失败：{1}"),
     ("Couldn't read the saved recipes: %s", "读取已保存配方失败：{1}"),
