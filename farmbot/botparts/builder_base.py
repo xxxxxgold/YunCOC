@@ -102,9 +102,16 @@ class BuilderBaseMixin:
                 if self._left_selected:
                     village.deselect(self.game)
                     self._left_selected = False
-                self._centre_due = True  # (the boat: wherever the village was left)
-                self._centred(zoom=True)
-                builder.memory(self.game).already_zoomed = True
+                elif (builder.go_to_builder_base is builder._REAL_GO_TO_BUILDER_BASE
+                      and builder._find_scaled is builder._REAL_FIND_SCALED
+                      and getattr(self.game, "screen", None) is not None):
+                    boat = builder._find_scaled(self.game, T.BB_HOME_BOAT, refresh=False)
+                    if boat is not None and not builder._behind_battle(self.game, boat):
+                        builder.memory(self.game).already_zoomed = True
+                if not builder.memory(self.game).already_zoomed:
+                    self._centre_due = True  # (the boat: wherever the village was left)
+                    self._centred(zoom=True)
+                    builder.memory(self.game).already_zoomed = True
             try:
                 builder.go_to_builder_base(self.game)
             except builder.BuilderError as exc:

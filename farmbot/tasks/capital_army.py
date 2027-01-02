@@ -237,16 +237,27 @@ def _gray_cards(cards: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     return {n: cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) if im.ndim == 3 else im for n, im in cards.items()}
 
 
+def _read_unlocked_pages(game, cards: dict[str, np.ndarray]) -> tuple[set[str], list[dict[str, tuple[int, int]]], int]:
+    """Read both editor pages once, returning ``(unlocked, [page0, page1], current_page)``."""
+    gray = _gray_cards(cards)
+    unlocked: set[str] = set()
+    pages: list[dict[str, tuple[int, int]]] = []
+    for idx in range(2):
+        screen = game.refresh()
+        found = find_cards(screen, gray)
+        pages.append(found)
+        unlocked |= {n for n, at in found.items() if in_colour(screen, at)}
+        if idx == 0:
+            _page(game, True)
+    return unlocked, pages, 1
+
+
 def read_unlocked(game, cards: dict[str, np.ndarray]) -> set[str]:
     """The units in colour on both of the editor's pages: with the army
     emptied, every unit the clan has unlocked (and that fits). Ends on the
     first page."""
-    gray = _gray_cards(cards)
-    unlocked = set()
-    for forward in (True, False):
-        screen = game.refresh()
-        unlocked |= {n for n, at in find_cards(screen, gray).items() if in_colour(screen, at)}
-        _page(game, forward)
+    unlocked, _, _ = _read_unlocked_pages(game, cards)
+    _page(game, False)
     return unlocked
 
 
@@ -261,7 +272,7 @@ def _locate(game, name: str, cards: dict[str, np.ndarray], forward: list[bool]) 
     return None
 
 
-def _add(game, at: tuple[int, int], count: int) -> int:
+def _add(game, at: tuple[int, int], count: int, *, fresh: bool = False) -> int:
     """Taps a card ``count`` times, or (FILL) until it greys; returns the taps."""
     if count:
         for _ in range(count):
@@ -269,7 +280,10 @@ def _add(game, at: tuple[int, int], count: int) -> int:
             game.wait(TAP_GAP)
         return count
     taps = 0
-    while taps < FILL_MOST and in_colour(game.refresh(), at):
+    while taps < FILL_MOST:
+        screen = game.screen if (fresh and taps == 0 and getattr(game, "screen", None) is not None) else game.refresh()
+        if not in_colour(screen, at):
+            break
         for _ in range(FILL_BATCH):
             game.tap(*at)
             game.wait(TAP_GAP)
@@ -278,13 +292,16 @@ def _add(game, at: tuple[int, int], count: int) -> int:
     return taps
 
 
-def fill(game, plan: Plan, cards: dict[str, np.ndarray]) -> bool:
+def fill(game, plan: Plan, cards: dict[str, np.ndarray], *,
+         known_pages: list[dict[str, tuple[int, int]]] | None = None, page_idx: int = 0) -> bool:
     """Puts the plan's units in the (emptied) editor, the troops first.
     False if a card couldn't be found."""
     needed = {name: cards[name] for name, _ in plan.troops + plan.spells if name in cards}
     gray = _gray_cards(needed)
-    forward = [True]  # (the editor shows its first page)
-    page_cards: dict[str, tuple[int, int]] | None = None
+    forward = [page_idx == 0]
+    page_cards: dict[str, tuple[int, int]] | None = known_pages[page_idx] if known_pages else None
+    cur_page = page_idx
+    screen_fresh = known_pages is not None and getattr(game, "screen", None) is not None
     for name, count in plan.troops + plan.spells:
         if name not in gray:
             log.warning("Clan Capital: %s not found in the army editor", name.replace("_", " "))
@@ -293,16 +310,20 @@ def fill(game, plan: Plan, cards: dict[str, np.ndarray]) -> bool:
         for _ in range(2):
             if page_cards is None:
                 page_cards = find_cards(game.refresh(), gray)
+                screen_fresh = True
             at = page_cards.get(name)
             if at is not None:
                 break
             _page(game, forward[0])
             forward[0] = not forward[0]
-            page_cards = None
+            cur_page = 1 - cur_page
+            page_cards = known_pages[cur_page] if known_pages else None
+            screen_fresh = False
         if at is None:
             log.warning("Clan Capital: %s not found in the army editor", name.replace("_", " "))
             return False
-        _add(game, at, count)
+        _add(game, at, count, fresh=screen_fresh)
+        screen_fresh = (count == FILL)
     return True
 
 
@@ -320,25 +341,27 @@ def set_army(game, district: str, cards: dict[str, np.ndarray], history: dict | 
     if not game.wait_for(T.CAPITAL_ARMY_EDITOR, timeout=WINDOW_TIMEOUT):
         log.warning("Clan Capital: the army editor didn't open; attacking with the army as it is")
         return None
-    plan = None
+    saved = False
     aborted = False
     try:
         if not game.click(T.CAPITAL_ARMY_TRASH):
             return None
         game.wait(SETTLE)
-        unlocked = read_unlocked(game, cards)
+        unlocked, pages, page_idx = _read_unlocked_pages(game, cards)
         plan = choose(district, unlocked, history)
         if plan is None:
             log.warning("Clan Capital: none of the armies fits the units unlocked (%s)", ", ".join(sorted(unlocked)))
             return None
         log.info("Clan Capital: %s: the %s army (%s)", district, plan.name,
                  ", ".join(n.replace("_", " ") + (f" x{c}" if c else "") for n, c in plan.troops + plan.spells))
-        if not fill(game, plan, cards):
-            plan = None
+        if not fill(game, plan, cards, known_pages=pages, page_idx=page_idx):
             return None
+        steps = plan.troops + plan.spells
+        if not steps or steps[-1][1] != FILL:
+            game.refresh()
         if not game.click(T.CAPITAL_ARMY_SAVE):
-            plan = None
             return None
+        saved = True
         game.wait(SETTLE)
         return plan
     except (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp):
@@ -346,7 +369,7 @@ def set_army(game, district: str, cards: dict[str, np.ndarray], history: dict | 
         raise
     finally:
         stop = getattr(game, "stop_event", None)
-        if plan is None and not aborted and not (stop is not None and stop.is_set()) and game.has(T.CAPITAL_ARMY_CANCEL):
+        if not saved and not aborted and not (stop is not None and stop.is_set()) and game.has(T.CAPITAL_ARMY_CANCEL):
             game.refresh()
             if game.click(T.CAPITAL_ARMY_CANCEL):  # the army as it was
                 game.wait(SETTLE)

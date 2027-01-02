@@ -160,16 +160,26 @@ def _cn_webhook_payload(url: str, title: str, text: str) -> dict | None:
     return None
 
 
-def _post(url: str, payload: dict, files: dict) -> None:
+def _post(url: str, payload: dict, files: dict, extra: list[str] = ()) -> None:
     """Send the message, with the logo and any images attached."""
     headers = {"User-Agent": f"COCFARM/{__version__}"}
-    cn_body = _cn_webhook_payload(url, *plain(payload))
+    cn_body = _cn_webhook_payload(url, *plain(payload, list(extra)))
     if cn_body is not None:
         headers["Content-Type"] = "application/json; charset=utf-8"
         request = urllib.request.Request(url, data=json.dumps(cn_body, ensure_ascii=False).encode("utf-8"),
                                          headers=headers)
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            response.read()
+            raw = response.read()
+        if raw:
+            try:
+                ans = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                ans = None
+            if isinstance(ans, dict):
+                code = ans.get("errcode", ans.get("code", ans.get("StatusCode", 0)))
+                if code:
+                    detail = ans.get("errmsg") or ans.get("msg") or ans.get("StatusMessage") or str(code)
+                    raise OSError(f"Webhook returned error {code}: {detail}")
         return
     files = dict(files)
     logo = _logo()
@@ -290,8 +300,8 @@ def _desktop(title: str, body: str) -> None:
                           encoding="oem" if os.name == "nt" else "utf-8", errors="replace", timeout=30,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode:
-        raise OSError((done.stderr or done.stdout).strip().splitlines()[-1] if (done.stderr or done.stdout)
-                      else f"PowerShell exit code {done.returncode}")
+        msg = (done.stderr or done.stdout or "").strip()
+        raise OSError(msg.splitlines()[-1] if msg else f"PowerShell exit code {done.returncode}")
 
 
 def plain(payload: dict, extra: list[str] = ()) -> tuple[str, str]:
@@ -426,7 +436,8 @@ class Notifier:
         text = plain(payload, list(extra)) if self._uses_telegram or self.cfg.desktop else ("", "")
         channels = (
             ("Discord", "Discord message not sent", self.cfg.discord_webhook,
-             lambda: self._post(self.cfg.discord_webhook, payload, files)),
+             lambda: (self._post(self.cfg.discord_webhook, payload, files, extra)
+                      if self._post is _post else self._post(self.cfg.discord_webhook, payload, files))),
             ("Telegram", "Telegram message not sent", self._uses_telegram,
              lambda: self._telegram(self.cfg.telegram_token, self.cfg.telegram_chat_id, *text, files.get(LOOT_NAME))),
             ("Windows", "Windows notification not shown", self.cfg.desktop, lambda: self._desktop(*text)),

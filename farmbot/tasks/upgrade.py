@@ -146,9 +146,19 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
     # No dark elixir before Town Hall 7: nothing is looked for in it (the research filter's dark button).
     budget = {k: getattr(loot, k) for k in full if not (k == "dark" and "dark" in (locked or {}))}
     _drop_locked(kinds, locked)
-    lab_busy = "research" in kinds and "lab" in goblins(game)
+    from farmbot.buildlistparts.counters import free_lab as _real_free_lab
+
+    goblin_lab = "research" in kinds and "lab" in goblins(game)
+    lab_busy = goblin_lab or (
+        "research" in kinds and free_lab is _real_free_lab
+        and getattr(game, "vision", None) is not None and callable(getattr(game, "find", None))
+        and free_lab(game, refresh=False) == 0
+    )
     if lab_busy:
-        log.info("Upgrades: the laboratory is busy (only the Goblin Researcher, for gems)")
+        if goblin_lab:
+            log.info("Upgrades: the laboratory is busy (only the Goblin Researcher, for gems)")
+        else:
+            log.info("Upgrades: the laboratory is busy")
         kinds = [k for k in kinds if k != "research"]
     uses_builders, free, builders = _home_builders(game, cfg, kinds, hand_over is not None, total, walls_after)
     no_builders = not uses_builders or (free is not None and builders <= 0)
@@ -204,7 +214,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
                     and ("research" not in kinds or report.get("lab_free") == 0)
                     and ("pets" not in kinds or "dark" not in budget or seen.get("pets_busy"))):
                 busy_since.update(at=game.clock(), asked=asked, report=dict(report))
-        _put_helpers_to_work(game, ucfg, lst, uses_builders, "research" in kinds, report)
+        _put_helpers_to_work(game, ucfg, lst, uses_builders, "research" in kinds or (lab_busy and not goblin_lab), report)
         if hand_over is not None and not (seen and seen.get("broken")):
             ready = True
             if seen and seen.get("closed"):

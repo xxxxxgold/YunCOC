@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **英雄滑步缓存、都城编队翻页、部落战捐兵、打黑油与主/夜世界巡检全面提速**：
+  - `tasks/walk.py` 为 `_there()` 增加线程锁并将缓存键由 1% 血量精度改为颜色分桶 + `shortest` 长度，单场英雄滑步消除 ~30–40 次全屏 BGR→HSV 转换并修复多开并发 `RuntimeError`。
+  - `tasks/capital_army.py` 新增 `_read_unlocked_pages()` 在一次两页扫描中缓存单位坐标供 `fill()` 复用，省去无谓的 2.2 秒翻回第 1 页与 22 模板重扫；`tasks/war_donate.py` 在战前全阵捐兵间共享缩放缓存并首轮复用开窗 `read_cards()` 免除冗余刷屏与左边界空滑；`tasks/darkrun.py` 消除 `_zap()` 与 `_zap_fast()` 末轮共 2 次冗余 ADB 截屏。
+  - `botparts/village.py` 在 `maintain_village()` 中改用 `(None, None)` 失效哨兵替代置空 `None`（单次杂项操作后继续保留后续只读巡检的同帧复用，并保留战后结算读到的资源）；`botparts/upgrades.py` 修复刷墙在前时重复读库；`tasks/upgrade.py` 主世界开列表前先通过 `free_lab(refresh=False)` 早判实验室忙碌；`botparts/builder_base.py` 二次出航若当前帧已清晰见到未被遮挡的出航船直接跳过约 5 秒 `self._centred(zoom=True)`。
 - **出航先折活动栏免缩屏、捐兵模板缩放与多任务热路径去冗余截屏提速**：
   - `tasks/builder.py` 的 `go_to_builder_base()` 改为先在当前帧直接折叠展开的左下角活动栏（`fold_event_bar(refresh=False)`），再复用同帧定位 `T.BB_HOME_BOAT`/标记船，活动栏覆盖但画面已缩出时亦可直接跳过约 `5.5s` 的冗余 `zoom_out()`。
   - `tasks/donate.py` 在 `name_card()` 中按模板尺寸缓存缩放图消除每卡 ~60 次重复 `cv2.resize`，在 `_give()` 中复用首屏已读 `read_cards()` 结果；`commander.py` 的 `_begin()` 在打鱼模式下只要当前帧有效即复用 `attack._bar_cards(refresh=False)`；`tasks/{army,army_build,equipment,helpers,shop,switch_account}.py` 消除多处无操作后的冗余 `game.refresh()`（真机第 28 轮已实测命中的帮手关窗帧等）。
@@ -114,6 +118,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **跨进程模拟器声明、国内 Webhook 通知、可升级记录、历史缓存与异常取消保护修复**：
+  - `claims.py` 修复 `played_elsewhere()` 仅匹配 `instance_{mode}_*.json` 漏检默认蓝叠声明文件 `instance_bluestacks.json` 导致跨进程误杀活跃蓝叠实例的严重缺陷，并补充 `holder_elsewhere()` 供 `ldplayer.py` 在 `clear_port()` 中拦截跨进程误关另一套雷电实例；同时修复 `ldplayer.py` 中 `start_ad_watch()` 线程竞态与 `move_off_shared_port()` 未加锁遍历 `farms.active` 的问题。
+  - `notify.py` 修复企业微信/钉钉/飞书 Webhook 在 GUI 模式下丢失战利品汇总行（`extra`）且忽略 HTTP 200 响应体错误码（`errcode`/`code`/`StatusCode`）的缺陷，并修复 `_desktop()` 遇到纯空白错误输出触发 `IndexError` 崩溃的问题。
+  - `upgradable.py` 修复 `path_for()` 使用全局字符串替换破坏含 `"village"` 账号名路径的缺陷，并为 `_LOAD_CACHE` 补齐线程锁与 `save()` 原子落盘；`accounts.py` 的 `_tagged()` 拦截向 `player_tags.json` 误写入 `"?"`（`ASK`）哨兵；`history.py`、`bluestacks.py`、`accounts.py` 与 `botparts/village.py` 补齐同刻度等长重写时的 `_BOOKS` 缓存失效（引入 `st_ino` 与写后逐出）以及 `except OSError` 内临时文件 `unlink` 保护。
+  - `tasks/capital_army.py` 的 `set_army()` 改为按 `saved` 标记决定 `finally` 是否点击取消（防止选定方案后 `fill()` 异常遗留已清空的编队弹窗）并在末步定数点选后补刷屏再点保存；`tasks/export.py` 与 `tasks/war_donate.py` 补齐 `GameNotInstalled` 异常中止透传。
 - **配兵方案/指挥官/超级兵/OCR 裁剪/自动更新与录制器并发缺陷修复**：
   - `tasks/recipes.py` 将 `_open_tab()` 中的 `game.refresh()` 移出 `except Exception` 避免吞没 `Stopped`/`GameNotInFront`/`DeviceError`/`GameNotInstalled` 并导致 `finally` 在停机或切后台状态下误点关闭（`use_recipe` 与 `read_recipes` 同步补齐 `GameNotInstalled` 透传），并修复 `_x_peaks()` 在负坐标区域裁切后的偏移映射（改用钳位后的 `(x0, y0)`）。
   - `commander.py` 在 `Commander.command()` 入口对 `game.screen is None` 补齐刷新防止前置清边/闪震置空帧导致指挥官直接异常退出；在 `finish()` 中直接从已有帧读取宽度，避免战后写日志期间触发意外的实机 ADB 截屏与异常吞没。

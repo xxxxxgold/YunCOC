@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import logging
 import math
+import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Iterator
 
@@ -336,19 +337,27 @@ _REAL_HERO_HEALTH = armybar.hero_health
 
 
 _THERE: dict = {}
+_THERE_LOCK = threading.Lock()
 
 
 def _there(before: np.ndarray, health: float) -> list[tuple[int, int, int]]:
     """The bars on ``before`` (x, y, fill hue) a hero at ``health`` would
     match, worked out once a walk (a look is a screenshot and this, seen)."""
-    key = (id(before), int(before[::97, ::89].sum()), round(health, 2))  # (an id can be had again)
-    if key not in _THERE:
-        if len(_THERE) > 64 or any(k[0] != key[0] for k in _THERE):
-            _THERE.clear()
-        scale = before.shape[1] / FRAME_WIDTH
-        was = cv2.cvtColor(before, cv2.COLOR_BGR2HSV)
-        _THERE[key] = [(x, y, _fill(was, x, y, w, scale)) for x, y, w in _bars(before, health, hsv=was)]
-    return _THERE[key]
+    bucket = "g" if health > 0.6 else "w" if health < 0.4 else "gw"
+    shortest = round(min(8.0, max(5.0, 0.6 * FIELD_BAR * health)), 2)
+    key = (id(before), int(before[::97, ::89].sum()), bucket, shortest)  # (an id can be had again)
+    with _THERE_LOCK:
+        cached = _THERE.get(key)
+    if cached is not None:
+        return cached
+    scale = before.shape[1] / FRAME_WIDTH
+    was = cv2.cvtColor(before, cv2.COLOR_BGR2HSV)
+    bars = [(x, y, _fill(was, x, y, w, scale)) for x, y, w in _bars(before, health, hsv=was)]
+    with _THERE_LOCK:
+        while len(_THERE) >= 64:
+            _THERE.pop(next(iter(_THERE)))
+        _THERE[key] = bars
+    return bars
 
 
 def _like_hers(hsv: np.ndarray, x: int, y: int, w: int, health: float, hue: int | None, scale: float,

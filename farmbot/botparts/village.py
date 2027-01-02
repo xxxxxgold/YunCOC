@@ -179,14 +179,19 @@ class VillageMixin:
         self._centre_due = True  # (looked at by the first job that taps the map: see _centred)
         if self._home_fresh:
             self._centred()  # the village as the game just loaded it: kept as the centred one
+        settled_loot = None
         if self._pending:
             # Before collecting or training, which would blur the gain.
-            self._settle_attack(self.read_resources())
+            settled_loot = self.read_resources()
+            self._settle_attack(settled_loot)
+        settled_screen = getattr(self.game, "screen", None)
         self.read_storage_max()
         self.know_village()
         self.checkpoint()
         # "Village jobs in a new order": none of these needs another first.
-        self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+        cur_screen = getattr(self.game, "screen", None)
+        kept_loot = settled_loot if (cur_screen is not None and cur_screen is settled_screen) else None
+        self._idle_home = (cur_screen, kept_loot)
         try:
             for job in human.order(self.game.rng, [self._collect, self._loot_cart, self._gravestones],
                                    self.game.uses("chore_order")):
@@ -195,11 +200,11 @@ class VillageMixin:
             self._extra(self._craft_orders)
             self._idle_home = None
             self._extra(self._army)
-            self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+            self._idle_home = (getattr(self.game, "screen", None), None)
             self._extra(self._shop_gift)
             self._idle_home = None
             self._extra(self._claim_rewards)  # (before the snacks: one may be among them)
-            self._idle_home = (self.game.screen, None) if getattr(self.game, "screen", None) is not None else None
+            self._idle_home = (getattr(self.game, "screen", None), None)
             self._extra(self._snacks)
         finally:
             self._idle_home = None
@@ -265,7 +270,10 @@ class VillageMixin:
             temp.write_text(json.dumps({k: v.isoformat() for k, v in ran.items()}), encoding="utf-8")
             os.replace(temp, path)
         except OSError as exc:
-            temp.unlink(missing_ok=True)
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
             log.debug("Couldn't save %s: %s", path, exc)
 
     def _idle_refresh(self):
@@ -438,7 +446,8 @@ class VillageMixin:
                                    for b in bubbles.find(screen)):
                             kinds = ()
                 if kinds:
-                    self._idle_home = None
+                    if getattr(self, "_idle_home", None) is not None:
+                        self._idle_home = (None, None)
                     self._centred()
                     village.collect_resources(self.game, kinds)
                 self._since_home_collect = 0
@@ -475,7 +484,8 @@ class VillageMixin:
         last = getattr(self, "_snack_badge", None)
         if last is not None and snacks.same_badge(last[0], number) and now < last[1]:
             return
-        self._idle_home = None
+        if getattr(self, "_idle_home", None) is not None:
+            self._idle_home = (None, None)
         game._snack_box = (game.screen, box)
         used = snacks.use_snacks(game)
         if used == 0:
@@ -501,7 +511,8 @@ class VillageMixin:
                 self.game.refresh()
             if not shop.waiting(self.game):
                 return
-            self._idle_home = None
+            if getattr(self, "_idle_home", None) is not None:
+                self._idle_home = (None, None)
             self.status("Claiming the Shop's free gift")
             self._shop_after = now + SHOP_AGAIN  # (failed, or stopped by an error: not at every visit)
             if not shop.claim_free(self.game):
@@ -563,7 +574,8 @@ class VillageMixin:
             idle() if callable(idle) else self.game.refresh()
             if craft.station(self.game) is None:
                 return
-        self._idle_home = None
+        if getattr(self, "_idle_home", None) is not None:
+            self._idle_home = (None, None)
         self._centred()
         craft.craft_orders(self.game)
 
@@ -574,7 +586,8 @@ class VillageMixin:
                 log.info("Loot cart: left for later (the storages are full)")
                 return
             if self._shows(T.LOOT_CART):
-                self._idle_home = None
+                if getattr(self, "_idle_home", None) is not None:
+                    self._idle_home = (None, None)
                 self._centred()
                 village.collect_loot_cart(self.game)
 
@@ -596,13 +609,15 @@ class VillageMixin:
             log.info("Treasury: left for later (the storages are full)")
             self._treasury_after = now + TREASURY_FULL_RETRY
             return
-        self._idle_home = None
+        if getattr(self, "_idle_home", None) is not None:
+            self._idle_home = (None, None)
         self._centred()
         done = village.collect_treasury(self.game)
         self._treasury_after = now + (TREASURY_EVERY if done else TREASURY_FULL_RETRY)
 
     def _gravestones(self) -> None:
         if self.config.bot.clear_gravestones and self._shows(T.GRAVESTONE):
-            self._idle_home = None
+            if getattr(self, "_idle_home", None) is not None:
+                self._idle_home = (None, None)
             self._centred()
             village.clear_gravestones(self.game)

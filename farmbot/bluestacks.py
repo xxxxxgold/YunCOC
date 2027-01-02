@@ -389,7 +389,10 @@ def _save_conf(install: Install, data: bytes) -> None:
         temp.write_bytes(data)
         os.replace(temp, conf)
     except OSError as exc:  # (held by BlueStacks' own programs, or not this Windows user's to write)
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise DeviceError(f"BlueStacks' settings couldn't be changed: {exc}") from exc
 
 

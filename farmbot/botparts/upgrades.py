@@ -66,7 +66,7 @@ class UpgradesMixin:
         if cfg.walls.enabled:
             self.status("Upgrading walls")
             # (With the list still open, the numbers beside it aren't read: the upgrades say what's left.)
-            reuse_loot = handed.get("loot") or (loot if not full and not equip_ran else None)
+            reuse_loot = handed.get("loot") or (loot if (not full or not before) and not equip_ran else None)
             walls_full = (self.full_storages(loot=reuse_loot)
                           if cfg.walls.only_when_full or self._saving_for_builder() else None)
             # Walls leave the gold searching needs: spent below it, there'd be no more battles to earn it back.

@@ -1227,6 +1227,7 @@ def attack(game: Game, cfg: BuilderConfig, on_stage: Callable[[int], None] | Non
 
 
 _REAL_FIND_SCALED = _find_scaled
+_REAL_GO_TO_BUILDER_BASE = go_to_builder_base
 _REAL_HOME_BOAT = _home_boat
 _REAL_FOLD_EVENT_BAR = village.fold_event_bar
 _REAL_PICK_CORNER = pick_corner

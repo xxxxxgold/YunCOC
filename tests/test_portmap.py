@@ -10,7 +10,7 @@ from farmbot.config import DeviceConfig
 from farmbot.instances import Choice
 from farmbot.mumu import _end_rivals, _ldplayer_in_use  # (the real ones: conftest swaps them out for every test)
 
-from tests.test_bluestacks import Clock, FakeAdb, make_install
+from test_bluestacks import Clock, FakeAdb, make_install
 
 
 def mumu(index):

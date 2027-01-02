@@ -87,7 +87,7 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
                  lock: str | None = None) -> str | None:
     """The village export (the game's JSON), or None if it couldn't be had.
     Leaves the village as it found it, with the windows closed."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     clipboard = clipboard or default_clipboard()
@@ -103,7 +103,7 @@ def copy_village(game: Game, clipboard: Clipboard | None = None, now: Callable[[
         aborted = False
         try:
             text = _copy(game, clipboard, now)
-        except (Stopped, GameNotInFront, DeviceError):
+        except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
             aborted = True
             raise
         finally:

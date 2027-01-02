@@ -119,9 +119,14 @@ def _upgrade_header(path: Path) -> None:
             csv.writer(f).writerow(COLUMNS)
             f.write(rest)
         os.replace(temp, path)
+        with _BOOKS_LOCK:
+            _BOOKS.pop(path, None)
     except OSError as exc:  # (open in a spreadsheet, say: tried again at the next attack)
         log.debug("The attack log's header wasn't rewritten: %s", exc)
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def times_of(path: str | Path, accounts: list[str]) -> dict[str, list[str]]:
@@ -182,8 +187,13 @@ def _rewrite(path: Path, account_for: Callable[[str, str], str | None]) -> None:
             writer.writerow(header)
             writer.writerows(lines)
         os.replace(temp, path)
+        with _BOOKS_LOCK:
+            _BOOKS.pop(path, None)
     except OSError:
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
 
@@ -508,7 +518,7 @@ def book(path: str | Path, today: date | None = None) -> Book:
         stat = path.stat()
     except OSError:
         return Book(since=since)
-    key = (stat.st_size, stat.st_mtime_ns, since)
+    key = (stat.st_size, stat.st_mtime_ns, stat.st_ino, since)
     with _BOOKS_LOCK:
         known = _BOOKS.get(path)
         if known is None or known[0] != key:
@@ -599,7 +609,10 @@ def _save_totals(path: Path, found: Book, data: bytes) -> None:
         os.replace(temp, target)
     except OSError as exc:  # (only slower without it)
         log.debug("The history's totals weren't kept: %s", exc)
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def totals_for(path: str | Path, day: date) -> tuple[int, Loot]:

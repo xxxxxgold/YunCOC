@@ -211,7 +211,8 @@ def played_elsewhere(mode: str, folder: Path | None = None, pid: int | None = No
     folder = folder or FOLDER
     pid = os.getpid() if pid is None else pid
     try:
-        paths = list(folder.glob(f"instance_{mode}_*.json"))
+        paths = [p for p in folder.glob(f"instance_{mode}*.json")
+                 if p.stem == f"instance_{mode}" or p.stem.startswith(f"instance_{mode}_")]
     except OSError:
         return None
     for path in paths:
@@ -221,7 +222,13 @@ def played_elsewhere(mode: str, folder: Path | None = None, pid: int | None = No
     return None
 
 
+def holder_elsewhere(name: str, folder: Path | None = None, pid: int | None = None) -> int | None:
+    """The farm of another running COCFARM program holding ``name``, or None."""
+    pid = os.getpid() if pid is None else pid
+    held = _read(_path(name, folder or FOLDER))
+    return _as_int(held.get("farm")) if _holder(held, pid) else None
+
+
 def held_elsewhere(name: str, folder: Path | None = None, pid: int | None = None) -> bool:
     """True if another running COCFARM program holds ``name``."""
-    pid = os.getpid() if pid is None else pid
-    return _holder(_read(_path(name, folder or FOLDER)), pid)
+    return holder_elsewhere(name, folder, pid) is not None

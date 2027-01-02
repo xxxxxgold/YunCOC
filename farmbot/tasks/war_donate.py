@@ -176,7 +176,8 @@ def _slots(screen: np.ndarray) -> list[tuple[int, int]]:
     return out
 
 
-def inside(game: Game, screen: np.ndarray, pictures: Sequence[tuple[str, np.ndarray]]) -> dict[str, int]:
+def inside(game: Game, screen: np.ndarray, pictures: Sequence[tuple[str, np.ndarray]],
+           *, resize_cache: dict[tuple[int, int, int], np.ndarray] | None = None) -> dict[str, int]:
     """The units in the base's castle and how many of each, whoever gave
     them, as far as their cards can be told."""
     try:
@@ -184,7 +185,7 @@ def inside(game: Game, screen: np.ndarray, pictures: Sequence[tuple[str, np.ndar
     except (FileNotFoundError, ValueError):
         return {}
     troops = [(n, p) for n, p in pictures if n not in BY_NAME or BY_NAME[n].kind == "troop"]
-    resized_cache: dict[tuple[int, int, int], np.ndarray] = {}
+    resized_cache: dict[tuple[int, int, int], np.ndarray] = resize_cache if resize_cache is not None else {}
     out: dict[str, int] = {}
     h, w = screen.shape[:2]
     y0, y1 = max(0, SLOTS.y + SLOT_HEAD), min(h, SLOTS.y + SLOTS.h)
@@ -300,7 +301,8 @@ def show_home_map(game: Game) -> None:
         game.refresh()
 
 
-def _nothing_fits(game: Game, pictures: Sequence[tuple[str, np.ndarray]], dy: int, name: str) -> bool:
+def _nothing_fits(game: Game, pictures: Sequence[tuple[str, np.ndarray]], dy: int, name: str,
+                  *, shown: Sequence[donate.DonateCard] | None = None, at_start: bool = False) -> bool:
     """Before giving ``name``: its card brought on show if the row was left
     past it (the base before leaves it part way along too). True if every
     card on show is grey: the base is full, or the window closed."""
@@ -311,17 +313,24 @@ def _nothing_fits(game: Game, pictures: Sequence[tuple[str, np.ndarray]], dy: in
         screen = game.refresh()
         return donate.read_cards(screen, layout.troop_rows, pictures, dy, layout)
 
-    if not _window_open(game):
-        return True
-    shown = cards()
+    if shown is None:
+        if not _window_open(game):
+            return True
+        shown = cards()
     if any(c.name == name for c in shown) and any(c.available for c in shown):
         return False
+    if at_start:
+        return not any(c.available for c in shown)
     donate._flick_along(game, layout.troop_rows, dy, back=True, win=layout)
     return not any(c.available for c in cards())
 
 
+_REAL_NOTHING_FITS = _nothing_fits
+_REAL_INSIDE = inside
+
+
 def give(game: Game, cfg: WarConfig, base: int, pictures: Sequence[tuple[str, np.ndarray]],
-         dry_run: bool = False) -> int:
+         dry_run: bool = False, *, resize_cache: dict[tuple[int, int, int], np.ndarray] | None = None) -> int:
     """Fill the base whose panel shows, as far as there's anything to give
     it. Returns the units given."""
     screen = game.screen if game.screen is not None else game.refresh()
@@ -336,7 +345,11 @@ def give(game: Game, cfg: WarConfig, base: int, pictures: Sequence[tuple[str, np
     if not can_donate(screen, button):
         log.info("War base %d: its Donate button is grey: this account can't give to it", base)
         return 0
-    has = inside(game, screen, pictures) if fill is None or fill.given else {}
+    if fill is None or fill.given:
+        has = (inside(game, screen, pictures, resize_cache=resize_cache)
+               if inside is _REAL_INSIDE else inside(game, screen, pictures))
+    else:
+        has = {}
     army = army_for(cfg, fill.room if fill else None)
     wanted = still_wanted(army, has)
     holds = (f"{fill.given}/{fill.room}" if fill else "fill not read") + (
@@ -348,6 +361,7 @@ def give(game: Game, cfg: WarConfig, base: int, pictures: Sequence[tuple[str, np
         name if n is None else f"{n} {name}" for name, n in wanted))
     if dry_run:
         return 0
+    was_open = _window_open(game) if callable(getattr(game, "find", None)) else False
     if not _open_window(game):
         log.info("War base %d: its donate window didn't open", base)
         return 0
@@ -355,14 +369,21 @@ def give(game: Game, cfg: WarConfig, base: int, pictures: Sequence[tuple[str, np
     dy = donate.wait_for_cards(game, layout)
     if dy is None:
         return 0
-    if donate.pays_with_gems(game.screen, donate.read_cards(game.screen, layout.troop_rows, pictures, dy, layout)):
+    opening_cards = donate.read_cards(game.screen, layout.troop_rows, pictures, dy, layout)
+    if donate.pays_with_gems(game.screen, opening_cards):
         raise war.WarError("the donate window is set to pay with gems: not donating (switch it back to elixir)")
     given = 0
     try:
         # One unit at a time: given together, one whose card comes first in the row would go
         # before one picked ahead of it (the Archers would take the Ice Golems' room).
-        for name, n in wanted:
-            if given >= donate.MAX_TAPS or _nothing_fits(game, pictures, dy, name):
+        for idx, (name, n) in enumerate(wanted):
+            if given >= donate.MAX_TAPS:
+                break
+            if idx == 0 and _nothing_fits is _REAL_NOTHING_FITS:
+                empty = _nothing_fits(game, pictures, dy, name, shown=opening_cards, at_start=not was_open)
+            else:
+                empty = _nothing_fits(game, pictures, dy, name)
+            if empty:
                 break
             given += donate._give(game, layout.troop_rows, [name], False, pictures, donate.MAX_TAPS - given,
                                   {name: n}, win=layout)
@@ -373,6 +394,9 @@ def give(game: Game, cfg: WarConfig, base: int, pictures: Sequence[tuple[str, np
     if after is not None:
         log.info("War base %d: now %d/%d", base, after.given, after.room)
     return given
+
+
+_REAL_GIVE = give
 
 
 def _to_base(game: Game, base: int) -> None:
@@ -390,7 +414,7 @@ def donate_to_all(game: Game, cfg: WarConfig, dry_run: bool = False) -> int:
     """Fill every war base of the clan, from the home village and back to
     it. Returns the units given. Raises :class:`NotPreparationDay` when the
     war isn't on it, :class:`NotInWar` when this account isn't in it. ``dry_run``: looks at every base, gives nothing."""
-    from farmbot.device import DeviceError
+    from farmbot.device import DeviceError, GameNotInstalled
     from farmbot.game import GameNotInFront, Stopped
 
     if not cfg.donate_army and not (cfg.donate_by == "room" and any(cfg.donate_presets.values())):
@@ -399,6 +423,7 @@ def donate_to_all(game: Game, cfg: WarConfig, dry_run: bool = False) -> int:
         return 0
     all_pictures = donate._pictures(str(Path(game.vision.library.root) / T.DONATE_ITEM_DIR))
     pictures = [(n, p) for n, p in all_pictures if n not in BY_NAME or BY_NAME[n].kind == "troop"]
+    resize_cache: dict[tuple[int, int, int], np.ndarray] = {}
     total = bases = 0
     aborted = False
     try:
@@ -414,7 +439,8 @@ def donate_to_all(game: Game, cfg: WarConfig, dry_run: bool = False) -> int:
         _to_base(game, 1)
         reopened = 0
         for base in range(1, war.MOST_BASES + 1):
-            given = give(game, cfg, base, pictures, dry_run)
+            given = (give(game, cfg, base, pictures, dry_run, resize_cache=resize_cache)
+                     if give is _REAL_GIVE else give(game, cfg, base, pictures, dry_run))
             total += given
             bases += given > 0
             if game.screen is None:
@@ -427,7 +453,7 @@ def donate_to_all(game: Game, cfg: WarConfig, dry_run: bool = False) -> int:
                 _to_base(game, base)
             if not war.step(game, war.NEXT):
                 break
-    except (Stopped, GameNotInFront, DeviceError):
+    except (Stopped, GameNotInFront, DeviceError, GameNotInstalled):
         aborted = True
         raise
     finally:

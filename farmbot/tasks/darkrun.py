@@ -177,11 +177,12 @@ def _lightning_card(game: Game, cfg: Config) -> Card | None:
     return card
 
 
-def _dark_left(game: Game, cfg: Config) -> int | None:
+def _dark_left(game: Game, cfg: Config, *, refresh: bool = True) -> int | None:
     """The base's dark elixir on a new screen, or None if it isn't read.
     0 is not read too: ``read_loot`` gives it for a number it can't make
     out, and a base picked for its dark elixir still has the storage's."""
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     loot = attack.loot_left(game, cfg)
     return (loot.dark or None) if loot is not None else None
 
@@ -253,14 +254,15 @@ def _zap_fast(game: Game, cfg: Config, drills: list[Point], card: Card, count: i
     else:
         turns = [(at, taps) for at, taps in zip(drills, shares(count, len(drills), each)) if taps]
     on: dict[Point, int] = {}
-    for at, taps in turns:
+    for idx, (at, taps) in enumerate(turns):
         if spent():
             break
         drop = aim_point(game, at, cfg)
         cast.extend([(card, getattr(game, "bar_page", 0))] * taps)
         attack.cast_burst(game, card, drop, taps, cfg)
         on[at] = on.get(at, 0) + taps
-        game.refresh()  # (the card as it is now, for spent())
+        if idx + 1 < len(turns) and (count is None or len(cast) < count):
+            game.refresh()  # (the card as it is now, for spent())
     if not on:
         log.info("Dark elixir run: no Lightning left for the drills")
         return
@@ -287,7 +289,7 @@ def _zap(game: Game, cfg: Config, drills: list[Point], cast: list[tuple[Card, in
         return
     # The card's box and count are kept from here on: once selected it isn't found by its frame.
     count = attack.read_count(game, card, cfg)
-    left = _dark_left(game, cfg)  # (as shown, with any loot boost in it, like the search's number)
+    left = _dark_left(game, cfg, refresh=False)  # (as shown, with any loot boost in it, like the search's number)
 
     def spent() -> bool:
         # (a tap on the map with the card empty could drop whatever the game selects next; a

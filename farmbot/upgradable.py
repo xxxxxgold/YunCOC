@@ -14,8 +14,11 @@ longer counts (all back at once), and it's read again once a day.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +47,7 @@ def path_for(village_path: str | Path | None) -> Path | None:
     if village_path is None:
         return None
     p = Path(village_path)
-    return p.with_name(p.name.replace("village", "upgradable") if "village" in p.name
+    return p.with_name(p.name[:-len("village.json")] + "upgradable.json" if p.name.endswith("village.json")
                        else p.stem + ".upgradable.json")
 
 
@@ -54,6 +57,7 @@ def levels(village: townhall.Village) -> tuple[int, int]:
 
 
 _LOAD_CACHE: dict[str, tuple[tuple[int, int], dict[str, Seen]]] = {}
+_LOAD_LOCK = threading.Lock()
 
 
 def load(path: str | Path | None) -> dict[str, Seen]:
@@ -65,18 +69,21 @@ def load(path: str | Path | None) -> dict[str, Seen]:
     try:
         st = p.stat()
         stamp = (st.st_mtime_ns, st.st_size)
-        cached = _LOAD_CACHE.get(key)
-        if cached is not None and cached[0] == stamp:
-            return dict(cached[1])
+        with _LOAD_LOCK:
+            cached = _LOAD_CACHE.get(key)
+            if cached is not None and cached[0] == stamp:
+                return dict(cached[1])
         data = json.loads(p.read_text(encoding="utf-8"))
         parsed = {k: Seen(int(v["town_hall"]), int(v["lab"]), str(v["on"]), frozenset(map(str, v["names"])))
                   for k, v in data.items() if k in KINDS}
-        if len(_LOAD_CACHE) >= 16:
-            _LOAD_CACHE.clear()
-        _LOAD_CACHE[key] = (stamp, parsed)
+        with _LOAD_LOCK:
+            if len(_LOAD_CACHE) >= 16:
+                _LOAD_CACHE.clear()
+            _LOAD_CACHE[key] = (stamp, parsed)
         return dict(parsed)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        _LOAD_CACHE.pop(key, None)
+        with _LOAD_LOCK:
+            _LOAD_CACHE.pop(key, None)
         return {}
 
 
@@ -89,8 +96,16 @@ def save(path: str | Path, which: str, village: townhall.Village, names: set[str
     kept[which] = {"town_hall": th, "lab": lab, "on": on, "names": sorted(names)}
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    _LOAD_CACHE.pop(str(path), None)
+    temp = path.with_name(f".{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise
+    with _LOAD_LOCK:
+        _LOAD_CACHE.pop(str(path), None)
 
 
 def current(path: str | Path | None, village: townhall.Village | None, which: str) -> Seen | None:

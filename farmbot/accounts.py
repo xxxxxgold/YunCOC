@@ -619,7 +619,10 @@ class Profiles:
                 temp.write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
                 os.replace(temp, target)
             except OSError as exc:  # (renamed all the same: it's known by its picture)
-                temp.unlink(missing_ok=True)
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 log.info("Couldn't keep the profile's earlier name: %s", exc)
 
 
@@ -899,7 +902,7 @@ def _tagged(profiles: Profiles, tag: str, ask: bool, told: tuple[str | None, boo
     """``told``, its profile kept as the one for ``tag``; ASK if its tag isn't known yet and can be read."""
     if ask and told[0] and told[0] != ASK and not profiles.player_tags.kept(told[0]):
         return ASK, False
-    if tag and told[0]:
+    if tag and told[0] and told[0] != ASK:
         profiles.player_tags.link(tag, told[0])
     return told
 

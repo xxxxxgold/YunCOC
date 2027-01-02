@@ -462,13 +462,14 @@ def start_ad_watch(installs: list[Install]) -> None:
                 with _ad_watch_lock:
                     left = _ad_watch["until"] - time.monotonic()
                     current = list(_ad_watch.get("installs") or installs)
-                if left <= 0 and not first:
-                    return
+                    if left <= 0 and not first:
+                        _ad_watch["thread"] = None
+                        return
                 first = False
                 watch_ad_windows(current, seconds=max(left, 0.0))
 
         _ad_watch["thread"] = thread = threading.Thread(target=watch, name="ldplayer-ads", daemon=True)
-    thread.start()
+        thread.start()
 
 
 def _running(install: Install, index: int, run: Runner) -> bool:
@@ -535,10 +536,18 @@ def clear_port(install: Install, inst: Instance, installs: list[Install], run: R
             return cfg.ldplayer_index == inst.index and mine is not None and mine.path == other.path
 
         farm = farms.farm_playing(kind, holds)
-        if farm is None and kind != "ldplayer":  # nor another COCFARM program's (it shuts all of them)
+        if farm is None:
             from farmbot import claims
 
-            farm = claims.played_elsewhere(kind)
+            if kind != "ldplayer":  # nor another COCFARM program's (it shuts all of them)
+                farm = claims.played_elsewhere(kind)
+            elif other is not None:
+                ld_names = [other.name] + ([""] if installs and other.path == installs[0].path else [])
+                for ld_name in ld_names:
+                    farm = claims.holder_elsewhere(claims.instance_name(
+                        DeviceConfig(mode="ldplayer", ldplayer=ld_name, ldplayer_index=inst.index)))
+                    if farm is not None:
+                        break
         if farm is not None:  # never close another farm's emulator
             holder = other.name if other else farms.EMULATOR_NAMES[kind]
             message = (f"farm {farm}'s {holder} is using port {inst.port}, which {install.name} instance "
@@ -630,7 +639,9 @@ def move_off_shared_port(cfg: DeviceConfig, install: Install, inst: Instance, in
 
     avoid = _used_elsewhere(install, installs, run)
     me = farms.current() or 1  # nor a number whose port a farm playing now wants (MuMu's first: 5555)
-    avoid |= portmap.ldplayer_avoid(install.name, [d for n, d in list(farms.active.items()) if n != me])
+    with farms._state_lock:
+        active_items = list(farms.active.items())
+    avoid |= portmap.ldplayer_avoid(install.name, [d for n, d in active_items if n != me])
     if owner_of is not None:  # ports held by other programs (MuMu: 5555): never copied to
         listed = {i.index for i in instances(install, run)}
         avoid |= {k for k in range(len(listed) + len(avoid) + 2) if k not in listed and owner_of(5555 + 2 * k)}
