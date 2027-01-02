@@ -236,14 +236,14 @@ class WarsRaidsMixin:
                 card._adjustViewSize()
                 _refit(card)
 
-        levels.resized = lambda: QTimer.singleShot(0, fit)
+        levels.resized = lambda: QTimer.singleShot(0, card, fit)
         card_width = {"w": -1}
 
         def new_width() -> None:
             # (a new width rewraps the level buttons; not its height, which changes every frame as it opens)
             if card.width() != card_width["w"]:
                 card_width["w"] = card.width()
-                QTimer.singleShot(0, fit)
+                QTimer.singleShot(0, card, fit)
 
         _on_resize(card, new_width)
         error = self.preset_errors[path] = CaptionLabel("")

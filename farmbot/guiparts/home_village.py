@@ -1102,7 +1102,7 @@ class HomeVillageMixin:
                 return
             last_width["w"] = card.width()
             count_tabs()
-            QTimer.singleShot(0, fit)
+            QTimer.singleShot(0, card, fit)
 
         _on_resize(card, resized_card)
         for heading in groups:

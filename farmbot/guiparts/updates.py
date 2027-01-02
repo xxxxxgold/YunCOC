@@ -92,7 +92,7 @@ class UpdatesMixin:
         """Open the tab with the update's progress, scrolled down to it (it's at the bottom)."""
         self.show_page("Settings", "app")
         body = self.pages["Settings"].tab_pages["app"]
-        QTimer.singleShot(50, lambda: body.ensureWidgetVisible(self.update_card, 0, 80))
+        QTimer.singleShot(50, body, lambda: body.ensureWidgetVisible(self.update_card, 0, 80))
 
     def _download_update(self) -> None:
         import webbrowser

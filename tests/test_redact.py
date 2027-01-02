@@ -141,3 +141,56 @@ def test_a_smaller_screen_still_finds_chat_and_a_war_map():
     for name, said in (("clan_chat.webp", "chat"), ("war_enemy_map.png", "war")):
         small = cv2.resize(screen(name), (860, 672), interpolation=cv2.INTER_AREA)
         assert getattr(redact.block(small, TemplateLibrary(TEMPLATES)), said), name
+
+
+def test_redact_editor_clears_drag_on_mid_drag_delete_undo_and_escape():
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    from farmbot.guiparts.canvas import RedactEditor
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    editor = RedactEditor()
+    editor.resize(300, 200)
+    image = np.full((200, 300, 3), 180, np.uint8)
+    editor.set_image(image, [("by hand", Rect(20, 20, 60, 50))])
+
+    def mouse(kind, x, y, button=Qt.LeftButton):
+        pt = QPointF(x, y)
+        return QMouseEvent(kind, pt, pt, button, button, Qt.NoModifier)
+
+    # Start dragging the box, then delete it mid-drag before move/release arrives.
+    c = editor.shown(editor.areas[0][1]).center()
+    editor.mousePressEvent(mouse(QEvent.MouseButtonPress, c.x(), c.y()))
+    assert editor._drag is not None and editor.selected == 0
+    editor.remove_selected()
+    assert editor._drag is None and editor.areas == []
+    editor.mouseMoveEvent(mouse(QEvent.MouseMove, c.x() + 30, c.y() + 25))
+    editor.mouseReleaseEvent(mouse(QEvent.MouseButtonRelease, c.x() + 30, c.y() + 25))
+    assert editor._drag is None
+
+    # Undo restores the box; start dragging again, hit Escape mid-drag, then move/release.
+    editor.undo()
+    assert len(editor.areas) == 1
+    c = editor.shown(editor.areas[0][1]).center()
+    editor.mousePressEvent(mouse(QEvent.MouseButtonPress, c.x(), c.y()))
+    assert editor._drag is not None and editor.selected == 0
+    editor.keyPressEvent(QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    assert editor._drag is None and editor.selected is None
+    editor.mouseMoveEvent(mouse(QEvent.MouseMove, c.x() + 40, c.y() + 30))
+    editor.mouseReleaseEvent(mouse(QEvent.MouseButtonRelease, c.x() + 40, c.y() + 30))
+    assert editor._drag is None
+
+    # Stale drag with out-of-range selected index must not crash on move/release.
+    editor.selected = 99
+    editor._drag = ("move", editor._to_image(c), Rect(20, 20, 60, 50), False)
+    editor.mouseMoveEvent(mouse(QEvent.MouseMove, c.x() + 20, c.y() + 15))
+    assert editor._drag is None
+    editor._drag = ("move", editor._to_image(c), Rect(20, 20, 60, 50), False)
+    editor.mouseReleaseEvent(mouse(QEvent.MouseButtonRelease, c.x() + 20, c.y() + 15))
+    assert editor._drag is None
+    editor.close()

@@ -128,11 +128,11 @@ class RedactEditor(QWidget):
 
     # ---- what's shown
     def set_image(self, image: np.ndarray, areas: list[tuple[str, Rect]]) -> None:
-        self.image, self.areas, self.selected, self._history = image, list(areas), None, []
+        self.image, self.areas, self.selected, self._history, self._drag = image, list(areas), None, [], None
         self._render()
 
     def clear(self) -> None:
-        self.image, self.areas, self.selected, self._history = None, [], None, []
+        self.image, self.areas, self.selected, self._history, self._drag = None, [], None, [], None
         self._view, self._pixmap = None, None
         self.update()
 
@@ -162,10 +162,12 @@ class RedactEditor(QWidget):
 
     def undo(self) -> None:
         if self._history:
+            self._drag = None
             self.areas, self.selected = self._history.pop()
             self._changed()
 
     def add(self, what: str, rect: Rect) -> None:
+        self._drag = None
         self._remember()
         self.areas.append((what, rect))
         self.selected = len(self.areas) - 1
@@ -173,12 +175,14 @@ class RedactEditor(QWidget):
 
     def remove_selected(self) -> None:
         if self.selected is not None:
+            self._drag = None
             self._remember()
             del self.areas[self.selected]
             self.selected = None
             self._changed()
 
     def reset(self, areas: list[tuple[str, Rect]]) -> None:
+        self._drag = None
         self._remember()
         self.areas, self.selected = list(areas), None
         self._changed()
@@ -253,6 +257,9 @@ class RedactEditor(QWidget):
             _, part = self.hit(pos)
             self.setCursor(self._CURSORS.get(part, Qt.CrossCursor))
             return
+        if self._pixmap is None or self.selected is None or not (0 <= self.selected < len(self.areas)):
+            self._drag = None
+            return
         part, start, b, _new = self._drag
         at = self._to_image(pos)
         dx, dy = at.x() - start.x(), at.y() - start.y()
@@ -283,6 +290,8 @@ class RedactEditor(QWidget):
             return
         _part, _start, before, new = self._drag
         self._drag = None
+        if self.selected is None or not (0 <= self.selected < len(self.areas)):
+            return
         r = self.areas[self.selected][1]
         if new and (r.w < self.SMALLEST or r.h < self.SMALLEST):  # a click, not a box: just picks nothing
             self.areas.pop()
@@ -298,6 +307,7 @@ class RedactEditor(QWidget):
         elif event.key() == Qt.Key_Z and event.modifiers() & Qt.ControlModifier:
             self.undo()
         elif event.key() == Qt.Key_Escape and self.selected is not None:
+            self._drag = None
             self.selected = None
             self._changed()
         else:

@@ -503,7 +503,7 @@ class FormStateMixin:
         self.show_page(page_key, tab)
         page = self.pages[page_key]
         body = page.tab_pages[tab] if tab is not None else page
-        QTimer.singleShot(50, lambda: body.ensureWidgetVisible(card, 0, 80))
+        QTimer.singleShot(50, body, lambda: body.ensureWidgetVisible(card, 0, 80))
 
     def _autosave(self) -> bool:
         self.save_failed = False  # (the file couldn't be written: no mistake in a setting)

@@ -100,6 +100,23 @@ def test_the_loot_card_is_drawn_with_the_window():
     assert card.shape[1] > card.shape[0] * 2  # three columns side by side
 
 
+def test_loot_image_returns_none_from_worker_thread():
+    import os
+    import threading
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from farmbot.notify import loot_image
+
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    results = []
+    worker = threading.Thread(target=lambda: results.append(loot_image(Loot(100, 200, 300))))
+    worker.start()
+    worker.join()
+    assert results == [None]
+
+
 def test_breaks_come_after_a_random_number_of_attacks(make_game):
     cfg = Config()
     cfg.schedule.breaks = True

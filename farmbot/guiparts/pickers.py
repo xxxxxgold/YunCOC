@@ -533,7 +533,7 @@ class CastleArmies(QWidget):
             item.setSizeHint(QSize(0, ORDER_ROW))
             lst.addItem(item)
             lst.setItemWidget(item, count_row(count, lambda button, it=item: self._count_clicked(it, button),
-                                              lambda it=item: QTimer.singleShot(0, lambda: self._remove(it))))
+                                              lambda it=item: QTimer.singleShot(0, self, lambda it=it: self._remove(it))))
         lst.blockSignals(False)
         row = lst.sizeHintForRow(0) if entries else ORDER_ROW
         lst.setFixedHeight(max(min(len(entries), ARMY_ROWS), 1) * row + 2 * lst.frameWidth() + 4)
@@ -564,6 +564,10 @@ class CastleArmies(QWidget):
         self._changed()
 
     def _remove(self, item: QListWidgetItem) -> None:
+        from shiboken6 import isValid
+
+        if not isValid(item) or not isValid(self.list):
+            return
         row = self.list.row(item)
         if row < 0:
             return

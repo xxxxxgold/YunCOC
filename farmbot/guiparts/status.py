@@ -32,8 +32,8 @@ class StatusMixin:
 
         def scroll() -> None:  # once the open log is laid out and fitted
             self._fit_log()
-            QTimer.singleShot(0, self._scroll_to_watch)
-        QTimer.singleShot(0, scroll)
+            QTimer.singleShot(0, self, self._scroll_to_watch)
+        QTimer.singleShot(0, self, scroll)
 
     def _scroll_to_watch(self) -> None:
         """The village's panel at the top of the window; remembered, so the
@@ -58,9 +58,11 @@ class StatusMixin:
         viewport.setUpdatesEnabled(False)
 
         def thaw() -> None:
-            self._keep_watch_view()
-            viewport.setUpdatesEnabled(True)
-        QTimer.singleShot(WATCH_HOLD_MS, thaw)
+            try:
+                self._keep_watch_view()
+            finally:
+                viewport.setUpdatesEnabled(True)
+        QTimer.singleShot(WATCH_HOLD_MS, viewport, thaw)
 
     def _stop_watching(self, *_) -> None:  # scrolled by hand: leave the page where it's put
         self._watching = False
@@ -84,7 +86,7 @@ class StatusMixin:
             at_end = lines.value() >= lines.maximum() - 2
             self.log_view.setFixedHeight(max(height, 40))
             if at_end:  # following the newest lines: still on them at the new height
-                QTimer.singleShot(0, lambda: lines.setValue(lines.maximum()))
+                QTimer.singleShot(0, lines, lambda: lines.setValue(lines.maximum()))
 
     def _fit_log_soon(self) -> None:
         if not getattr(self, "_log_fit_due", False):

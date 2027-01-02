@@ -96,12 +96,13 @@ def loot_image(loot: Loot) -> bytes | None:
     side, each icon over its amount. Needs the window's Qt (for its
     fonts); None without it."""
     try:
-        from PySide6.QtCore import QBuffer, QRectF, Qt
+        from PySide6.QtCore import QBuffer, QRectF, Qt, QThread
         from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QImage, QPainter
 
         from farmbot import icons
 
-        if QGuiApplication.instance() is None:
+        app = QGuiApplication.instance()
+        if app is None or QThread.currentThread() != app.thread():
             return None
         icon, pad, gap, text_h = 40, 14, 6, 28
         font = QFont("Segoe UI")

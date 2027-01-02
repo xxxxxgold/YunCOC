@@ -1070,6 +1070,10 @@ def test_what_to_give_war_bases_shows_one_way_at_a_time(app, tmp_path):
         assert _fold(one).card.contentLabel.text() == "1 Ice Golem, 1 Furnace, 1 Ice Golem, 1 Furnace, Archer"
         one._remove(one.list.item(3))
         assert army.get() == start and window._value("war.donate_army") == start
+        stale = one.list.item(0)
+        one.list.clear()
+        one._remove(stale)  # deleted C++ item must not raise RuntimeError
+        one.show_level(one.level)
         assert not army_card.isHidden() and sizes_card.isHidden()
         by.set("room")
         window._changed(save=False)
