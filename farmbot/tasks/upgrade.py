@@ -166,7 +166,7 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
     lst = HOME if ucfg.town_hall else leaving_town_hall(HOME)
     try:
         forget_filters(game)  # a new round: its filters as the game has them, not known
-        if not _open_list(game):
+        if not (_open_list(game, refresh=False) if _open_list is _REAL_OPEN_LIST else _open_list(game)):
             return 0
         if survey is not None:
             _survey(game, survey, {"buildings": ucfg.buildings,
@@ -228,7 +228,12 @@ def _home_builders(game: Game, cfg: Config, kinds: list[str], handing_over: bool
     them the upgrades may use). The free ones are read for the walls too when ``handing_over``."""
     ucfg = cfg.upgrade
     uses_builders = bool({"hero", "building"} & set(kinds))
-    free = free_builders(game) if uses_builders or handing_over else None
+    from farmbot.buildlistparts.counters import free_builders as _real_free_builders
+
+    free = (
+        (free_builders(game, refresh=False) if free_builders is _real_free_builders else free_builders(game))
+        if uses_builders or handing_over else None
+    )
     if not uses_builders:
         builders = 0
     elif total:
@@ -243,13 +248,24 @@ def _put_helpers_to_work(game: Game, ucfg, lst: BuildList, buildings: bool, rese
     """The idle helpers, onto what's under way with the most time left: the
     Builder's Apprentice if buildings or heroes were upgraded, the Lab
     Assistant if research was (each from his own tab of the list)."""
+    from farmbot.tasks.build_list import open_tab as _real_open_tab
+    from farmbot.tasks.helpers import assign_helper as _real_assign_helper
+
+    fresh = False
     for on, wanted, helper, key in ((ucfg.apprentice, buildings, APPRENTICE, "apprentice"),
                                     (ucfg.lab_assistant, research, LAB_ASSISTANT, "lab_assistant")):
-        if not (on and wanted and all(game.has(n) for n in needed(helper)) and _list_open(game, lst)):
+        if not (on and wanted and all(game.has(n) for n in needed(helper))
+                and (_list_open(game, lst, refresh=not fresh) if _list_open is _REAL_LIST_OPEN else _list_open(game, lst))):
             continue
-        open_tab(game, helper.tab, lst)
-        if assign_helper(game, helper) and report is not None:
+        if open_tab is _real_open_tab:
+            open_tab(game, helper.tab, lst, refresh=False)
+        else:
+            open_tab(game, helper.tab, lst)
+        assigned = (assign_helper(game, helper, refresh=False)
+                    if assign_helper is _real_assign_helper else assign_helper(game, helper))
+        if assigned and report is not None:
             report[key] = True
+        fresh = not assigned
 
 
 def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader, full: set[str],
@@ -295,12 +311,17 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
 
         # The counters over Build ("1/2" builders, "0/1" the Star Laboratory)
         # first: with nothing free, the list isn't opened at all.
-        builders, free = 0, free_builders(game) if uses_builders else None
+        from farmbot.buildlistparts.counters import free_builders as _real_free_builders
+        from farmbot.buildlistparts.counters import free_lab as _real_free_lab
+
+        builders, free = 0, (
+            (free_builders(game, refresh=False) if free_builders is _real_free_builders else free_builders(game))
+            if uses_builders else None
+        )
         if free is not None:
             builders = usable(free)
-        from farmbot.buildlistparts.counters import free_lab as _real_free_lab
         lab_busy = "research" in kinds and (
-            free_lab(game, refresh=not uses_builders) if free_lab is _real_free_lab else free_lab(game)
+            free_lab(game, refresh=False) if free_lab is _real_free_lab else free_lab(game)
         ) == 0
         if lab_busy:
             log.info("Upgrades: the star laboratory is busy")
@@ -316,7 +337,7 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
             log.info("Upgrades: nothing can start (no builder to use%s): the Build list stays shut",
                      ", the star laboratory busy" if lab_busy else "")
             return 0
-        if not _open_list(game):
+        if not (_open_list(game, refresh=False) if _open_list is _REAL_OPEN_LIST else _open_list(game)):
             return 0
         opened = True
         if {"hero", "building"} & set(kinds):
@@ -453,8 +474,9 @@ def _open(game: Game, read_resources: Reader, full: set[str]) -> dict[str, int] 
     return None if loot is None else {k: getattr(loot, k) for k in full}
 
 
-def _open_list(game: Game) -> bool:
-    game.refresh()
+def _open_list(game: Game, *, refresh: bool = True) -> bool:
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     top = _list_top(game)
     if not game.click(T.BUILD) or not (game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT, region=top)
                                        if top is not None else game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT)):
@@ -462,6 +484,9 @@ def _open_list(game: Game) -> bool:
         return False
     game.wait(LIST_OPEN_WAIT)
     return True
+
+
+_REAL_OPEN_LIST = _open_list
 
 
 def _leave(game: Game) -> None:
@@ -497,18 +522,22 @@ def _spend(game: Game, row: Row, budget: dict[str, int], read_resources: Reader,
     return outcome
 
 
-def _list_open(game: Game, lst: BuildList) -> bool:
+def _list_open(game: Game, lst: BuildList, *, refresh: bool = True) -> bool:
     """Open the list again if building something closed it (opening it
     also drops what was just built, which stays selected). It opens on
     the tab and filter it had, so the tab is tapped only if it isn't lit.
     False if it won't open."""
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     if list_shown(game):
         return True
     if not _open_list(game):
         return False
     open_tab(game, "buildings", lst)
     return True
+
+
+_REAL_LIST_OPEN = _list_open
 
 
 def _free_buildings(game: Game, lst: BuildList) -> int:

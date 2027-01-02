@@ -31,13 +31,14 @@ SEPARATOR_SCORE = 0.65  # the "/" reads as a poor digit
 TAB_COUNTER = (45, 55, 30)
 
 
-def free_builders(game: Game) -> int | None:
+def free_builders(game: Game, *, refresh: bool = True) -> int | None:
     """Free builders, from the counter above the Build button ("3/5": 3).
     With every builder busy the game offers its Goblin Builder (a goblin over
     the counter, "1/7"), who costs gems: 0."""
     if not game.has(T.BUILD):
         return None
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     build = game.find(T.BUILD)
     if build is None:
         return None

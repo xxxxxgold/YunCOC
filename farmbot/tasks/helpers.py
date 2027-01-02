@@ -88,7 +88,7 @@ def _window_close_region(game: Game) -> Rect:
     return WINDOW_CLOSE
 
 
-def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
+def assign_helper(game: Game, helper: Helper = APPRENTICE, *, refresh: bool = True) -> bool:
     """With the list's tab for ``helper`` open: an idle helper is put on
     what's under way with the most time left. True if he was. The list is
     left open."""
@@ -97,7 +97,8 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
 
     if not all(game.has(n) for n in needed(helper)):
         return False
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     bubble = idle_bubble(game, helper)
     if bubble is None:
         return False

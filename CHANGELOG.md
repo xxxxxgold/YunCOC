@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **真机录制驱动的零动作重复截屏大幅削减（升级、筛选、帮手、捐兵与夜世界返航）**：
+  - `buildlistparts/counters.py` 与 `tasks/{build_list,upgrade,helpers}.py` 为 `free_builders()`、`open_tab()`、`assign_helper()`、`_open_list()` 与 `_list_open()` 补齐 `refresh: bool = True` 复用开关（配合 `_REAL_*` 桩函数守卫），消除读取资源后连续查工人/开列表、`_set_filter()` 跨 3 组静态筛选按钮连截 4 帧及 `_put_helpers_to_work()` 连续空查帮手的冗余 ADB 截屏。
+  - `tasks/clan.py` 在 `_scroll_chat()` 与 `_chat_to_newest()` 落定后标记 `fresh_chat = True` 跳过 `_chat_shown()` 的二次截屏，并在 `_close_chat(refresh=False)` 优先复用当前帧上的关窗按钮；`tasks/builder.py` 的 `go_to_home_village()` 仅在真实执行过拖动/回主岛找船时等待 `GLIDE_SETTLE` 并二次寻船（免除未拖动时的 ~1.1 秒空等与重复截屏）。
+  - MuMu 真机第 23 → 24 轮同流程全量录制前后实测：总截屏次数由 `141` 次降至 `124` 次（净减 `17` 次无动作重复截屏），升级阶段截屏由 `34` 次降至 `23` 次（减少 32%），主世界查建造者由 `303–466ms` 降至 `23–27ms`，筛选面板开闭由 `5.06s` 降至 `3.85s`。
 - **历史收益柱图绘制、星级奖励检测与配置写盘提速**：
   - `history_view.py` 将 `LootBars.paintEvent()` 内的峰值、列宽、色值与 RTL 计算外提至循环外，对窄柱（`<=2px`）改用 `fillRect` 免除冗余 `QPainterPath` 二次贝塞尔曲线构建（300 天柱图实测仅 `2.61ms/帧`，较此前 `~20.6ms` 提速约 `7.9×`），并预计算 `_star()` 单位星标顶点偏移。
   - `starbonus.py` 优先复用同帧已缓存的 `T.BATTLE` 匹配结果，未命中时将搜索收敛至左下 1/6 区域（真机帧实测 `T.BATTLE` 定位由 `7.39ms` 降至 `2.32ms`，提速 `3.19×`；同帧复用缓存仅 `0.16ms`）。

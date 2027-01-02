@@ -83,14 +83,23 @@ def close_chat(game: Game) -> None:
     _close_chat(game)
 
 
-def _close_chat(game: Game) -> None:
+def _close_chat(game: Game, *, refresh: bool = True) -> None:
     game._clan_chat_screen = None
     if not game.has(T.CLOSE_CHAT):
         return
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     if game.click(T.CLOSE_CHAT):
         game.screen = None
         game.wait(CHAT_SLIDE)
+    elif not refresh:
+        game.refresh()
+        if game.click(T.CLOSE_CHAT):
+            game.screen = None
+            game.wait(CHAT_SLIDE)
+
+
+_REAL_CLOSE_CHAT = _close_chat
 
 
 def read_timer(game: Game) -> tuple[int, str] | None:
@@ -581,11 +590,13 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
             if more:
                 top = not _scroll_chat(game, up=True)
                 pages += not top
+                fresh_chat = True
                 continue
             if not pages:
                 break  # (all of the chat is on show)
             _chat_to_newest(game)
             back = True
+            fresh_chat = True
             continue
         opened += 1
         request = requests[0]
@@ -610,7 +621,10 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
     if pages and not back and _chat_shown(game):
         _chat_to_newest(game)
     if close:
-        _close_chat(game)
+        if _close_chat is _REAL_CLOSE_CHAT:
+            _close_chat(game, refresh=False)
+        else:
+            _close_chat(game)
     if donated:
         log.info("Donated %d unit(s) to %d request(s)", donated, done)
     return donated

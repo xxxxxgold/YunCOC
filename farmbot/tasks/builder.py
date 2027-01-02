@@ -234,21 +234,26 @@ def go_to_home_village(game: Game) -> bool:
     if not already:
         game.zoom_out()
     boat = _boat_uncovered(game)
+    dragged = False
     if boat is None:
         # Fresh from loading, the dock sits under the resource bars (top
         # right): drag the map down to bring it into view.
         game.swipe(*BOAT_DRAG)
         game.wait(DRAG_SETTLE)
         boat = _boat_uncovered(game)
+        dragged = True
     if boat is None:
         log.info("Boat home not in view: looking for it at the first base")
         boat = _boat_at_first_base(game)
+        dragged = True
     for tries in range(2):
         if boat is None:
             log.info("Boat to the home village not visible")
             return False
-        game.wait(GLIDE_SETTLE)  # (found while the view still glided from a drag: found again where it stopped)
-        boat = _find_scaled(game, T.BB_BUILDER_BOAT) or boat
+        if dragged:
+            game.wait(GLIDE_SETTLE)  # (found while the view still glided from a drag: found again where it stopped)
+            boat = _find_scaled(game, T.BB_BUILDER_BOAT) or boat
+            dragged = False
         game.tap(*boat)
         if _home_loaded(game, HOME_LOADS):
             log.info("Sailed back to the home village")

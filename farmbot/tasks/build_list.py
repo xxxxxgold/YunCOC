@@ -210,12 +210,16 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
     game.tap_match(button)
     if not sorts or not _until(game, shown, MENU_OPENS):
         game.wait(FILTER_MENU_WAIT)  # (no sort pictures to see it by: as long as it takes)
+        need_refresh = True
     else:
         _still(game, menu, MENU_OPENS)  # it slides open: its buttons found where they stop
+        need_refresh = False
     ok, grey = True, False
     for group, wanted in ((tuple(lst.resource_filter.values()), resource), (TYPE_BUTTONS, kind),
                           (SORT_BUTTONS, sort)):
-        game.refresh()
+        if need_refresh or getattr(game, "screen", None) is None:
+            game.refresh()
+            need_refresh = False
         for name in group:
             m = game.has(name) and name != wanted and game.find(name, region=menu)
             if m and _lit(game.screen, m):
@@ -241,12 +245,13 @@ def _set_filter(game: Game, resource: str | None, kind: str | None, sort: str | 
     return ok, grey
 
 
-def open_tab(game: Game, tab: str, lst: BuildList = HOME) -> None:
+def open_tab(game: Game, tab: str, lst: BuildList = HOME, *, refresh: bool = True) -> None:
     """Open ``tab``, unless it's open already. A tap on a tab is sometimes
     missed, so it's tapped once more if the tab still isn't lit (or, when
     the tabs can't be told apart, if the list's title didn't change)."""
     game.list_tab = None  # (known again once it's open)
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     if tab_open(game, tab, lst):
         game.list_tab = (lst.builder_base, tab)
         return
