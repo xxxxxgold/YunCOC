@@ -33,11 +33,13 @@ def _ring(edges: dict[str, list[Point]], center: Point | None):
     deploy ring that way."""
     every = [p for pts in edges.values() for p in pts]
     cx, cy = center or base_center(edges)
-    rx = max(max(abs(x - cx) for x, _ in every), 1)
-    ry = max(max(abs(y - cy) for _, y in every), 1)
+    rx = max((abs(x - cx) for x, _ in every), default=1) or 1
+    ry = max((abs(y - cy) for _, y in every), default=1) or 1
     angles = [(math.atan2((y - cy) / ry, (x - cx) / rx), (x, y)) for x, y in every]
 
     def toward(angle: float) -> tuple[float, float]:
+        if not angles:
+            return cx + rx * math.cos(angle), cy + ry * math.sin(angle)
         def off(a: float) -> float:
             return abs((a - angle + math.pi) % math.tau - math.pi)
 
@@ -207,7 +209,7 @@ def rim_points(edges: dict[str, list[Point]], center: Point | None, count: int, 
         corner = max(right) if right else min(left)
         if (corner[0] - width / 2) * (1 if right else -1) > 0:
             cx, cy = width / 2, corner[1]
-    rx = max(max(abs(x - cx) for x, _ in every), 1)
+    rx = max((abs(x - cx) for x, _ in every), default=1) or 1
     ry = rx * RIM_ISO
     along = [s for s in CORNERS if s in (sides or ())]
     if along and len(along) < len(CORNERS):
@@ -269,8 +271,9 @@ def clear_of_bar(spots: list[Point], game: Game, cfg: Config) -> list[Point]:
         return spots
     h, w = game.screen.shape[:2]
     bar = Rect.from_list(cfg.bar.band).resolve(w, h).y
-    low = (getattr(game, "bar_top", None) or bar) - BAR_CLEAR
-    return [(min(max(x, BAR_CLEAR), w - BAR_CLEAR), min(max(y, BAR_CLEAR), low)) for x, y in spots]
+    low = max(BAR_CLEAR, (getattr(game, "bar_top", None) or bar) - BAR_CLEAR)
+    right = max(BAR_CLEAR, w - BAR_CLEAR)
+    return [(min(max(x, BAR_CLEAR), right), min(max(y, BAR_CLEAR), low)) for x, y in spots]
 
 
 def safe_spell_spot(spot: Point, game: Game, cfg: Config) -> Point:

@@ -179,3 +179,11 @@ def test_every_shipped_picture_finds_its_own_kind(kind):
         paste(screen, picture, (500, 400))
         found = darkelixir.find(vision, screen, clock=lambda: 0)  # (however slow the PC)
         assert [(f.kind, f.at) for f in found] == [(kind, (500, 400))], name
+
+
+def test_darkelixir_clamps_small_frames_and_oob_surest():
+    assert darkelixir.area((0, 0, 3)).shape == (0, 0)
+    small = darkelixir.area((100, 200, 3))
+    assert not small.any()  # band negative y clamped to 0, no leaked top rows
+    inside = np.ones((50, 50), np.uint8)
+    assert darkelixir.surest([(0.9, "drill", (99, 99)), (0.8, "drill", (-1, 5))], inside) == []

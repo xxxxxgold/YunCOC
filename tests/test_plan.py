@@ -934,6 +934,6 @@ def test_spaces_zero_count_corner_toward_and_empty_push_spot():
     assert plan.spaces({"dragon": 0, "giant": 2}) == (0, 10)
     assert plan.spaces({"dragon": None, "healer": 4}) == (20, 0)
     edges = {"nw": [(100, 100)], "se": [(500, 500)]}
-    assert plan.focus_sides(edges, RED, ALL, "corner", toward=[(120, 120)]) is None
+    assert plan.focus_sides(edges, RED, ALL, "corner", toward=[(120, 120)]) == ["nw"]
     assert plan.push_spot({}, (400, 300), ["nw"], 0.4) == (400, 300)
     assert plan.push_spot({}, None, ["nw"], 0.4) == (0, 0)

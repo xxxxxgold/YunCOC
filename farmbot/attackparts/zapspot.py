@@ -105,7 +105,7 @@ def aim(game: Game, cfg: Config, edges: dict[str, list[Point]], center: Point | 
 
     screen = game.refresh()
     air = buildings.find(game.vision, screen, T.AIR_DEFENSE, buildings.AIR_DEFENSE_LIKENESS)
-    if not known:
+    if known is None:
         known = [(t.name, t.at) for t in
                  commander.find_targets(game.vision, screen, edges, center, commander.Army(kind="air"), air)]
         known.sort(key=lambda k: -commander.DANGER["big"].get(k[0], 0))
@@ -121,14 +121,15 @@ def aim(game: Game, cfg: Config, edges: dict[str, list[Point]], center: Point | 
     width = screen.shape[1]
     found = [(n, stands_at(n, at, width)) for n, at in known]
     # (one under a button can't be hit: another is picked)
-    picked = choose([(n, at) for n, at in found if darkrun.aimable(at, game, cfg)], wanted, center, front, width)
+    aimable = [(n, at) for n, at in found if darkrun.aimable(at, game, cfg)]
+    picked = choose(aimable, wanted, center, front, width)
     links = diag.links(("Lightning goes for", "attack.lightning_target"))
     if picked is None:
         log.info("Lightning: none of the defenses it could go for was found on this base", extra=links)
         return None
     name, spot, caught = picked
     if not darkrun.aimable(spot, game, cfg):
-        spot = min((at for n, at in found if n == name), key=lambda at: math.dist(at, spot))
+        spot = min((at for n, at in aimable if n == name), key=lambda at: math.dist(at, spot))
     asked = commander.TARGET_TEXT.get(wanted)
     log.info("Lightning: at the corner of the %s, %s%s%s", commander.TARGET_TEXT[name], spot,
              f", {caught} more beside it" if caught else "",

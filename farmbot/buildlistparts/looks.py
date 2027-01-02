@@ -24,8 +24,8 @@ def row_look(screen: np.ndarray, y: int, h: int) -> tuple:
     white lettering each column of it has, shrunk to LOOK_SIZE; () if off
     the screen."""
     height, width = screen.shape[:2]
-    x0, x1 = max(width - round(LOOK_X[0] * h), 0), width - round(LOOK_X[1] * h)
-    y0, y1 = max(y - round(LOOK_Y[0] * h), 0), y - round(LOOK_Y[1] * h)
+    x0, x1 = max(width - round(LOOK_X[0] * h), 0), min(width - round(LOOK_X[1] * h), width)
+    y0, y1 = max(y - round(LOOK_Y[0] * h), 0), min(y - round(LOOK_Y[1] * h), height)
     if x1 <= x0 or y1 <= y0:
         return ()
     hsv = cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)

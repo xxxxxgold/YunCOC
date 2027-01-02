@@ -57,12 +57,13 @@ def free_builders(game: Game) -> int | None:
     return free
 
 
-def free_lab(game: Game) -> int | None:
+def free_lab(game: Game, *, refresh: bool = True) -> int | None:
     """The laboratory's free count, from its counter above the Build button
     beside the builders' ("0/1": busy). None if it can't be read."""
     if not game.has(T.BUILD):
         return None
-    game.refresh()
+    if refresh or getattr(game, "screen", None) is None:
+        game.refresh()
     build = game.find(T.BUILD)
     if build is None:
         return None

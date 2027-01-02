@@ -33,7 +33,7 @@ def warden_pick(game: Game, screen: np.ndarray, card: Card, want: str) -> Point 
     if not library.has(name):
         return None
     top = max(card.top - int(WARDEN_PICK_UP * screen.shape[0]), 0)
-    area = screen[top:card.top]
+    area = screen[top:max(card.top, 0)]
     other = [p for n, pictures in WARDEN_PICKS.items() if n != want and library.has(pictures)
              for _, p in library.get(pictures)]
     best, at = WARDEN_PICK_LIKENESS, None
@@ -96,7 +96,10 @@ def hero_pictures(game: Game) -> dict[str, list[np.ndarray]]:
 
 def hero_likeness(screen: np.ndarray, card: Card, pictures: list[np.ndarray]) -> float:
     """How much ``card`` looks like a hero's ``pictures``, in grey (0 to 1)."""
-    area = cv2.cvtColor(armybar.card_art(screen, card, armybar.ART_SLACK), cv2.COLOR_BGR2GRAY)
+    art = armybar.card_art(screen, card, armybar.ART_SLACK)
+    if not art.size:
+        return 0.0
+    area = cv2.cvtColor(art, cv2.COLOR_BGR2GRAY)
     return max((float(cv2.matchTemplate(area, p, cv2.TM_CCOEFF_NORMED).max()) for p in pictures
                 if area.shape[0] >= p.shape[0] and area.shape[1] >= p.shape[1]), default=0.0)
 

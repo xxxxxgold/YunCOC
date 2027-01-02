@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from farmbot.geometry import Point
+from farmbot.geometry import Point, Rect
 
 if TYPE_CHECKING:
     from farmbot.vision import Vision
@@ -45,13 +45,14 @@ WIZARD_TOWER_LIKENESS = 0.72
 APART = 0.6  # matches nearer than this share of the picture's size are the same building
 
 
-def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKENESS) -> list[Point]:
+def find(vision: Vision, screen: np.ndarray, name: str, threshold: float = LIKENESS,
+         region: Rect | None = None) -> list[Point]:
     """Where the building ``name`` (a picture folder) stands on ``screen``,
     one point per building, best match first. [] if none, or no picture."""
     if screen is None or not vision.library.has(name):
         return []
     found: list[tuple[float, Point, int]] = []
-    for match in sorted(vision.find_all(screen, name, threshold), key=lambda m: -m.score):
+    for match in sorted(vision.find_all(screen, name, threshold, region=region), key=lambda m: -m.score):
         reach = APART * max(match.w, match.h)
         if all(abs(match.x - x) > reach or abs(match.y - y) > reach for _, (x, y), _ in found):
             found.append((match.score, (match.x, match.y), max(match.w, match.h)))

@@ -168,3 +168,24 @@ def test_the_picked_defense_goes_before_the_air_defenses_when_farming(make_game,
     monkeypatch.setattr(attack, "cast_together", lambda game, card, at, *a: cast.append(at))
     attack.attack(game, cfg, for_stars=False)
     assert cast and set(cast) == {(480, 300)}
+
+
+def test_zapspot_aim_respects_empty_known_and_filters_unaimable_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot import buildings, commander
+    from farmbot.tasks import darkrun
+
+    cfg = Config()
+    cfg.attack.lightning_target = "monolith"
+    screen = np.zeros((672, 860, 3), np.uint8)
+    game = SimpleNamespace(refresh=lambda: screen, vision=None)
+    monkeypatch.setattr(buildings, "find", lambda *a, **k: [])
+    monkeypatch.setattr(commander, "find_targets",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not re-scan when known=[]")))
+    assert zapspot.aim(game, cfg, {}, (430, 336), None, known=[]) is None
+
+    # Unaimalbe monolith near corner must not be picked by fallback.
+    monkeypatch.setattr(darkrun, "aimable", lambda pt, g, c: pt[0] >= 300)
+    spot = zapspot.aim(game, cfg, {}, (430, 336), None,
+                       known=[("monolith", (295, 300)), ("monolith", (305, 300))])
+    assert spot is not None and spot[0] >= 300

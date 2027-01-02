@@ -27,27 +27,35 @@ def normalize(image: np.ndarray, height: int = REFERENCE_HEIGHT, ui_scale: float
     h, w = image.shape[:2]
     if ui_scale > 0:
         height = round(height / ui_scale)
-    if not height or h == height:
+    if height <= 0 or h <= 0 or w <= 0 or h == height:
         return image
     interpolation = cv2.INTER_AREA if height < h else cv2.INTER_LINEAR
-    return cv2.resize(image, (round(w * height / h), height), interpolation=interpolation)
+    return cv2.resize(image, (max(1, round(w * height / h)), height), interpolation=interpolation)
 
 
 def detect_ui_scale(image: np.ndarray, vision: Vision, names: list[str], threshold: float | None = None) -> float | None:
     """The UI scale at which any of ``names`` matches best on a raw screenshot,
     or ``None`` if none of them is on the screen at any scale."""
+    if image is None or image.size == 0:
+        return None
+    templates = [image_ for name in names if vision.library.has(name) for _, image_ in vision.library.get(name)]
+    if not templates:
+        return None
     threshold = vision.default_threshold if threshold is None else threshold
     screen = normalize(image)
+    if screen.shape[0] < 2 or screen.shape[1] < 2:
+        return None
     small = cv2.resize(screen, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
-    templates = [image_ for name in names if vision.library.has(name) for _, image_ in vision.library.get(name)]
 
     def score(scale: float, coarse: bool = False) -> float:
         area, factor = (small, scale / 2) if coarse else (screen, scale)
         best = 0.0
         for template in templates:
-            t = cv2.resize(template, None, fx=factor, fy=factor, interpolation=cv2.INTER_AREA if coarse else cv2.INTER_LINEAR)
-            if t.shape[0] <= area.shape[0] and t.shape[1] <= area.shape[1]:
-                best = max(best, float(cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))[1]))
+            th, tw = round(template.shape[0] * factor), round(template.shape[1] * factor)
+            if th < 1 or tw < 1 or th > area.shape[0] or tw > area.shape[1]:
+                continue
+            t = cv2.resize(template, (tw, th), interpolation=cv2.INTER_AREA if coarse else cv2.INTER_LINEAR)
+            best = max(best, float(cv2.minMaxLoc(cv2.matchTemplate(area, t, cv2.TM_CCOEFF_NORMED))[1]))
         return best
 
     # Each size is its own match, and matchTemplate lets go of the GIL: tried side by side.

@@ -7,6 +7,11 @@
 ## [未发布]
 
 ### 优化
+- **真机捕获的商店放置按钮、ORB 特征匹配、非草地阵型分析与冗余截屏全面提速**：
+  - `buildlistparts/windows.py` 的 `placing()` 在未检测到 `T.PLACE_CANCEL` 红叉时直接短路返回，跳过实机耗达 `984ms` 的全屏 `T.PLACE_OK` 多尺度扫描，命中红叉时也将 `T.PLACE_OK` 收敛至红叉右侧紧邻区域；`tasks/shop.py` 将 `_leave()` 的 `T.CLOSE` 收敛至右上象限。
+  - `gameparts/views.py` 的 `_features()` 改为先裁剪 `VIEW_AREA` 再灰度化与运行 ORB 特征提取（实测提速 `3.3×–3.8×`，`74.3ms` → `19.4ms`，与黄金回归基准完全一致）。
+  - `deployzone.py` 与 `basescore.py` 在单次 `detect()` 内复用 `ground()` 并支持 `fallback_busy=True` 跳过 `unknown_ground` 分支的重复 `texture()`/`busy_base()` 计算（非草地阵型每阵省约 `45–85ms`）；`buildings.py` 新增可选 `region` 裁剪参数。
+  - `attackparts/bar.py`（`bar_fits()` 改用 `_current()`、`_bar_on()` 直接恢复已缓存 `screen` 省去 4× 冗余 `_rescale()`）、`attackparts/points.py`（`warden_points()` 改用 `_current()`）、`attackparts/ending.py`（`read_result()` 复用刚锚定帧）、`buildlistparts/counters.py` + `tasks/upgrade.py`（`free_lab(refresh=False)` 复用 `free_builders()` 截屏）与 `attackparts/zapspot.py`（区分 `known is None` 与空列表 `[]` 免除 4 秒重复强防扫描）消除 5 处热路径冗余截屏与扫描。
 - **账号管理面板缓存、多语言校验与夜世界唤醒读取提速**：
   - `accounts.py` 为 `SupercellIds`、`PlayerTags` 与 `Profiles.picture()` 增加基于 `(路径, mtime_ns, size)` 的 `@lru_cache` 缓存，消除多开界面每秒刷新时重复解析 JSON 与解码 PNG 造成的 ~42ms/tick 主线程卡顿。
   - `packaging/locales.py` 在 `check()` 中单次读取 `en.json` 并预先提取英文占位符与复数词尾，消除 30 语种循环内 ~33,000 次重复正则扫描（单次校验提速约 0.7–0.85s）。
@@ -34,6 +39,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **建造列表、部署区域、黑油检测、战局条与视图缩放边界防崩全面加固**：
+  - `buildlistparts/{reading,looks,windows}.py` 修复 `price_affordable()`、`_median_hsv()`、`list_ends_here()`、`list_still()`、`row_look()` 与 `shows_gems()` 在贴边/小图下的负切片回绕与空图 `cv2.error`，修复 `priced()` 访问夜世界缺省 `"dark"` 图标 `KeyError`，并保护 `pay_button()`/`asks_for_gems()` 遇 `game.screen is None`。
+  - `attackparts/zapspot.py` 修复角落不可点击时回退遍历未过滤列表误选按钮下防御的问题；`attackparts/{heroes,bar,ending,points,spells}.py` 补齐 `hero_likeness()` 空卡图、`warden_pick()` 负上界、`bar_scrolled()`/`_bar_strip()` 空窄条、`_bar_on()` 遇 `game.raw is None`、`_steady_result()` 空屏、`base_center()`/`_ring()`/`rim_points()` 空边与 `clear_of_bar()` 负下界防护。
+  - `deployzone.py` 修复共线凸包 `m00 == 0` 除零、空轮廓 `ValueError`、`_blank()` 负终止切片误抹掩码及 `busy_base()` 极小图 `cv2.error`；`darkelixir.py` 修复空图除零、小屏负兵栏切片泄漏、`_storage_coloured()` 负切片与 `surest()` 越界 `IndexError`；`gameparts/{scale,views}.py` 补齐空图/极小图 `cv2.error` 与空模板提前返回防护。
 - **多账号副文件迁移、AI 自然语言解析、多开共享配置、Bot 状态隔离与打包工具全面加固**：
   - `accounts.py` 在 `Profiles.files()` 补齐 `.upgradable.json`、`.clan_games.json`、`.obstacles.json`、`.raids.json` 四个按账号副文件，修复重命名/删除/合并时数据遗失与残留，并将图片、历史名、Supercell ID 与玩家标签写盘全面改为 PID+TID 隔离的原子 `os.replace()`（含 `_renamed()` 并发加锁）。
   - `armylist.py` 的 `path_for()` 解包 `instances/<n>/` 使多开实例共享根 `armies.json`，加强 `_shaped()` 对非字典条目的校验防 `apply()` 崩溃并改为原子写盘；`armydata.py` 加固 `_rows()`/`have()` 防损坏 JSON 或 `bool` 触发 `KeyError`/`TypeError` 并改为唯一临时文件原子写盘；`botparts/wars.py` 为多开实例的 `_fight_config()` 补齐根目录 `attack_setups.json` 回退并修复 `raid_report()` 负增量 `"+-5"` 格式。
@@ -51,7 +60,7 @@
 - **视觉缓存并发、红线/战术边界、策略匹配、星战日志与底层触控/OCR 加固**：
   - `vision.py` 为 `_Level._made()`/`_varies()` 增加实例锁防并发重复计算，新增 `_keep_made_pair()` 同时绑定模板与掩码弱引用修复掩码地址复用命中过期哨兵的隐患，修复 `TemplateLibrary.paths()` 丢失模板名内点号与灰度带掩码匹配通道不匹配崩溃。
   - `redline.py` 先将细橙线掩码裁剪至战场再判定亮红回退（避免 HUD 橙色像素压制亮红检测），修复 `_on_field()` 负坐标切片回绕及 `_outermost()` 丢弃精确 `+180°` 边界点。
-  - `plan.py` 修复 `spaces()` 将显式 `0` 兵力误算为 `1`、`focus_sides(how="corner", toward=...)` 无相邻边时误降级为单边，以及 `push_spot()` 空前线除零；`roles.py` 过滤空模板子目录并合并旧目录与 `cards/units/` 同名多视图。
+  - `plan.py` 修复 `spaces()` 将显式 `0` 兵力误算为 `1` 与 `push_spot()` 空前线除零（并保留 `focus_sides(how="corner", toward=...)` 无相邻双边时回退至面向目标最佳单边的战术与黄金基线一致行为）；`roles.py` 过滤空模板子目录并合并旧目录与 `cards/units/` 同名多视图。
   - `strategies.py` 优先按 `army_name` 与大本等级消解同设置策略歧义，并在 `applied()` 中深拷贝 `army` 列表；`starlog.py` 以 `utf-8-sig` 读表兼容含 BOM 的 CSV、补齐 `stars=None` 判空并免除升级后的重复读文件。
   - `touch.py` 补齐 `rotation == 2`（180° 倒置屏）坐标映射与 `pinch_events(steps <= 0)` 除零防护；`winocr.py` 增加空图短路、`_failures` 并发锁、按 `WinDLL` 标识缓存 `combase` 及超时取消 `IAsyncInfo::Cancel`；`ocr.ps1` 与 `ocr_lines.ps1` 为 `$stream`/`$bitmap` 增加 `try/finally` 释放并跳过空词行。
 - **主控恢复/升级调度/排程边界与夜世界防崩全面加固**：

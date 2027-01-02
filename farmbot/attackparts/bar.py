@@ -50,10 +50,11 @@ def _bar_strip(game: Game, cfg: Config) -> np.ndarray:
     pictures, which stay put when a card is selected, placed or hurt."""
     import cv2
 
-    w, h = game.size
+    screen = game.refresh()
+    h, w = screen.shape[:2]
     band = Rect.from_list(cfg.bar.band).resolve(w, h)
-    lower = game.refresh()[band.y + band.h // 2:band.y + band.h]
-    return cv2.cvtColor(lower, cv2.COLOR_BGR2GRAY)
+    lower = screen[max(band.y + band.h // 2, 0):max(band.y + band.h, 0)]
+    return cv2.cvtColor(lower, cv2.COLOR_BGR2GRAY) if lower.size else lower
 
 
 def bar_scrolled(before: np.ndarray, after: np.ndarray) -> bool:
@@ -61,10 +62,13 @@ def bar_scrolled(before: np.ndarray, after: np.ndarray) -> bool:
     changed: a placed hero's card shows its health, a spent one greys out)."""
     import cv2
 
-    if before.shape != after.shape or float(np.abs(before.astype(np.int16) - after).mean()) < 1:
+    if (not before.size or before.shape != after.shape or before.shape[1] < 3
+            or float(np.abs(before.astype(np.int16) - after).mean()) < 1):
         return False  # nothing changed at all
     w = before.shape[1]
     middle = before[:, int(w * 0.3):int(w * 0.7)]
+    if not middle.size:
+        return False
     found = cv2.matchTemplate(after, middle, cv2.TM_CCOEFF_NORMED)
     _, score, _, (x, _) = cv2.minMaxLoc(found)
     return not (score >= BAR_SAME and abs(x - int(w * 0.3)) <= 10)
@@ -100,13 +104,14 @@ def bar_fits(game: Game, cfg: Config) -> bool:
     """The whole army is on show: its cards end well before the screen's
     right edge (empty slots after them), so there is nothing to scroll to
     and no test swipe is needed."""
-    cards = sorted(armybar.find_cards(game.refresh(), cfg.bar), key=lambda c: c.left)
+    screen = game._current()
+    cards = sorted(armybar.find_cards(screen, cfg.bar), key=lambda c: c.left)
     if not cards or cards[0].left > BAR_GAP * cfg.bar.card_width:
         return False
     # a gap in the row: a card not found, so maybe more past the edge too
     if any(b.left - a.right > BAR_GAP * cfg.bar.card_width for a, b in zip(cards, cards[1:])):
         return False
-    return cards[-1].right < game.size[0] - BAR_ROOM * cfg.bar.card_width
+    return cards[-1].right < screen.shape[1] - BAR_ROOM * cfg.bar.card_width
 
 
 PLACED_HEALTH = 0.5  # a hero/siege card with this much green bar on it is out already
@@ -235,13 +240,20 @@ def _bar_on(game: Game, cfg: Config, raw: np.ndarray | None) -> list[tuple[Card,
         return None
     shift, game.bar_shift = game.bar_shift, ()
     now = game.raw
+    prev_screen = getattr(game, "screen", None)
+    prev_scale = getattr(game, "scale", None)
     try:
         game.raw = raw
         screen = game._rescale()
         return [(c, armybar.is_spent(screen, c, cfg.bar)) for c in armybar.find_cards(screen, cfg.bar)] or None
     finally:
         game.raw, game.bar_shift = now, shift
-        game._rescale()
+        if prev_screen is not None:
+            game.screen = prev_screen
+            if prev_scale is not None:
+                game.scale = prev_scale
+        elif now is not None:
+            game._rescale()
 
 
 def _raw_bar(game: Game, cfg: Config) -> list[tuple[Card, bool]]:

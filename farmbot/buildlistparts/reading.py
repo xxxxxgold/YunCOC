@@ -35,7 +35,7 @@ TABS_ALIKE = 25  # ...which differ by less than this (seen: 14, a locked tab bes
 
 
 def _median_hsv(screen: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> tuple[float, float, float] | None:
-    patch = screen[max(y0, 0):max(y1, 1), max(x0, 0):max(x1, 1)]
+    patch = screen[max(y0, 0):max(y1, 0), max(x0, 0):max(x1, 0)]
     if patch.size == 0:
         return None
     hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
@@ -113,9 +113,10 @@ def priced(game: Game, kinds: tuple[str, ...], lst: BuildList = HOME) -> list:
     walls = _left_out(game, lst)
     found = []
     for kind in kinds:
-        if not game.has(lst.cost_icons[kind]):
+        icon = lst.cost_icons.get(kind)
+        if not icon or not game.has(icon):
             continue
-        for m in game.find_all(lst.cost_icons[kind], threshold=COST_THRESHOLD, region=column):
+        for m in game.find_all(icon, threshold=COST_THRESHOLD, region=column):
             if any(WALL_ROW_BAND[0] <= y - m.y <= WALL_ROW_BAND[1] for y in walls):
                 continue
             price = game.vision.read_number(screen, Rect(m.x - round(PRICE_LEFT * m.h), m.y - m.h // 2 - 2,
@@ -140,7 +141,8 @@ def list_ends_here(game: Game) -> bool:
     screen = game._current()
     h, w = screen.shape[:2]
     bottom = h - LIST_BOTTOM_FROM_BOTTOM
-    band = screen[bottom - END_BAND[0]:bottom - END_BAND[1], w - END_BAND_X[0]:w - END_BAND_X[1]]
+    band = screen[max(bottom - END_BAND[0], 0):max(bottom - END_BAND[1], 0),
+                  max(w - END_BAND_X[0], 0):max(w - END_BAND_X[1], 0)]
     if band.size == 0:
         return False
     hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
@@ -155,7 +157,10 @@ def list_still(before: np.ndarray | None, after: np.ndarray | None) -> bool:
     if before is None or after is None or before.shape != after.shape:
         return False
     h, w = after.shape[:2]
-    area = (slice(LIST_TOP, h - LIST_BOTTOM_FROM_BOTTOM), slice(max(w - LIST_PANEL_W, 0), w))
+    y1 = max(h - LIST_BOTTOM_FROM_BOTTOM, 0)
+    if y1 <= LIST_TOP or w == 0:
+        return False
+    area = (slice(LIST_TOP, y1), slice(max(w - LIST_PANEL_W, 0), w))
     return float(np.abs(after[area].astype(np.int16) - before[area].astype(np.int16)).mean()) < LIST_STILL
 
 
@@ -168,8 +173,10 @@ def price_affordable(screen: np.ndarray, m: Match) -> bool | None:
     """Whether the price beside cost icon ``m`` is drawn white (can be paid)
     or red (can't); ``None`` if it can't be told."""
     x0, y0 = m.x - round(PRICE_LEFT * m.h), m.y - m.h // 2 - 2
-    area = cv2.cvtColor(screen[max(y0, 0):y0 + m.h + 4, max(x0, 0):x0 + round(PRICE_WIDTH * m.h)],
-                        cv2.COLOR_BGR2HSV)
+    patch = screen[max(y0, 0):max(y0 + m.h + 4, 0), max(x0, 0):max(x0 + round(PRICE_WIDTH * m.h), 0)]
+    if patch.size == 0:
+        return None
+    area = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)
     (hue_low, hue_high), sat, val = RED_PRICE
     red = int(np.count_nonzero(((area[..., 0] <= hue_low) | (area[..., 0] >= hue_high))
                                & (area[..., 1] >= sat) & (area[..., 2] >= val)))

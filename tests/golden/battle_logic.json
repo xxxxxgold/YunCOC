@@ -2472,6 +2472,7 @@
    {
     "ability_health": 0.0,
     "ability_max_wait": 45.0,
+    "archetype": "",
     "army": [],
     "army_name": "",
     "battle_timeout": 180.0,

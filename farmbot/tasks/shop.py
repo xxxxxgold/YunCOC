@@ -169,6 +169,7 @@ def _put_down(game: Game) -> None:
 
 def _leave(game: Game) -> bool:
     game.refresh()
-    if game.click(T.CLOSE):
+    w, h = game.size
+    if game.click(T.CLOSE, region=Rect(w // 2, 0, w - w // 2, h // 2)):
         game.wait(CLOSE_WAIT)
     return False

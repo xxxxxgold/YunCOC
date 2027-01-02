@@ -281,7 +281,7 @@ def _steady_result(game: Game, font, shift: result.Shift, fresh: bool) -> result
     once two in a row agree; the last one if they never do."""
     last = object()
     for attempt in range(RESULT_READS):
-        if attempt or not fresh:
+        if attempt or not fresh or game.screen is None:
             if attempt:
                 game.wait(0.6, exact=True)
             game.refresh()
@@ -304,9 +304,10 @@ def read_result(game: Game) -> result.Result | None:
         font = None
     found = _steady_result(game, font, (0, 0), fresh=True)
     if found is None or (font is not None and found.damage is None):
-        shift = result.anchor(game.screen)
+        screen = game.screen if game.screen is not None else game.refresh()
+        shift = result.anchor(screen)
         if result.moved(shift):
-            again = _steady_result(game, font, shift, fresh=False)
+            again = _steady_result(game, font, shift, fresh=True)
             if again is not None and (found is None or again.damage is not None):
                 log.info("Result read %d px across, %d px down from its usual place (by its \"Total damage\" label)",
                          *shift)

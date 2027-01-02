@@ -28,12 +28,16 @@ def pinch_slid(before: np.ndarray, after: np.ndarray) -> tuple[int, int] | None:
     if before.shape != after.shape:
         return None
     h, w = before.shape[:2]
+    if h < 6 or w < 6:
+        return None
 
     def middle(screen: np.ndarray) -> np.ndarray:
         part = cv2.resize(screen[h // 6:h * 5 // 6, w // 6:w * 5 // 6], None, fx=0.5, fy=0.5)
         return cv2.cvtColor(part, cv2.COLOR_BGR2GRAY).astype(np.float32)
 
     a, b = middle(before), middle(after)
+    if a.shape[0] < 2 or a.shape[1] < 2:
+        return None
     (dx, dy), sure = cv2.phaseCorrelate(a, b, cv2.createHanningWindow(a.shape[::-1], cv2.CV_32F))
     dx, dy = round(dx * 2), round(dy * 2)
     if sure < PAN_SURE or math.hypot(dx, dy) < PAN_LEAST * w:
@@ -47,6 +51,8 @@ def view_change(before: np.ndarray, after: np.ndarray) -> float:
     if before.shape != after.shape:
         return 1.0
     h, w = before.shape[:2]
+    if h < 2 or w < 2:
+        return 0.0
     a, b = (cv2.cvtColor(s[h // 6:h * 5 // 6, w // 6:w * 5 // 6], cv2.COLOR_BGR2GRAY) for s in (before, after))
     return float((cv2.absdiff(a, b) > VIEW_GREY).mean())
 
@@ -77,10 +83,14 @@ def _features(image: np.ndarray):
         kept = _view_features.get(key)
         if kept is not None and kept[0] == sample:
             return kept[1], kept[2]
+    h, w = image.shape[:2]
     x0, y0, x1, y1 = VIEW_AREA
-    mask = np.zeros(image.shape[:2], np.uint8)
-    mask[y0:y1, x0:x1] = 255
-    keys, descriptors = cv2.ORB_create(VIEW_FEATURES).detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), mask)
+    roi = image[max(y0, 0):min(y1, h), max(x0, 0):min(x1, w)]
+    if roi.size == 0:
+        keys, descriptors = (), None
+    else:
+        keys, descriptors = cv2.ORB_create(VIEW_FEATURES).detectAndCompute(
+            cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), None)
     with _view_features_lock:
         _view_features.pop(key, None)
         while len(_view_features) >= _VIEW_KEPT:

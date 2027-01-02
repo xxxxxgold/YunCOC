@@ -9,6 +9,7 @@ import numpy as np
 
 from farmbot.buildlistparts.reading import _median_hsv
 from farmbot.game import Game, T
+from farmbot.geometry import Rect
 from farmbot.vision import Match
 
 log = logging.getLogger("farmbot.tasks.build_list")  # (its lines keep the name they had in build_list.py)
@@ -66,7 +67,10 @@ def pay_button(game: Game, kind: str) -> tuple[int, int] | None:
     green, as a Mine's "Effect tile range", can be bigger than the button.)"""
     if kind not in PAY_ICON:
         return None
-    hsv = cv2.cvtColor(game.screen, cv2.COLOR_BGR2HSV)
+    screen = game.screen
+    if screen is None or screen.size == 0:
+        return None
+    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     count, _, stats, centres = cv2.connectedComponentsWithStats(cv2.inRange(hsv, *PAY_GREEN))
     found = []
     for i in range(1, count):
@@ -91,7 +95,9 @@ GEM_ABOVE_BUTTON = 250
 def shows_gems(screen: np.ndarray, top: int, bottom: int, gem: np.ndarray) -> bool:
     """True if a gem icon is anywhere in the window between ``top`` and
     ``bottom`` (bot px)."""
-    area = screen[max(top, 0):bottom, POPUP_AREA[0]:POPUP_AREA[1]]
+    area = screen[max(top, 0):max(bottom, 0), POPUP_AREA[0]:POPUP_AREA[1]]
+    if area.size == 0:
+        return False
     for scale in GEM_SCALES:
         icon = cv2.resize(gem, None, fx=scale, fy=scale)
         if area.shape[0] < icon.shape[0] or area.shape[1] < icon.shape[1]:
@@ -104,7 +110,7 @@ def shows_gems(screen: np.ndarray, top: int, bottom: int, gem: np.ndarray) -> bo
 def asks_for_gems(game: Game, button_y: int) -> bool:
     """True if the upgrade window whose pay button is at ``button_y`` shows
     a gem near that button (or gems can't be looked for)."""
-    if not game.has(T.GEM):
+    if not game.has(T.GEM) or game.screen is None:
         return True  # can't check, so don't risk it
     [(_, gem)] = game.vision.library.get(T.GEM)[:1]
     return shows_gems(game.screen, max(120, button_y - GEM_ABOVE_BUTTON), button_y + GEM_BELOW_BUTTON, gem)
@@ -117,8 +123,15 @@ def placing(game: Game) -> tuple[Match, Match] | None:
     if not (game.has(T.PLACE_OK) and game.has(T.PLACE_CANCEL)):
         return None
     crosses = game.find_all(T.PLACE_CANCEL, threshold=PLACE_THRESHOLD)
-    for tick in game.find_all(T.PLACE_OK, threshold=PLACE_THRESHOLD):
-        for cross in crosses:
+    if not crosses:
+        return None
+    w, h = game.size
+    for cross in crosses:
+        pad_x = max(round(cross.w * (PLACE_GAP[1] + 2.0)), 60)
+        pad_y = max(round(cross.h * (PLACE_ROW + 2.0)), 40)
+        rx, ry = max(0, cross.x), max(0, cross.y - pad_y)
+        region = Rect(rx, ry, max(1, min(w - rx, pad_x)), max(1, min(h - ry, 2 * pad_y)))
+        for tick in game.find_all(T.PLACE_OK, threshold=PLACE_THRESHOLD, region=region):
             gap = (tick.x - cross.x) / max(tick.w, 1)
             if PLACE_GAP[0] <= gap <= PLACE_GAP[1] and abs(tick.y - cross.y) <= PLACE_ROW * tick.h:
                 return tick, cross

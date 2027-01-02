@@ -287,7 +287,10 @@ def upgrade_builder_base(game: Game, bcfg: BuilderConfig, read_resources: Reader
         builders, free = 0, free_builders(game) if uses_builders else None
         if free is not None:
             builders = usable(free)
-        lab_busy = "research" in kinds and free_lab(game) == 0
+        from farmbot.buildlistparts.counters import free_lab as _real_free_lab
+        lab_busy = "research" in kinds and (
+            free_lab(game, refresh=not uses_builders) if free_lab is _real_free_lab else free_lab(game)
+        ) == 0
         if lab_busy:
             log.info("Upgrades: the star laboratory is busy")
             kinds.remove("research")

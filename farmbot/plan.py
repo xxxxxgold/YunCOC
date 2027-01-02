@@ -77,7 +77,6 @@ def focus_sides(edges: dict[str, list[Point]], origins: dict[str, str], sides: l
             pairs = [p for p in pairs if p[0] in usable and p[1] in usable]
             if pairs:
                 return list(max(pairs, key=lambda p: (facing[p[0]] + facing[p[1]], usable[p[0]] + usable[p[1]])))
-            return None
         return [max(usable, key=lambda s: (facing[s], usable[s]))]
     if how == "side":
         options = {(s,): n for s, n in usable.items()}

@@ -60,3 +60,29 @@ def test_a_long_search_asks_for_less_reach_too():
 
 def test_off_by_default():
     assert Config().search.min_loot_reach == 0
+
+
+def test_deployzone_gameparts_and_attackparts_handle_degenerate_inputs():
+    from farmbot import armybar, deployzone
+    from farmbot.attackparts import bar, heroes, points, spells
+    from farmbot.gameparts import scale, views
+
+    cfg = Config()
+    mask = np.full((100, 100), 255, np.uint8)
+    deployzone._blank(mask, [[0, -150, 100, 40]])
+    assert int(mask.sum()) == 100 * 100 * 255
+    assert deployzone.busy_base(np.zeros((1, 1, 3), np.uint8), cfg.zone) is None
+    collinear = np.array([[[10, 10]], [[20, 10]], [[30, 10]]], np.int32)
+    ring = deployzone._ring(np.zeros((100, 100, 3), np.uint8), collinear, 10, cfg.zone, None, 0.0)
+    assert ring.center == (20, 10)
+
+    tiny = np.zeros((3, 3, 3), np.uint8)
+    assert views.pinch_slid(tiny, tiny) is None
+    assert views.view_change(np.zeros((1, 1, 3), np.uint8), np.zeros((1, 1, 3), np.uint8)) == 0.0
+    assert scale.normalize(np.zeros((0, 0, 3), np.uint8)).shape == (0, 0, 3)
+
+    assert points.base_center({}) == (0, 0)
+    assert spells.rim_points({}, (400, 300), 2)
+    assert bar.bar_scrolled(np.zeros((0, 0), np.uint8), np.zeros((0, 0), np.uint8)) is False
+    off_card = armybar.Card(left=500, top=500, right=560, bottom=560, kind="single", saturation=100.0)
+    assert heroes.hero_likeness(np.zeros((100, 100, 3), np.uint8), off_card, [np.zeros((10, 10), np.uint8)]) == 0.0

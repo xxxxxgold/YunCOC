@@ -435,7 +435,10 @@ def back_to_rim(point: Point, size: tuple[int, int]) -> Point | None:
 
 def base_center(edges: dict[str, list[Point]]) -> Point:
     """The middle of the deploy points' extent (:func:`geometry.middle`)."""
-    x, y = middle([p for pts in edges.values() for p in pts])
+    every = [p for pts in edges.values() for p in pts]
+    if not every:
+        return 0, 0
+    x, y = middle(every)
     return int(x), int(y)
 
 
@@ -488,7 +491,7 @@ def warden_points(game: Game, singles: list[Card], points: Iterator[Point]) -> d
     # His picture is just the mouth and beard: the card's corners show his equipment and the air/ground
     # button, which differ from one account to the next (with them in, it matched 0.77 on another account).
     pictures = [picture for _, picture in game.vision.library.get(T.WARDEN_CARD)]  # (his looks: one per portrait)
-    screen = game.refresh()
+    screen = game._current()
     warden = next((c for c in singles if any(armybar.card_is(screen, c, p) for p in pictures)), None)
     if warden is None:
         log.debug("Grand Warden: his card isn't among the %d hero card(s) (not brought, or a look not known)", len(singles))

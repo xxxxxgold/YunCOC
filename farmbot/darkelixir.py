@@ -70,11 +70,13 @@ def area(shape: tuple) -> np.ndarray:
     Fixed, since the zoomed-out battle view always centres the map (the
     bot's outline of the base cut buildings off). Not the troop bar or below."""
     h, w = shape[:2]
+    if h <= 0 or w <= 0:
+        return np.zeros((max(h, 0), max(w, 0)), np.uint8)
     y, x = np.ogrid[:h, :w]
     half_height = HALF_HEIGHT * h
     inside = np.abs(x - (0.5 * w - 1)) / (half_height * 4 / 3) + np.abs(y - MIDDLE_Y * h) / half_height <= 1
     mask = np.where(inside, 255, 0).astype(np.uint8)
-    mask[Rect.from_list(BarConfig().band).resolve(w, h).y:] = 0
+    mask[max(Rect.from_list(BarConfig().band).resolve(w, h).y, 0):] = 0
     return mask
 
 
@@ -82,9 +84,11 @@ def find(vision: Vision, screen: np.ndarray, clock=time.monotonic) -> list[Found
     """The drills and storages on a zoomed-out battle ``screen``, the
     likeliest first: the surest storage and the 3 surest drills at most. Out
     of time, only what was found by then. [] without a screen or pictures."""
-    if screen is None:
+    if screen is None or screen.size == 0:
         return []
     inside = area(screen.shape)
+    if not inside.any():
+        return []
     matches: list[tuple[float, str, Point]] = []
     until = clock() + LOOK_FOR
     kinds = [[(kind, name, picture) for name, picture in vision.library.get(folder)]
@@ -122,8 +126,12 @@ def _storage_coloured(screen: np.ndarray, picture: np.ndarray, match: Match) -> 
     h, w = picture.shape[:2]
     left, top = match.x - w // 2, match.y - h // 2
     y0, y1, x0, x1 = (round(share * side) for share, side in zip(BODY, (h, h, w, w)))
-    seen = screen[top + y0:top + y1, left + x0:left + x1].reshape(-1, 3).mean(axis=0)
-    off = float(np.linalg.norm(seen - picture[y0:y1, x0:x1].reshape(-1, 3).mean(axis=0)))
+    seen_patch = screen[max(top + y0, 0):max(top + y1, 0), max(left + x0, 0):max(left + x1, 0)]
+    ref_patch = picture[y0:y1, x0:x1]
+    if not seen_patch.size or not ref_patch.size:
+        return False
+    seen = seen_patch.reshape(-1, 3).mean(axis=0)
+    off = float(np.linalg.norm(seen - ref_patch.reshape(-1, 3).mean(axis=0)))
     return off <= FAR_COLOUR and match.score >= min(LOW_LIKENESS + max(0.0, off - NEAR_COLOUR) * COLOUR_COST,
                                                     LIKENESS[STORAGE])
 
@@ -144,8 +152,9 @@ def surest(matches: list[tuple[float, str, Point]], inside: np.ndarray) -> list[
     likeliest first: one building a spot, ``inside`` the base only, and no
     more of a kind than a base has (the rest are something else)."""
     spots: list[Found] = []
+    ih, iw = inside.shape[:2]
     for score, kind, (x, y) in sorted(matches, key=lambda m: -m[0]):
-        if inside[y, x] and all(math.dist((x, y), f.at) >= SAME_SPOT for f in spots):
+        if 0 <= y < ih and 0 <= x < iw and inside[y, x] and all(math.dist((x, y), f.at) >= SAME_SPOT for f in spots):
             spots.append(Found(kind, (x, y), score))
     kept = {kind: [f for f in spots if f.kind == kind][:most] for kind, most in MOST.items()}
     return [f for f in spots if f in kept[f.kind]]
