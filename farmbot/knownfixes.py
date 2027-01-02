@@ -70,4 +70,6 @@ def find(report: str) -> list[Known]:
 
 def told(found: list[Known]) -> str:
     """Them in words, for the player."""
-    return "\n\n".join(f"{k.what}\n→ {k.fix}" for k in found)
+    from farmbot import i18n
+
+    return "\n\n".join(f"{i18n.tr(k.what)}\n→ {i18n.tr(k.fix)}" for k in found)

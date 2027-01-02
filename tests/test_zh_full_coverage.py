@@ -135,6 +135,13 @@ def test_all_catalog_friendly_status_and_entities_translated():
                     gamedata.SPELLS, gamedata.PETS, gamedata.EQUIPMENT):
             for name in dct.values():
                 assert zh_terms.zh_entity(name) != name, f"gamedata entity: {name!r}"
+
+        from farmbot import assistant, knownfixes
+        for label in (*assistant.GOALS.values(), *assistant.BUSY_MODES.values()):
+            assert i18n.tr(label) != label, f"assistant label: {label!r}"
+        for k in knownfixes.KNOWN:
+            assert i18n.tr(k.what) != k.what, f"knownfixes what: {k.what!r}"
+            assert i18n.tr(k.fix) != k.fix, f"knownfixes fix: {k.fix!r}"
     finally:
         i18n.use(i18n.ENGLISH)
 

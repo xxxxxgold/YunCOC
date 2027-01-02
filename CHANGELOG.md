@@ -7,6 +7,25 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **AI Trace Latency & Retry Diagnostics (`farmbot/trace.py`)**: Extended `summary.md` with **Performance & Latency Breakdown** (frame capture stats, action timings, top cumulative Vision hotspots, and slow `>=250ms` spikes) and **Notable Retry & Fallback Logs** for single-file AI bottleneck triage.
+
+### Changed
+- **Vision Engine & Region Scoping (`farmbot/vision.py`, `farmbot/villageparts/rewards.py`, `farmbot/tasks/village.py`, `farmbot/tasks/attack.py`, `farmbot/screens.py`, `farmbot/attackparts/pace.py`)**:
+  - Lowered FFT `_masked_scores()` threshold (`MASKED_WORTH = 15,000`) to accelerate cropped masked templates (`buttons/chest_tap/card_event`, `buttons/chest_sword/card_event`) by 2.5–3×, lowered `SIDE_BY_SIDE` from 4 to 2 (~2× faster on 2–3 template folders like `buttons/return_home`, `buttons/end_battle`, `buttons/continue`), and deduplicated identical small-template scale candidates with `_full_level` pre-warming in `passing_scale()`.
+  - Unified `REWARD_BANNER_AREA` (`find_pick_reward`) across `village.py`, `attack.py`, `rewards.py`, and `screens.py` prefetch (cutting `buttons/pick_reward` live from `20.3ms → 4.6ms` avg across 430 calls) and scoped `buttons/speed_1x`/`speed_4x` to the right-side `SPEED_AREA`. Overall live Vision latency dropped 2.7× (`29.5s → 10.8s`).
+- **Action & Device Efficiency (`farmbot/game.py`, `farmbot/device.py`, `farmbot/tasks/builder.py`)**: Added post-drag settle before capturing `recentre()` baseline, avoided redundant `zoom_out()` when `deselect()` had nothing selected, and cached static ADB pinch scripts across pinches.
+
+### Fixed
+- **Air Defense Rubble Rejection & Template Guard (`farmbot/tasks/airzap.py`, `farmbot/tasks/darkrun.py`)**:
+  - Tightened `CORE_SHIFT` (`4 → 1 px`) and added pre-zap core pixel MAD check (`CORE_MAD_MAX = 24.0`, `SELF_KEEP = 0.50`, `BORDER_SELF = 0.65`) after Round 6 live traces caught scorched rubble mimicking dark AD contrast and wasting bolts #4–#8; verified 100% separation across all 24 live zap samples.
+  - Guarded `game.has(T.AIR_DEFENSE)` in `_capture_baseline()` / `_template_score()` to prevent `FileNotFoundError` aborting Lightning spells, and scaled `darkrun.aim_point()` `DRILL_FEET` by `h / 920` instead of aspect-dependent width.
+- **Full Clan Castle Grey Request Button (`farmbot/tasks/clan.py`)**: Added HSV saturation check (`_request_grey`, `< 15`) before tapping `T.REQUEST` so desaturated full-castle buttons skip wasted taps and 4s Send waits.
+- **Manual-Pause Key Hygiene (`farmbot/manual.py`)**: Ignored OS modifier, lock, media/volume, and IME keys (`IGNORE_KEYS`) while logging triggering PIDs/keys at `DEBUG` level to prevent 3-minute false pauses from `Alt+Tab` or volume keys.
+- **GUI Lifecycle & Localization (`farmbot/guiparts/browser.py`, `farmbot/guiparts/cards.py`, `farmbot/guiparts/home_village.py`, `farmbot/zh_notify.py`, `farmbot/knownfixes.py`, `farmbot/web.py`, `locales/zh-CN.extra.json`)**:
+  - Added `shiboken6.isValid()` guards against deleted Qt C++ objects on window close and restored lazy `gui.notice` lookup in `home_village.py`.
+  - Fixed single-upgrade Chinese notifications leaking English `done Sat 14:20.`, completed `zh-CN` coverage for `v1.18.0` Setup Assistant, `knownfixes.py`, `T.CHEST_SWORD`, and remaining live logs (`Result: 1 star`, `Touchscreen`, `trace.py`), and preserved exact HTML `<option selected>` markup in English web dashboard mode.
+
 ---
 
 ## [1.18.0-yun.1] - 2027-01-02 (Based on Upstream `BilinP/COCFARM` `v1.18.0` / `639b0f1`)
