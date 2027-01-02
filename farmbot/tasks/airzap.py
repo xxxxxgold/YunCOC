@@ -32,9 +32,10 @@ SLACK = 10  # px round its spot the look searches
 FIRST_WAIT = 2.8  # s after the initial 3-bolt burst (extra 0.3s for stacked smoke/flash to clear)
 SCORE_KEEP = 0.72  # template score must keep at least this share of its pre-zap score (blocks wall/rubble false hits)
 BORDER_SCORE = 0.85  # below this share triggers a 0.5s confirmation re-check instead of blindly casting again
-SELF_KEEP = 0.48  # core building patch similarity floor vs pre-zap screenshot (rubble drops well below this)
-BORDER_SELF = 0.62  # borderline core similarity: re-check after 0.5s before spending another Lightning
-CORE_SHIFT = 4  # px tolerance around original spot when comparing pre-zap vs post-zap building core
+SELF_KEEP = 0.50  # core building patch similarity floor vs pre-zap screenshot (rubble drops below this)
+BORDER_SELF = 0.65  # borderline core similarity: re-check after 0.5s (or reject if pixel MAD is rubble-high)
+CORE_MAD_MAX = 24.0  # mean RGB diff above which a borderline core is scorched rubble (live: alive <=16, rubble >=31)
+CORE_SHIFT = 1  # +-1 px tolerance: camera does not drift 4px during pre-army zapping (wider lets rubble slide onto grass)
 CORE_STD_MIN = 10.0  # ignore flat/synthetic blank screens when capturing pre-zap baselines
 
 
@@ -112,6 +113,29 @@ def _core_similarity(game: Game, base: _Baseline) -> float:
     return float(cv2.matchTemplate(around, base.core, cv2.TM_CCOEFF_NORMED).max())
 
 
+def _core_mad(game: Game, base: _Baseline) -> float:
+    """Smallest mean absolute RGB difference of the pre-zap core within +-CORE_SHIFT px."""
+    screen = game.screen
+    if screen is None:
+        return 255.0
+    h, w = screen.shape[:2]
+    top, left, ch, cw = base.box
+    best = 255.0
+    core = base.core.astype(np.int16)
+    for dy in range(-CORE_SHIFT, CORE_SHIFT + 1):
+        y0 = top + dy
+        if y0 < 0 or y0 + ch > h:
+            continue
+        for dx in range(-CORE_SHIFT, CORE_SHIFT + 1):
+            x0 = left + dx
+            if x0 < 0 or x0 + cw > w:
+                continue
+            mad = float(np.abs(screen[y0:y0 + ch, x0:x0 + cw].astype(np.int16) - core).mean())
+            if mad < best:
+                best = mad
+    return best
+
+
 def aim_point(game: Game, at: Point, cfg: Config) -> Point:
     """Calibrate tap point from template center ``at`` down to the Air Defense's ground base."""
     screen = game.screen
@@ -127,16 +151,18 @@ def stands(game: Game, at: Point) -> bool:
 
 
 def _check_standing(game: Game, at: Point, base: _Baseline | None) -> tuple[bool, bool]:
-    """Return ``(still_standing, borderline)`` combining template score and pre-zap core similarity."""
+    """Return ``(still_standing, borderline)`` combining template score, pre-zap core similarity and pixel MAD."""
     if not stands(game, at):
         return False, False
     if base is None:
         return True, False
     cur_score = _template_score(game, at)
     self_sim = _core_similarity(game, base)
+    core_mad = _core_mad(game, base)
     score_floor = max(STANDS, base.score * SCORE_KEEP)
-    if self_sim < SELF_KEEP or cur_score < score_floor:
-        log.debug("Air Defense at %s judged destroyed (score %.2f/%.2f, core %.2f)", at, cur_score, base.score, self_sim)
+    if self_sim < SELF_KEEP or cur_score < score_floor or (self_sim < 0.80 and core_mad > CORE_MAD_MAX):
+        log.debug("Air Defense at %s judged destroyed (score %.2f/%.2f, core %.2f, mad %.1f)",
+                  at, cur_score, base.score, self_sim, core_mad)
         return False, False
     borderline = self_sim < BORDER_SELF or cur_score < base.score * BORDER_SCORE
     return True, borderline
