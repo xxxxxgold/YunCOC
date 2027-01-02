@@ -60,6 +60,8 @@ EXACT: dict[str, str] = {
     "Sailed back to the home village": "已乘船返回主世界",
     "Sailed to the builder base": "已乘船抵达夜世界",
     "Switched hero": "已切换夜世界英雄",
+    "The boat is behind the Battle button; dragging the view": "大船被进攻按钮遮挡，正在拖动视野",
+    "The boat is out of sight; dragging the view": "大船位于视野之外，正在拖动视野",
     "The hero couldn't be placed": "未能成功投放夜世界英雄",
     "The hero picker didn't open": "未能打开夜世界英雄选择面板",
     "Upgrades: couldn't read the free builders": "升级检查：未能读取空闲建筑工人数量",

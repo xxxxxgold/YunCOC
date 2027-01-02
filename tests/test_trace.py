@@ -583,6 +583,12 @@ def test_zh_log_live_caught_phrases():
         "夜世界清理 小树根：预计消耗 20000 圣水"
     )
     assert translate_log("Builder walls: no free builder")[0] == "夜世界刷墙：无空闲建筑工人"
+    assert translate_log("Result: 1 star, 85% damage")[0] == "战果：1 星，摧毁率 85%"
+    assert translate_log("Result: 3 stars, 100% damage")[0] == "战果：3 星，摧毁率 100%"
+    assert "（2倍显示）" in translate_log("Base 1: gold 659,925, elixir 649,502, dark 8,777 (2x shown)  → attack")[0]
+    assert translate_log("Poison: 2 one at a time, 8 s apart")[0] == "毒药法术：依次释放 2 发，每发间隔 8 秒"
+    assert translate_log("Freeze: 3 one at a time, 5 s apart")[0] == "冰冻法术：依次释放 3 发，每发间隔 5 秒"
+    assert translate_log("MuMu Player starting: MuMu says starting_vm, Android not up")[0].startswith("MuMu 模拟器启动中：")
 
 
 def test_builder_walls_skip_when_no_free_builder(tmp_path, monkeypatch):
@@ -669,4 +675,50 @@ def test_read_row_clean_bw_rescues_missed_row(tmp_path, monkeypatch):
     row = build_list.Row(kind="gold", price=1200000, x=1151, y=542, h=23)
     assert row_names.read_row(game, row, "buildings") == "X-Bow"
     assert calls == [row_names.OCR_ZOOM, 3]
+
+
+def test_trace_summary_includes_performance_and_retry_sections(tmp_path):
+    from farmbot import trace
+
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path / "rec")
+    cfg.trace.annotate_on_close = False
+    rec = trace.TraceRecorder(cfg, root=tmp_path / "rec")
+    try:
+        rec.record_frame(_make_screen((40, 80, 40)), force=True, ms=240.0)
+        rec.record_action("zoom_out", ms=5200.0)
+        rec.record_vision("find_all", "buttons/reload", hits=[], ms=310.0)
+        rec.record_log("INFO", "farmbot.test", "Upgrades: couldn't read the whole buildings list through")
+    finally:
+        saved = rec.close()
+    assert saved is not None
+    md = (saved / "summary.md").read_text(encoding="utf-8")
+    assert "## Performance & Latency Breakdown" in md
+    assert "`zoom_out` 5.2s" in md
+    assert "Slow single vision spikes (>=250ms)" in md
+    assert "`buttons/reload` 310ms" in md
+    assert "## Notable Retry & Fallback Logs" in md
+
+
+def test_device_zoom_out_caches_static_pinch_files(monkeypatch):
+    from farmbot.device import AdbDevice, PINCH_FILE, RELEASE_FILE
+    from farmbot.touch import TouchScreen
+
+    dev = AdbDevice("127.0.0.1:16384", runner=lambda cmd: b"connected to 127.0.0.1:16384")
+    dev._size = (860, 672)
+    dev._touch = TouchScreen("/dev/input/event4", 672, 860, 24, True, False, 0, 1)
+    pushed, shells = [], []
+    monkeypatch.setattr(dev, "push_bytes", lambda data, remote: pushed.append(remote))
+    monkeypatch.setattr(dev, "shell", lambda *a: shells.append(a) or "")
+
+    assert dev.zoom_out(times=2) is True
+    assert pushed == [PINCH_FILE, RELEASE_FILE]
+    assert dev.zoom_out(times=1) is True
+    assert pushed == [PINCH_FILE, RELEASE_FILE]  # cached: no redundant pushes
+    assert len(shells) == 2
+
+    dev.connect()
+    assert dev.zoom_out(times=1) is True
+    assert pushed == [PINCH_FILE, RELEASE_FILE, PINCH_FILE, RELEASE_FILE]  # re-pushed after reconnect
 

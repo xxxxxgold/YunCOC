@@ -181,12 +181,24 @@ def _troop_bar(m: re.Match) -> str:
             out.append("部落援兵")
         elif p == "single":
             out.append("英雄/单格")
+        elif p == "siege":
+            out.append("攻城机器")
+        elif p == "troop":
+            out.append("兵种")
+        elif p == "spell":
+            out.append("法术")
         elif (tm := re.fullmatch(r"troop x(\d+)", p)):
             out.append(f"兵种 ×{tm.group(1)}")
         elif (tm := re.fullmatch(r"troop (.+?) x(\d+)", p)):
             out.append(f"{zh_terms.zh_entity(tm.group(1).title())} ×{tm.group(2)}")
+        elif (tm := re.fullmatch(r"troop (.+)", p)):
+            out.append(zh_terms.zh_entity(tm.group(1).title()))
+        elif (sm := re.fullmatch(r"spell x(\d+)", p)):
+            out.append(f"法术 ×{sm.group(1)}")
         elif (sm := re.fullmatch(r"spell (.+?) x(\d+)", p)):
             out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())} ×{sm.group(2)}")
+        elif (sm := re.fullmatch(r"spell (.+)", p)):
+            out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())}")
         else:
             out.append(zh_terms.zh_entity(p))
     return f"出兵栏{tag}：" + "，".join(out)
@@ -316,9 +328,13 @@ _BASE_REGEX: tuple[tuple[str, object], ...] = (
     (r"^Ending battle: (.+)$", _end_reason),
     (r"^Base (\d+): gold ([\d,?]+), elixir ([\d,?]+), dark ([\d,?]+)(.*)$",
      lambda m: f"搜鱼 #{m.group(1)}：金币 {m.group(2)}，圣水 {m.group(3)}，黑油 {m.group(4)}"
-               + m.group(5).replace(" → attack", " → 开打").replace(" (star bonus)", "（胜利之星）")
+               + re.sub(r" \((\d+)x shown\)", r"（\1倍显示）", m.group(5))
+                 .replace(" → attack", " → 开打").replace(" (star bonus)", "（胜利之星）")
                  .replace(" (league bonus)", "（联赛奖励）").replace(" (Clan Games)", "（部落竞赛）")
                  .replace(" (dark run)", "（速刷黑油）")),
+    (r"^Result: (\d+) stars?, (.+?) damage$", r"战果：\1 星，摧毁率 \2"),
+    (r"^(MuMu Player|LDPlayer|BlueStacks) starting: (.+)$",
+     lambda m: f"{zh_terms.zh_emulator(m.group(1))}启动中：{m.group(2)}"),
     (r"^The emulator's Android is in Chinese \(([^)]+)\)\. COCFARM needs Clash of Clans in English:.*$",
      r"模拟器系统为中文（\1）；请确保《部落冲突》游戏内语言已设为 English（设置 → 语言）"),
     (r"^Playing on game ([^,]+), Android ([^,]+), display ([^,]+), density (\d+)$",
@@ -328,8 +344,8 @@ _BASE_REGEX: tuple[tuple[str, object], ...] = (
     (r"^Reward links: (.+?): (claimed|already claimed|expired|no such link|couldn't be claimed|didn't open)$",
      lambda m: f"奖励链接「{m.group(1)}」：{_REWARD_END_ZH[m.group(2)]}"),
     (r"^Windows notification not shown:.*$", "系统弹窗通知未显示（当前 PowerShell 环境不支持 WinRT 通知，不影响挂机）"),
-    (r"^COCFARM ([\d.]+) \((COCFARM\.exe|from source)\) on (.+), Python ([\d.]+)$",
-     lambda m: f"COCFARM {m.group(1)}（{'打包版' if m.group(2) == 'COCFARM.exe' else '源码运行'}）运行于 {m.group(3)}，Python {m.group(4)}"),
+    (r"^(?:YunCOC|COCFARM) ([\d.]+) \((YunCOC\.exe|COCFARM\.exe|from source)\) on (.+), Python ([\d.]+)$",
+     lambda m: f"YunCOC {m.group(1)}（{'打包版' if m.group(2).endswith('.exe') else '源码运行'}）运行于 {m.group(3)}，Python {m.group(4)}"),
     (r"^Army: (.+): the shared army isn't tried again until it changes$",
      r"配兵方案：\1；在配兵变更前不再重复尝试该共享阵容"),
     (r"^Close between upgrades: nothing left to start in the builder base \(free builder\(s\): (\d+)\):.*$",

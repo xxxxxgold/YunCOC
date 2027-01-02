@@ -83,6 +83,16 @@ def test_click_on_another_window_before_focus_switches_is_ignored(seen):
     assert seen.last is not None
 
 
+def test_os_modifier_and_media_keys_do_not_trigger_manual_pause(seen):
+    seen.look()
+    for vk in (0x12, 0xA4, 0x5B, 0xAE, 0xAF, 0x14, 0xE5):  # Alt, LAlt, LWin, VolDown, VolUp, CapsLock, IME
+        seen.win.held = {vk}
+        seen.look()
+        assert seen.last is None
+        seen.win.held = set()
+        seen.look()
+
+
 def test_another_farms_emulator_isnt_this_ones(seen):
     seen.win.pid, seen.win.held = 8, {CLICK}
     seen.win.paths[8] = seen.win.paths[MUMU]

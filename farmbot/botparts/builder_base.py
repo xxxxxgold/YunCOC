@@ -216,8 +216,6 @@ class BuilderBaseMixin:
             self._village_full("builder")
             return False
         self.checkpoint()
-        if not self._left_selected:  # (a pinch finger on what's selected would move it)
-            self.game.zoom_out()
         return self._builder_battle(bcfg, walls, cart)
 
     def _bb_obstacles_guarded(self, bcfg) -> None:

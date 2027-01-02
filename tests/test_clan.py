@@ -703,3 +703,23 @@ def test_the_army_windows_request_that_failed_is_tried_the_next_round(visiting, 
     clock[0] += 60
     bot._request_troops()
     assert len(done) == 2
+
+
+def test_greyed_out_request_button_is_not_tapped(make_game):
+    """When the Clan Castle is full, the Request button is desaturated grey: skip tapping & Send timeout."""
+    from farmbot.vision import Match
+
+    screen = np.full((920, 1177, 3), 155, np.uint8)  # neutral grey patch (mean HSV saturation ~0)
+    game, device = make_game(lambda d: screen.copy())
+    game.refresh()
+    btn = Match(T.REQUEST, 450, 879, 0.91, 72, 42)
+    game.has = lambda name: True
+    game.find = lambda name, threshold=None, region=None: btn if name == T.REQUEST else None
+    assert clan._request_grey(game, btn) is True
+    assert clan._send_request(game) is False
+    assert device.taps == []
+
+    # An enabled green Request button (saturation >> 15) is not greyed out.
+    screen[858:900, 414:486] = (80, 190, 90)
+    game.refresh()
+    assert clan._request_grey(game, btn) is False

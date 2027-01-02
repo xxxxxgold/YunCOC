@@ -36,8 +36,14 @@ LEAST_TEXT = 190  # px of text beside a setting's controls: with less, they go u
 
 def _relayout_group(group: "SettingCardGroup") -> None:
     """Re-place a group's cards after one changed height, and resize the group."""
+    from shiboken6 import isValid
+
+    if not isValid(group):
+        return
     group._relayout_due = False
     cards = group.cardLayout
+    if not isValid(cards):
+        return
     cards.setGeometry(cards.geometry())  # moves every card under the one above it
     height = group.layout().totalHeightForWidth(group.width()) if group.layout().hasHeightForWidth() else 0
     if height and (height != group.height() or height != group.minimumHeight()):

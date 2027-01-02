@@ -139,3 +139,36 @@ def test_a_dark_run_keeps_its_lightning_for_the_drills(make_game, monkeypatch):
     cfg.attack.dark_run = cfg.attack.zap_air_defenses = True
     monkeypatch.setattr(airzap, "zap", lambda *a: pytest.fail("the Air Defenses got it"))
     attack.attack(game, cfg)
+
+
+def test_queen_walk_zaps_air_defenses_on_walk_entry_side_first(make_game, monkeypatch):
+    """Regression (live Round 7): airzap must receive the narrowed Queen Walk entry side front
+    so Lightnings clear the Air Defenses on the walk's side first, never the opposite side."""
+    from farmbot.tasks import walk as hero_walk
+    from test_plan import CountingBattle, base_screen, battle_on
+
+    battle = CountingBattle([("troop", 8), ("single", 1), ("spell", 4)])
+    game, _ = make_game(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
+    cfg = Config()
+    cfg.attack.spells = "auto"
+    cfg.attack.zap_air_defenses = True
+    cfg.attack.hero_walk = "queen"
+    cfg.attack.sides = ["nw", "ne", "sw", "se"]
+    sw_ad, ne_ad = (480, 540), (700, 290)
+    monkeypatch.setattr(buildings, "find", lambda v, s, n, *a: [ne_ad, sw_ad] if n == T.AIR_DEFENSE else [])
+    monkeypatch.setattr(hero_walk, "ready", lambda g, c: "queen")
+    monkeypatch.setattr(hero_walk, "walk", lambda *a, **kw: None)
+    # Force quake_front to pick the SW side.
+    orig_qf = attack.quake_front
+    monkeypatch.setattr(attack, "quake_front",
+                        lambda edges, te, center, sides, focus, origins, rng, w: orig_qf(
+                            edges, te, center, ["sw"], ["sw"], origins, rng, w))
+    zap_orders: list[list[tuple[int, int]]] = []
+
+    def spy_zap(g, c, ads, front, use_all):
+        zap_orders.append(airzap.in_order(ads, front))
+        return airzap.Struck(gone=zap_orders[-1][:1])
+
+    monkeypatch.setattr(airzap, "zap", spy_zap)
+    attack.attack(game, cfg, for_stars=False)
+    assert zap_orders == [[sw_ad, ne_ad]], f"Expected SW AD zapped first for SW walk, got {zap_orders}"

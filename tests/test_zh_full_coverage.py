@@ -108,6 +108,11 @@ def test_all_gui_visible_logs_translated():
             body = zh_out.removeprefix("12:00:00  ")
             assert body != line, f"Dynamic log untranslated: {line!r}"
         assert zh_log.translate_log("12:00:00  [farm 2] Attack #3 done")[0] == "12:00:00  [实例 2] 第 3 场进攻完成"
+        assert zh_log.translate_log("12:00:00  Troop bar: troop x4, siege, spell")[0] == "12:00:00  出兵栏：兵种 ×4，攻城机器，法术"
+        assert zh_log.translate_log("12:00:00  The boat is behind the Battle button; dragging the view")[0] == (
+            "12:00:00  大船被进攻按钮遮挡，正在拖动视野")
+        assert zh_log.translate_log("12:00:00  The boat is out of sight; dragging the view")[0] == (
+            "12:00:00  大船位于视野之外，正在拖动视野")
     finally:
         i18n.use(i18n.ENGLISH)
 
@@ -135,6 +140,13 @@ def test_all_catalog_friendly_status_and_entities_translated():
                     gamedata.SPELLS, gamedata.PETS, gamedata.EQUIPMENT):
             for name in dct.values():
                 assert zh_terms.zh_entity(name) != name, f"gamedata entity: {name!r}"
+
+        from farmbot import assistant, knownfixes
+        for label in (*assistant.GOALS.values(), *assistant.BUSY_MODES.values()):
+            assert i18n.tr(label) != label, f"assistant label: {label!r}"
+        for k in knownfixes.KNOWN:
+            assert i18n.tr(k.what) != k.what, f"knownfixes what: {k.what!r}"
+            assert i18n.tr(k.fix) != k.fix, f"knownfixes fix: {k.fix!r}"
     finally:
         i18n.use(i18n.ENGLISH)
 
@@ -145,6 +157,7 @@ def test_notifications_and_console_disk_log_separation():
         assert zh_notify.translate_title("Storage full") == "资源库已满"
         assert zh_notify.translate_title("Daily summary · Sat 19 Dec") == "每日战报 · 12月19日（周六）"
         assert "进攻" in zh_notify.translate_body("Finished after 12 attacks.")
+        assert zh_notify.translate_body("Inferno Tower → 10, done Sat 14:20.") == "地狱之塔 → 10 级（预计 周六 14:20 完工）。"
         assert zh_notify.translate_fields([("⚔️ Attacks", "12"), ("⏱️ Ran for", "2h 05m")]) == [
             ("⚔️ 进攻场次", "12"), ("⏱️ 运行时长", "2小时05分")]
         assert zh_notify.translate_loot_line("Loot: gold 1M · elixir 2M · dark 10k") == "战利品：金币 1M · 圣水 2M · 黑油 10k"

@@ -378,6 +378,8 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Zooming out moved the view %+d,%+d px instead of zooming (the emulator's two-finger pinch isn't getting through; on LDPlayer its ctrl+scroll zoom stops too): dragging it back", "缩放操作导致画面偏移 ({1}, {2}) 像素而非拉远（双指缩放未生效），正在自动拉回原位"),
     ("Discord message not sent: %s", "Discord 通知发送失败：{1}"),
     ("Telegram message not sent: %s", "Telegram 通知发送失败：{1}"),
+    ("Could not start trace recorder in %s: %s", "无法在 {1} 中启动 AI 排错录制器：{2}"),
+    ("Touchscreen: %s%s", "触控屏设备：{1}{2}"),
     ("The game updated from %s to %s, and COCFARM may not see it as before: %s. If attacks or upgrades go wrong, update COCFARM (Settings → App → Check now), or teach the changed buttons again (Settings → Pictures).", "游戏已从 {1} 更新至 {2}，COCFARM 识别可能受影响：{3}。若进攻或升级异常，请检查更新 COCFARM（设置 → 应用 → 立即检查）或在“设置 → 图库”重新截取变更的按钮。"),
     ("Zooming out still moves the view after reopening the game %d times: restart the emulator to bring its two-finger touch back (the view is dragged back after each zoom-out meanwhile)", "重启游戏 {1} 次后缩放依然异常：请重启模拟器恢复双指触控（期间每次缩放后将自动拉回视野）"),
 ]

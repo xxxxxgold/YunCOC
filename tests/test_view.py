@@ -203,3 +203,72 @@ def test_a_quick_zoom_out_still_tells_a_missed_pinch():
     game.deselect = lambda always=False: False
     assert game.zoom_out(quick=True)
     assert device.zooms >= 1
+
+
+def test_zoomed_out_view_survives_a_battle_in_between():
+    import cv2
+    from conftest import fixture
+
+    village = np.ascontiguousarray(cv2.resize(fixture("home_centred_bob.webp"), (1177, 920)))
+    h, w = village.shape[:2]
+    zoomed_in = cv2.warpAffine(village, cv2.getRotationMatrix2D((w / 2, h * 0.45), 0, 1.25), (w, h))
+    enemy = _grass(2)
+    game = make(MapDevice())
+    game._zoomed_view = village
+    game._zoomed_view = enemy  # an enemy battle zoomed out in between
+    assert game._still_zoomed_out(village)  # back at our village: still recognized
+    assert not game._still_zoomed_out(zoomed_in)  # zoomed-in village: must still pinch
+    # LRU promotion: returning to our village keeps it ahead of older enemy stages across 2-stage battles.
+    game._zoomed_view = _grass(3)
+    game._zoomed_view = _grass(4)
+    assert game._still_zoomed_out(village)
+    game._zoomed_view = _grass(5)
+    game._zoomed_view = _grass(6)
+    assert game._still_zoomed_out(village)
+
+
+def test_a_quick_zoom_out_accepts_a_small_scale_shrink_in_one_pinch():
+    import cv2
+    from conftest import fixture
+    from farmbot.game import VIEW_STILL, view_change
+
+    out = np.ascontiguousarray(cv2.resize(fixture("home_centred_bob.webp"), (1177, 920)))
+    h, w = out.shape[:2]
+    slightly_in = cv2.warpAffine(out, cv2.getRotationMatrix2D((w / 2, h * 0.45), 0, 1.04), (w, h))
+    assert view_change(slightly_in, out) < VIEW_STILL  # small Stage-2-like zoom change
+
+    class SlightZoomDevice(MapDevice):
+        def screenshot(self):
+            return (slightly_in if self.pinches == 0 else out).copy()
+
+    device = SlightZoomDevice()
+    game = make(device)
+    game.deselect = lambda always=False: False
+    assert game.zoom_out(quick=True) and device.pinches == 1
+
+
+def test_recentre_waits_for_coast_before_caching_zoomed_view():
+    import cv2
+    from conftest import fixture
+    from farmbot.game import VIEW_STILL, view_change
+
+    settled = np.ascontiguousarray(cv2.resize(fixture("home_centred_bob.webp"), (1177, 920)))
+    off = np.roll(settled, 60, axis=1)
+    coasting = np.roll(settled, 12, axis=1)
+    assert view_change(coasting, settled) >= VIEW_STILL / 2
+
+    class CoastDevice(MapDevice):
+        def __init__(self):
+            super().__init__(steps=1)
+            self.seq = iter([off, coasting, coasting, settled, settled, settled])
+            self.last = settled
+
+        def screenshot(self):
+            self.last = next(self.seq, self.last)
+            return self.last.copy()
+
+    device = CoastDevice()
+    game = make(device)
+    game.deselect = lambda always=False: False
+    assert game.recentre(settled) is not None
+    assert game.zoom_out() and device.pinches == 0  # settled view cached: next zoom_out skips pinching

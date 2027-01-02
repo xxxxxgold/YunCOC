@@ -317,9 +317,11 @@ def test_builders_to_use_shows_once_the_village_says_how_many(app, tmp_path):
         window.close()
 
 
-def test_a_farm_window_made_hidden_has_its_side_bar_beside_the_pages(app, tmp_path):
+def test_a_farm_window_made_hidden_has_its_side_bar_beside_the_pages(app, tmp_path, monkeypatch):
+    from farmbot import onboarding
     from farmbot.gui import FarmbotWindow
 
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         panel = window.navigationInterface.panel
@@ -4591,9 +4593,10 @@ def test_wrapped_buttons_start_from_the_right_in_a_mirrored_window(app):
     assert [(249 - end, 249 - start, y) for start, end, y in right] == left
 
 
-def test_history_says_when_theres_nothing_yet(app, tmp_path):
+def test_history_says_when_theres_nothing_yet(app, tmp_path, monkeypatch):
     from farmbot.gui import FarmbotWindow
 
+    monkeypatch.chdir(tmp_path)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
         window.show_page("History")
@@ -4801,9 +4804,10 @@ def test_the_wheel_scrolls_the_page_and_never_changes_a_setting(app, tmp_path, m
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QSlider
 
-    from farmbot import motion
+    from farmbot import motion, onboarding
     from farmbot.gui import FarmbotWindow, _page_of
 
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
     monkeypatch.setattr(motion, "enabled", lambda: False)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
 
@@ -4978,9 +4982,10 @@ def test_help_text_reads_well_on_an_open_sections_title(dark):
 def test_what_take_breaks_brings_in_is_centred(app, tmp_path, monkeypatch, moving):
     from PySide6.QtCore import QPoint
 
-    from farmbot import motion
+    from farmbot import motion, onboarding
     from farmbot.gui import FarmbotWindow, _page_of
 
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
     monkeypatch.setattr(motion, "enabled", lambda: moving)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     try:
@@ -5044,14 +5049,15 @@ def test_whats_around_a_section_inside_another_moves_with_it(app, tmp_path):
         window.close()
 
 
-def test_whats_below_take_breaks_doesnt_bounce_as_it_closes(app, tmp_path):
+def test_whats_below_take_breaks_doesnt_bounce_as_it_closes(app, tmp_path, monkeypatch):
     """Scrolled to the page's end, what's below stays put until the page
     can't scroll any more, then goes up: never down and up again."""
     from PySide6.QtCore import QPoint
 
-    from farmbot import gui
+    from farmbot import gui, onboarding
     from farmbot.gui import FarmbotWindow, Roll, _page_of
 
+    monkeypatch.setattr(onboarding, "start_if_new", lambda *_: False)
     window = FarmbotWindow(str(tmp_path / "farmbot.toml"))
     step = Roll.step
     try:

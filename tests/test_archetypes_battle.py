@@ -27,7 +27,7 @@ CORE_SPOT = (580, 340)
 @contextmanager
 def _sim_game(cards=None):
     with tempfile.TemporaryDirectory(prefix="yuncoc_sim_") as tmp:
-        tpl_root = conftest.template_root(pathlib.Path(tmp))
+        tpl_root = conftest.make_template_root(pathlib.Path(tmp))
         vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
         battle = CountingBattle(cards or [("troop", 6), ("spell", 4), ("single", 1)])
         device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)

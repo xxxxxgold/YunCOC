@@ -1783,6 +1783,39 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
             log.info("This battle goes in from the %s side%s", " and ".join(sides), "" if len(sides) == 1 else "s")
     zapped, fits = None, None
     pre_zap_frame = getattr(getattr(game, "recorder", None), "current_frame_id", None)
+    if dark:
+        # Before anything else goes in: the first Lightnings show what a drill gives, with nothing else
+        # taking dark elixir meanwhile. Whether the whole bar is on show is seen before them: the card
+        # stays selected after (raised, in a white frame) and may not be found then, and with it the
+        # last on show, a bar that goes on past the screen's edge would look as if it ended there.
+        fits = bar_fits(game, cfg)
+        zapped = darkrun.zap(game, cfg, drills)
+        if zapped.cast > 0:
+            commander.note_pre_spell(game, "lightning_spell", zapped.cast)
+        game.refresh()
+        if acfg.dark_leave and zapped.whole and zapped.cast:
+            taken = finish_battle(game, cfg, target, room, dark=True, leave=True)
+            commander.finish(game, cfg, mode, head, last_result, taken)
+            return taken
+    # Resolve the single-side push front (Earthquake path or Hero walk) BEFORE pre-army Lightning
+    # zapping so airzap and lightning_target clear the Air Defenses on the actual entry side first.
+    quakes_first = quakes_ready(game, cfg, fits)  # Earthquakes open the way, and the troops go in through it
+    if quakes_first:
+        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                         game.rng, game.size[0])
+        log.info("Earthquakes first, on the walls in from the %s side; the army goes in behind them",
+                 " and ".join(sides))
+    from farmbot.tasks import walk as hero_walk
+
+    walking = hero_walk.ready(game, cfg)  # a Queen or Champion walk opens the battle: the army follows her in
+    if walking and walking != acfg.hero_walk:  # (the other one, in her place: the fox set isn't hers)
+        cfg = replace(cfg, attack=replace(acfg, hero_walk=walking, walk_fox="off"))
+        acfg = cfg.attack
+    if walking and not quakes_first:
+        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
+                                         game.rng, game.size[0])
+    if walking:
+        log.info("%s walk from the %s side; the army follows her in", hero_walk.NAMES[acfg.hero_walk], sides[0])
     keep_lightning = dark  # what's left of it stays in the bar for the next battle
     picks = acfg.lightning_target != zapspot.AUTO and acfg.spells in ("auto", "all") and not (dark or league)
 
@@ -1811,37 +1844,6 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
         # (any Lightning left goes on one that still stands, or where it went before)
         read.air_defenses = [a for a in read.air_defenses if a not in struck.gone]
         game.refresh()
-    if dark:
-        # Before anything else goes in: the first Lightnings show what a drill gives, with nothing else
-        # taking dark elixir meanwhile. Whether the whole bar is on show is seen before them: the card
-        # stays selected after (raised, in a white frame) and may not be found then, and with it the
-        # last on show, a bar that goes on past the screen's edge would look as if it ended there.
-        fits = bar_fits(game, cfg)
-        zapped = darkrun.zap(game, cfg, drills)
-        if zapped.cast > 0:
-            commander.note_pre_spell(game, "lightning_spell", zapped.cast)
-        game.refresh()
-        if acfg.dark_leave and zapped.whole and zapped.cast:
-            taken = finish_battle(game, cfg, target, room, dark=True, leave=True)
-            commander.finish(game, cfg, mode, head, last_result, taken)
-            return taken
-    quakes_first = quakes_ready(game, cfg, fits)  # Earthquakes open the way, and the troops go in through it
-    if quakes_first:
-        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
-                                         game.rng, game.size[0])
-        log.info("Earthquakes first, on the walls in from the %s side; the army goes in behind them",
-                 " and ".join(sides))
-    from farmbot.tasks import walk as hero_walk
-
-    walking = hero_walk.ready(game, cfg)  # a Queen or Champion walk opens the battle: the army follows her in
-    if walking and walking != acfg.hero_walk:  # (the other one, in her place: the fox set isn't hers)
-        cfg = replace(cfg, attack=replace(acfg, hero_walk=walking, walk_fox="off"))
-        acfg = cfg.attack
-    if walking and not quakes_first:
-        sides, troop_edges = quake_front(edges, troop_edges, center, sides, focus, game.deploy_origins,
-                                         game.rng, game.size[0])
-    if walking:
-        log.info("%s walk from the %s side; the army follows her in", hero_walk.NAMES[acfg.hero_walk], sides[0])
     heroes_lead = quakes_first and acfg.push_lead == "heroes" and not walking  # (a walker goes alone, not with them)
 
     def way_in() -> tuple[Point, Point] | None:
@@ -2439,6 +2441,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
 REWARD_BAR_WAIT = 3.0  # s a picked troop's card is waited for, the battle held (it mostly takes 1-2 s)
 REWARD_BAR_LATE = 5.0  # s more it is looked for while the battle goes on (seen: 5 s in all, at 74%, 12 Dec)
 REWARD_USED_LOOK = 3.0  # s after a reward card's use to see it used up
+from farmbot.villageparts.rewards import REWARD_BANNER_AREA, find_pick_reward
 
 
 def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
@@ -2451,7 +2454,7 @@ def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
         saved = game.screen, game.raw, game._has
         try:
             game.refresh()
-            if game.has(T.PICK_REWARD) and game.find(T.PICK_REWARD) is not None:
+            if game.has(T.PICK_REWARD) and find_pick_reward(game) is not None:
                 took_reward(game, cfg, saved[1])
             else:
                 _keep_look(game)

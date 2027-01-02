@@ -1,14 +1,14 @@
 name: windows-exe
 
-# Builds COCFARM.exe on Windows from the source and tests it.
+# Builds YunCOC.exe on Windows from the source and tests it.
 #  - Every push / pull request: the build is attached to the run as an artifact.
-#  - Pushing a tag like v1.2.0, or running this workflow by hand with a
-#    version, also publishes a GitHub Release with COCFARM-windows.zip under
+#  - Pushing a tag like v1.18.0-yun.1, or running this workflow by hand with a
+#    version, also publishes a GitHub Release with YunCOC-windows.zip under
 #    that exact version, so users just download, unzip and double-click
-#    COCFARM.exe. Pushes to main alone don't publish one.
-#  Its download is COCFARM-windows.zip (GitHub adds the "Source code"
+#    YunCOC.exe. Pushes to main alone don't publish one.
+#  Its download is YunCOC-windows.zip (GitHub adds the "Source code"
 #  archives to every release by itself; they can't be left out). Beside it,
-#  COCFARM-files.json and COCFARM-part-*.zip are for the app's own updates.
+#  YunCOC-files.json and YunCOC-part-*.zip are for the app's own updates.
 
 on:
   push:
@@ -55,17 +55,20 @@ jobs:
         run: python packaging/check_whatsnew.py ${{ steps.release.outputs.tag }}
       # A release needs every text translated (--release); other builds only name those still waiting.
       - run: python packaging/build.py ${{ steps.release.outputs.tag != '' && '--release' || '' }}
+      - name: Build Chinese release notes
+        if: steps.release.outputs.tag != ''
+        run: python packaging/release_notes.py ${{ steps.release.outputs.tag }} dist/release-notes.md
       - name: Self-test the built exe
         shell: pwsh
         run: |
-          $p = Start-Process dist/COCFARM/COCFARM.exe -ArgumentList "--self-test" -WorkingDirectory dist/COCFARM -Wait -PassThru
-          if (Test-Path dist/COCFARM/farmbot.log) { Get-Content dist/COCFARM/farmbot.log }
+          $p = Start-Process dist/YunCOC/YunCOC.exe -ArgumentList "--self-test" -WorkingDirectory dist/YunCOC -Wait -PassThru
+          if (Test-Path dist/YunCOC/farmbot.log) { Get-Content dist/YunCOC/farmbot.log }
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
-          Remove-Item dist/COCFARM/farmbot.log, dist/COCFARM/selftest.toml -ErrorAction SilentlyContinue
+          Remove-Item dist/YunCOC/farmbot.log, dist/YunCOC/selftest.toml -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v7
         with:
-          name: COCFARM-windows
-          path: dist/COCFARM/
+          name: YunCOC-windows
+          path: dist/YunCOC/
           retention-days: 30
 
       - name: Publish the GitHub Release
@@ -75,21 +78,12 @@ jobs:
           tag_name: ${{ steps.release.outputs.tag }}
           name: YunCOC ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          generate_release_notes: true
+          generate_release_notes: false
           make_latest: true
-          # The zip is the download; the list and parts let COCFARM's own
+          # The zip is the download; the list and parts let YunCOC's own
           # updates fetch only the parts that changed (farmbot/update.py).
           files: |
-            dist/COCFARM-windows.zip
-            dist/COCFARM-files.json
-            dist/COCFARM-part-*.zip
-          body: |
-            ## Download / 下载说明
-
-            1. Download **COCFARM-windows.zip** below and unzip it to a local folder (e.g. `D:\YunCOC`).
-            2. Install **MuMu Player 12**, **LDPlayer 9/14**, or **BlueStacks 5**, and sign in to Clash of Clans (English in-game language).
-            3. Double-click **COCFARM.exe** (if SmartScreen warns, choose **More info → Run anyway**).
-
-            See [CHANGELOG.md](https://github.com/xxxxxgold/YunCOC/blob/main/CHANGELOG.md) and [README.zh-CN.md](https://github.com/xxxxxgold/YunCOC/blob/main/README.zh-CN.md) for full details.
-
-            *(COCFARM-files.json and COCFARM-part-\*.zip are used by in-app incremental updates.)*
+            dist/YunCOC-windows.zip
+            dist/YunCOC-files.json
+            dist/YunCOC-part-*.zip
+          body_path: dist/release-notes.md

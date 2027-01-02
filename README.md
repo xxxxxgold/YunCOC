@@ -115,7 +115,7 @@ farmbot gui
 
 ### Option B: Windows Release Package
 
-Download the latest release archive from [YunCOC Releases](https://github.com/xxxxxgold/YunCOC/releases), extract to a local directory, and run `COCFARM.exe`.
+Download `YunCOC-windows.zip` from [YunCOC Releases](https://github.com/xxxxxgold/YunCOC/releases), extract to a local directory, and run `YunCOC.exe`.
 
 <details>
 <summary><b>CLI Commands & Keyboard Shortcuts</b></summary>

@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 
 DEFAULT_REPO = "xxxxxgold/YunCOC"  # (the settings' own default, bot.update_repo)
 SETTINGS = Path("farmbot.toml")
-TAG_RE = re.compile(r"v\d+\.\d+\.\d+")  # COCFARM's releases: never a build of main or another tag
+TAG_RE = re.compile(r"v\d+\.\d+\.\d+(?:-yun\.\d+)?")  # YunCOC's releases: never a build of main or another tag
 LOG = "farmbot.log"
 ROOT = Path(".")  # COCFARM's folder (it runs in it)
 BACKUP = "settings-backup"  # the settings COCFARM last started with, the same paths inside

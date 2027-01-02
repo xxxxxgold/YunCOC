@@ -967,9 +967,16 @@ def write_summary(session_dir: Path) -> Path:
     errors: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
     markers: list[dict[str, Any]] = []
+    notable_logs: list[dict[str, Any]] = []
     actions_by_idx: list[tuple[int, dict[str, Any]]] = []
+    action_ms: dict[str, list[float]] = {}
+    vision_ms: dict[str, list[tuple[float, bool]]] = {}
+    slow_vision: list[tuple[float, str, int, float, str | None]] = []
+    frame_ms: list[float] = []
     miss_streak: dict[str, list[dict[str, Any]]] = {}
     miss_hotspots: list[tuple[str, int, int, int, str | None]] = []
+    _NOTABLE_KW = ("couldn't", "didn't", "failed", "refused", "not found", "missed",
+                   "off where", "unreadable", "still standing", "playing in the emulator")
 
     def _flush_streak(name: str) -> None:
         items = miss_streak.pop(name, [])
@@ -983,17 +990,33 @@ def write_summary(session_dir: Path) -> Path:
             phases.append((float(ev.get("t", 0.0)), str(ev.get("status", ""))))
         elif kind == "battle_plan":
             battles.append(ev)
+        elif kind == "frame":
+            if isinstance(ev.get("ms"), (int, float)) and ev["ms"] > 0:
+                frame_ms.append(float(ev["ms"]))
         elif kind == "action":
             actions_by_idx.append((idx, ev))
+            action_ms.setdefault(str(ev.get("kind", "?")), []).append(float(ev.get("ms", 0.0) or 0.0))
         elif kind == "error":
             errors.append(ev)
         elif kind == "marker":
             markers.append(ev)
-        elif kind == "log" and ev.get("level") in ("WARNING", "ERROR", "CRITICAL"):
-            warnings.append(ev)
+        elif kind == "log":
+            lvl = ev.get("level")
+            if lvl in ("WARNING", "ERROR", "CRITICAL"):
+                warnings.append(ev)
+            elif lvl == "INFO":
+                ml = str(ev.get("msg", "")).lower()
+                if any(kw in ml for kw in _NOTABLE_KW):
+                    notable_logs.append(ev)
         elif kind == "vision" and ev.get("op") in ("find_all", "find_any_size") and not ev.get("cached"):
             tname = str(ev.get("name", ""))
-            if ev.get("hits"):
+            vms = float(ev.get("ms", 0.0) or 0.0)
+            has_hits = bool(ev.get("hits"))
+            vision_ms.setdefault(tname, []).append((vms, has_hits))
+            if vms >= 250.0:
+                slow_vision.append((vms, tname, len(ev.get("hits") or []),
+                                    float(ev.get("t", 0.0)), ev.get("frame_id")))
+            if has_hits:
                 _flush_streak(tname)
             else:
                 miss_streak.setdefault(tname, []).append(ev)
@@ -1071,6 +1094,40 @@ def write_summary(session_dir: Path) -> Path:
         for ev in warnings[-20:]:
             lines.append(f"- `[seq {ev.get('seq')} | t={ev.get('t')}s | {ev.get('frame_id') or '-'}]` "
                          f"`{ev.get('level')}` {ev.get('logger')}: {str(ev.get('msg', ''))[:240]}")
+
+    if notable_logs:
+        lines += ["", "## Notable Retry & Fallback Logs (last 15)"]
+        for ev in notable_logs[-15:]:
+            lines.append(f"- `[seq {ev.get('seq')} | t={ev.get('t')}s | {ev.get('frame_id') or '-'}]` "
+                         f"{str(ev.get('msg', ''))[:220]}")
+
+    if frame_ms or action_ms or vision_ms:
+        lines += ["", "## Performance & Latency Breakdown"]
+        if frame_ms:
+            sf = sorted(frame_ms)
+            lines.append(f"- **Frames (`refresh`)**: {len(sf)} captures, total `{sum(sf) / 1000:.1f}s`, "
+                         f"median `{sf[len(sf) // 2]:.0f}ms`, max `{sf[-1]:.0f}ms`")
+        if action_ms:
+            act_bits = []
+            for k, vals in sorted(action_ms.items(), key=lambda kv: -sum(kv[1]))[:6]:
+                act_bits.append(f"`{k}` {sum(vals) / 1000:.1f}s (n={len(vals)}, max={max(vals):.0f}ms)")
+            lines.append("- **Actions**: " + ", ".join(act_bits))
+        if vision_ms:
+            total_vms = sum(ms for arr in vision_ms.values() for ms, _ in arr)
+            total_vc = sum(len(arr) for arr in vision_ms.values())
+            lines.append(f"- **Vision total**: `{total_vms / 1000:.1f}s` across `{total_vc}` uncached calls")
+            top_v = sorted(
+                ((sum(ms for ms, _ in arr), len(arr), sum(1 for _, h in arr if h), max(ms for ms, _ in arr), n)
+                 for n, arr in vision_ms.items()),
+                reverse=True,
+            )[:8]
+            for tot, cnt, hcnt, mx, tname in top_v:
+                lines.append(f"  - `{tname}`: `{tot:.0f}ms` (calls={cnt}, hits={hcnt}, max={mx:.0f}ms)")
+        if slow_vision:
+            lines.append("- **Slow single vision spikes (>=250ms)**: " + ", ".join(
+                f"`{n}` {ms:.0f}ms (t={t:.1f}s, {fid or '-'})"
+                for ms, n, _, t, fid in sorted(slow_vision, reverse=True)[:8]
+            ))
 
     if miss_hotspots:
         lines += ["", "## Vision Miss Hotspots (>=5 consecutive misses)"]

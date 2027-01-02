@@ -229,7 +229,7 @@ def test_star_bonus_zaps_air_defenses_when_switch_on_and_army_unrecognized() -> 
     def run_case(kind: str | None) -> list:
         calls: list = []
         with tempfile.TemporaryDirectory(prefix="yuncoc_starzap_") as tmp:
-            tpl_root = conftest.template_root(pathlib.Path(tmp))
+            tpl_root = conftest.make_template_root(pathlib.Path(tmp))
             vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
             battle = CountingBattle([("troop", 6), ("spell", 4)])
             device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
@@ -263,7 +263,7 @@ def test_remaining_lightning_fallback_uses_ground_base_aim_without_darkrun_scope
     spots: list[tuple[int, int]] = []
     ad = (600, 350)
     with tempfile.TemporaryDirectory(prefix="yuncoc_adfb_") as tmp:
-        tpl_root = conftest.template_root(pathlib.Path(tmp))
+        tpl_root = conftest.make_template_root(pathlib.Path(tmp))
         vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
         battle = CountingBattle([("troop", 6), ("spell", 4)])
         device = FakeDevice(lambda d: battle_on(base_screen(), battle), on_tap=battle.tap)
@@ -281,5 +281,51 @@ def test_remaining_lightning_fallback_uses_ground_base_aim_without_darkrun_scope
             attack.attack(game, cfg, for_stars=True, push=True)
     expected = zapspot.stands_at("air_defense", ad, base_screen().shape[1])
     assert spots == [expected], (spots, expected)
+
+
+def test_rubble_mimicking_brightness_contrast_stops_at_3_bolts_via_mad_and_tight_shift() -> None:
+    """Regression (live Round 6): destroyed dark rubble whose brightness loosely correlates (~0.52)
+    with a dark AD must still be rejected by +-1px shift + pixel MAD > 24 instead of wasting 8 bolts."""
+    lib = TemplateLibrary("templates")
+    pic = lib.get(T.AIR_DEFENSE)[0][1]
+    at = (600, 350)
+    alive = _scene_with_ad(pic, at)
+    # Construct rubble whose contrast topology still gives ~0.52 correlation and >0.47 template score
+    # while shifting the actual pixel RGB values by ~35 (scorched dark brown crater vs bright rockets).
+    rubble = alive.copy()
+    ph, pw = pic.shape[:2]
+    top, left = at[1] - ph // 2, at[0] - pw // 2
+    rng = np.random.default_rng(31)
+    crater = np.clip(pic.astype(np.int16) * 0.42 + 20 + rng.integers(-42, 42, pic.shape), 0, 255).astype(np.uint8)
+    rubble[top:top + ph, left:left + pw] = crater
+
+    probe = Game(_FakeDevice(lambda d: alive.copy()), Vision(lib))
+    probe.refresh()
+    base = airzap._capture_baseline(probe, at)
+    assert base is not None
+    probe.screen = rubble.copy()
+    sim1, mad1 = airzap._core_similarity(probe, base), airzap._core_mad(probe, base)
+    assert airzap.SELF_KEEP <= sim1 < airzap.BORDER_SELF and mad1 > airzap.CORE_MAD_MAX, (sim1, mad1)
+
+    casts: list[tuple[int, int]] = []
+    state = {"screen": alive}
+
+    def on_cast(game, card, spot, cfg):
+        casts.append(spot)
+        if len(casts) >= 3:
+            state["screen"] = rubble
+
+    device = _FakeDevice(lambda d: state["screen"].copy())
+    game = Game(device, Vision(lib))
+    with patch.object(darkrun, "_lightning_card", return_value=CARD), \
+         patch.object(darkrun, "aimable", return_value=True), \
+         patch.object(armybar, "is_spent", return_value=False), \
+         patch.object(attack, "read_count", return_value=11), \
+         patch.object(attack, "cast_one", side_effect=on_cast), \
+         patch.object(attack, "_wait", lambda *a: None):
+        struck = airzap.zap(game, Config(), [at], [(700, 400)], use_all=True)
+
+    assert len(casts) == 3, f"Rubble wasted bolts: {len(casts)}"
+    assert struck.gone == [at]
 
 

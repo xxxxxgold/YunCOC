@@ -249,7 +249,7 @@ def emulator_section(device: Device, farms: int = 1) -> list[str]:
         plays += f" ({version})" if version else ""
     else:
         plays += f" (connected by hand: {device.mode})"
-    exe = "COCFARM.exe" if getattr(sys, "frozen", False) else "from source"
+    exe = "YunCOC.exe" if getattr(sys, "frozen", False) else "from source"
     from farmbot import diag
 
     says = diag.facts.get(device.serial)
@@ -262,7 +262,7 @@ def emulator_section(device: Device, farms: int = 1) -> list[str]:
                                                                           "starts)"),
         f"- Emulators installed: {', '.join(found) or 'none found'}",
         f"- Farms: {farms}",
-        f"- Windows: {windows_name()} ({platform.version()}), COCFARM {__version__} ({exe})",
+        f"- Windows: {windows_name()} ({platform.version()}), YunCOC {__version__} ({exe})",
     ]
 
 

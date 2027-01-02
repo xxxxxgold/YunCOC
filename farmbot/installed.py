@@ -25,8 +25,8 @@ from farmbot import __version__, update
 
 log = logging.getLogger(__name__)
 
-NAME = "COCFARM.lnk"
-KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\COCFARM"  # per user: no admin needed
+NAME = "YunCOC.lnk"
+KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\YunCOC"  # per user: no admin needed
 
 # Paths come in through the environment, so no quoting can go wrong.
 SHORTCUT = """
@@ -36,38 +36,38 @@ if ($link.TargetPath -eq $env:COCFARM_EXE -and $link.WorkingDirectory -eq $env:C
 $link.TargetPath = $env:COCFARM_EXE
 $link.WorkingDirectory = $env:COCFARM_DIR
 $link.IconLocation = "$env:COCFARM_EXE,0"
-$link.Description = "COCFARM"
+$link.Description = "YunCOC"
 $link.Save()
 """
 
 UNINSTALLER = r"""
 param([int]$ParentId, [string]$App, [string]$Exe, [string]$Link, [string]$Key)
-# Written by COCFARM.exe uninstall; deletes itself.
+# Written by YunCOC.exe uninstall; deletes itself.
 Add-Type -AssemblyName System.Windows.Forms
 function Ask($text, $buttons, $icon) {
-    [System.Windows.Forms.MessageBox]::Show($text, "Uninstall COCFARM", $buttons, $icon,
+    [System.Windows.Forms.MessageBox]::Show($text, "Uninstall YunCOC", $buttons, $icon,
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
 }
-$sure = Ask "Remove COCFARM?`n`nThis deletes the COCFARM folder, with your settings, logs and screenshots:`n$App" "YesNo" "Warning"
+$sure = Ask "Remove YunCOC?`n`nThis deletes the YunCOC folder, with your settings, logs and screenshots:`n$App" "YesNo" "Warning"
 if ($sure -ne "Yes") { Remove-Item $PSCommandPath -Force; exit }
 try { Wait-Process -Id $ParentId -Timeout 60 -ErrorAction Stop } catch {}
-Get-Process -Name COCFARM -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+Get-Process -Name YunCOC -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
-# Only this copy's shortcut and entry: another COCFARM folder may have taken them over.
+# Only this copy's shortcut and entry: another YunCOC folder may have taken them over.
 $shell = New-Object -ComObject WScript.Shell
 if ((Test-Path $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item $Link -Force }
 $entry = "HKCU:\$Key"
 if ((Test-Path $entry) -and (Get-ItemProperty $entry).InstallLocation -eq $App) { Remove-Item $entry -Recurse -Force }
-# Windows or an antivirus can hold a file for a moment after COCFARM closes.
+# Windows or an antivirus can hold a file for a moment after YunCOC closes.
 for ($i = 1; $i -le 20 -and (Test-Path $App); $i++) {
     Remove-Item $App -Recurse -Force -ErrorAction SilentlyContinue
     if (Test-Path $App) { Start-Sleep -Milliseconds 500 }
 }
 if (Test-Path $App) {
-    Ask "Some of COCFARM's files couldn't be removed. Delete the folder yourself:`n$App" "OK" "Information" | Out-Null
+    Ask "Some of YunCOC's files couldn't be removed. Delete the folder yourself:`n$App" "OK" "Information" | Out-Null
     Start-Process explorer.exe $App
 } else {
-    Ask "COCFARM was removed." "OK" "Information" | Out-Null
+    Ask "YunCOC was removed." "OK" "Information" | Out-Null
 }
 Remove-Item $PSCommandPath -Force
 """
@@ -75,16 +75,16 @@ Remove-Item $PSCommandPath -Force
 
 UNINSTALLER_ZH = r"""
 param([int]$ParentId, [string]$App, [string]$Exe, [string]$Link, [string]$Key)
-# 由 COCFARM.exe uninstall 生成；完成后自动删除自身。
+# 由 YunCOC.exe uninstall 生成；完成后自动删除自身。
 Add-Type -AssemblyName System.Windows.Forms
 function Ask($text, $buttons, $icon) {
-    [System.Windows.Forms.MessageBox]::Show($text, "卸载 COCFARM", $buttons, $icon,
+    [System.Windows.Forms.MessageBox]::Show($text, "卸载 YunCOC", $buttons, $icon,
         [System.Windows.Forms.MessageBoxDefaultButton]::Button2, [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)
 }
-$sure = Ask "确定卸载 COCFARM 吗？`n`n此操作将删除整个 COCFARM 目录及其中的设置、日志与截图：`n$App" "YesNo" "Warning"
+$sure = Ask "确定卸载 YunCOC 吗？`n`n此操作将删除整个 YunCOC 目录及其中的设置、日志与截图：`n$App" "YesNo" "Warning"
 if ($sure -ne "Yes") { Remove-Item $PSCommandPath -Force; exit }
 try { Wait-Process -Id $ParentId -Timeout 60 -ErrorAction Stop } catch {}
-Get-Process -Name COCFARM -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+Get-Process -Name YunCOC -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 $shell = New-Object -ComObject WScript.Shell
 if ((Test-Path $Link) -and $shell.CreateShortcut($Link).TargetPath -eq $Exe) { Remove-Item $Link -Force }
@@ -95,10 +95,10 @@ for ($i = 1; $i -le 20 -and (Test-Path $App); $i++) {
     if (Test-Path $App) { Start-Sleep -Milliseconds 500 }
 }
 if (Test-Path $App) {
-    Ask "部分 COCFARM 文件未能自动删除，请手动删除以下目录：`n$App" "OK" "Information" | Out-Null
+    Ask "部分 YunCOC 文件未能自动删除，请手动删除以下目录：`n$App" "OK" "Information" | Out-Null
     Start-Process explorer.exe $App
 } else {
-    Ask "COCFARM 已卸载完成。" "OK" "Information" | Out-Null
+    Ask "YunCOC 已卸载完成。" "OK" "Information" | Out-Null
 }
 Remove-Item $PSCommandPath -Force
 """
@@ -160,11 +160,11 @@ def _shortcut(exe: Path, link: Path) -> bool:
 
 
 def entry(exe: Path, version: str = __version__) -> dict[str, str | int]:
-    """What Installed apps shows for COCFARM, and how it uninstalls."""
+    """What Installed apps shows for YunCOC, and how it uninstalls."""
     return {
-        "DisplayName": "COCFARM",
+        "DisplayName": "YunCOC",
         "DisplayVersion": version,
-        "Publisher": "COCFARM",
+        "Publisher": "YunCOC",
         "DisplayIcon": f"{exe},0",
         "InstallLocation": str(exe.parent),
         "UninstallString": f'"{exe}" uninstall',
@@ -222,7 +222,7 @@ def uninstall(exe: Path | None = None, launch: Callable[[list[str]], object] | N
             zh = (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x04
         except Exception:
             pass
-    script = Path(tempfile.gettempdir()) / "cocfarm-uninstall.ps1"
+    script = Path(tempfile.gettempdir()) / "yuncoc-uninstall.ps1"
     script.write_text(UNINSTALLER_ZH if zh else UNINSTALLER, encoding="utf-8-sig")
     command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
                "-File", str(script), "-ParentId", str(os.getpid()), "-App", str(app), "-Exe", str(exe),

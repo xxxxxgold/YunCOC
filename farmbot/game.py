@@ -110,8 +110,12 @@ PLAY_STORE = "com.android.vending"
 UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour", "aktualisier", "aggiorn",
                 "güncelle", "обнов", "оновл", "aktualiz", "bijwerk", "perbarui", "cập nhật", "更新", "업데이트")
 RECENTRE_DRAGS = 2
-RECENTRE_DRAG_MS = 300
+RECENTRE_DRAG_MS = 700  # slow drag so the map doesn't fling 2x past centre on emulators
 RECENTRE_SETTLE = 0.3
+RECENTRE_COAST_CHECKS = 3  # settle checks after recentre swipes so coasting stops before caching _zoomed_view
+ZOOMED_VIEWS_MAX = 4  # recent zoomed-out views kept (home, builder base, 2 battle stages) with LRU promotion
+ZOOMED_VIEW_SCALE_MAX = 1.08  # older cached view must also match scale closely (never accept a zoomed-in view)
+QUICK_ZOOM_RATIO = 0.99  # quick=True: a >=1% scale shrink proves the pinch landed (e.g. BB Stage 2 opens ~2-4% zoomed)
 
 
 SCOUT_Y = 0.42  # the look-around drags go through the middle of the map: the base, where nothing deploys
@@ -162,7 +166,7 @@ class Game:
         self._calibration_tried: dict[str, float] = {}
         self._any_sizes: dict[str, float] = {}  # ANY_SIZE picture -> the size it last matched at
         self._selected_sizes: dict[str, float] = {}  # the same, under a selected building (no list open)
-        self._zoomed_view: np.ndarray | None = None  # the screen the last full zoom-out ended on
+        self._zoomed_views: list[np.ndarray] = []  # recent screens full zoom-outs ended on
         # Finds on the screenshot in ``_seen_on``: (name, threshold, region) -> matches.
         self._seen_on: np.ndarray | None = None
         self._seen: dict[tuple, list[Match]] = {}
@@ -479,7 +483,8 @@ class Game:
             self._seen_on, self._seen = screen, {}
         todo = [(name, region) for name, region in dict.fromkeys(looks)
                 if (name, None, region) not in self._seen and name not in ANY_SIZE
-                and not (name in WINDOW_ANCHORS and not self.window_scale) and self.has(name)]
+                and not (name in WINDOW_ANCHORS and not self.window_scale)
+                and self.has(name) and self.vision.library.has(name)]
         if len(todo) < 2:
             return
         pool = find_pool()
@@ -749,7 +754,8 @@ class Game:
             # way out. Another pinch would only make the map spring back.
             log.debug("Still zoomed out: no pinch")
             return True
-        self._zoomed_view = None
+        if force:
+            self._zoomed_view = None
         for _ in range(ZOOM_TRIES):
             # Pinch again while the view keeps changing: a pinch the game misses
             # (it happens on LDPlayer) must not leave a battle zoomed in.
@@ -774,7 +780,10 @@ class Game:
                 if change < VIEW_STILL and i:
                     still = True
                     break
-                if quick and i == 0 and change >= VIEW_STILL:
+                if quick and i == 0 and (
+                    change >= VIEW_STILL
+                    or ((zoom_ratio := view_scale(before, after)) is not None and zoom_ratio <= QUICK_ZOOM_RATIO)
+                ):
                     log.debug("Zoomed out (the game's default zoom: one pinch is enough)")
                     still = True  # all the way out: kept as the view the zoom-out ended on
                     break
@@ -831,15 +840,40 @@ class Game:
                                        screen=screen)
         return True
 
+    @property
+    def _zoomed_view(self) -> np.ndarray | None:
+        return self._zoomed_views[-1] if self._zoomed_views else None
+
+    @_zoomed_view.setter
+    def _zoomed_view(self, view: np.ndarray | None) -> None:
+        if view is None:
+            self._zoomed_views.clear()
+        else:
+            self._zoomed_views.append(view)
+            if len(self._zoomed_views) > ZOOMED_VIEWS_MAX:
+                del self._zoomed_views[:-ZOOMED_VIEWS_MAX]
+
     def _still_zoomed_out(self, screen: np.ndarray) -> bool:
-        """``screen`` shows the very view the last full zoom-out ended on:
+        """``screen`` shows a view a recent full zoom-out ended on:
         hardly anything changed, and the map's features sit where they did
-        (another base, mostly grass too, can change as little)."""
-        view = self._zoomed_view
-        if view is None or view_change(view, screen) >= VIEW_STILL:
-            return False
-        shift = view_shift(view, screen)
-        return shift is not None and abs(shift[0]) <= VIEW_NEAR and abs(shift[1]) <= VIEW_NEAR
+        (another base, mostly grass too, can change as little). Keeping a
+        few recent views avoids re-pinching our own village when returning
+        from an enemy battle whose zoom-out ran in between."""
+        for idx, view in enumerate(reversed(self._zoomed_views)):
+            if view_change(view, screen) >= VIEW_STILL:
+                continue
+            shift = view_shift(view, screen)
+            if shift is None or abs(shift[0]) > VIEW_NEAR or abs(shift[1]) > VIEW_NEAR:
+                continue
+            if idx > 0:
+                scale = view_scale(view, screen)
+                if scale is None or scale > ZOOMED_VIEW_SCALE_MAX:
+                    continue
+                # Promote hit to MRU so our own village isn't evicted by subsequent enemy battle stages.
+                pos = len(self._zoomed_views) - 1 - idx
+                self._zoomed_views.append(self._zoomed_views.pop(pos))
+            return True
+        return False
 
     def selected(self) -> bool:
         """A building is selected in a village (its Upgrade button shows
@@ -964,8 +998,17 @@ class Game:
             self.swipe(cx - dx // 2, cy - dy // 2, cx + dx - dx // 2, cy + dy - dy // 2, RECENTRE_DRAG_MS)
             self.wait(RECENTRE_SETTLE, exact=True)
         if first is not None:
-            # Still all the way out, only moved: the next zoom-out needn't pinch.
-            self._zoomed_view = self.refresh().copy()
+            # Still all the way out, only moved: wait for swipe inertia to settle so the kept
+            # reference frame isn't caught mid-coast (which would make the next zoom-out pinch again).
+            prev = self.refresh()
+            for _ in range(RECENTRE_COAST_CHECKS):
+                self.wait(RECENTRE_SETTLE, exact=True)
+                curr = self.refresh()
+                if view_change(prev, curr) < VIEW_STILL / 2:
+                    prev = curr
+                    break
+                prev = curr
+            self._zoomed_view = prev.copy()
         return first
 
     def _drag_view(self, cx: int, cy: int, dx: int, dy: int) -> None:
@@ -1013,13 +1056,14 @@ class Game:
         self.screen = None
         return True
 
-    def wait_for(self, name: str, timeout: float, interval: float = 0.5, threshold: float | None = None) -> Match | None:
+    def wait_for(self, name: str, timeout: float, interval: float = 0.5, threshold: float | None = None,
+                 region: Rect | None = None) -> Match | None:
         """Looks for the picture ``name`` every ``interval`` seconds for up to
         ``timeout``: its match, or None."""
         deadline = self.clock() + timeout
         while True:
             self.refresh()
-            match = self.find(name, threshold)
+            match = self.find(name, threshold, region)
             if match or self.clock() >= deadline:
                 return match
             self.wait(interval, exact=True)  # a poll: see wait()

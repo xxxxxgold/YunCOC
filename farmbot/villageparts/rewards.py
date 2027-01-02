@@ -6,7 +6,24 @@ import cv2
 import numpy as np
 
 from farmbot.game import Game, T
+from farmbot.geometry import Rect
 from farmbot.villageparts.timings import REWARD_LOOK, REWARD_PICK_SETTLE
+
+# "Pick a Reward!" sits centred in the upper half above the 360+ px cards (~3-6x faster than full screen).
+REWARD_BANNER_AREA = (0.15, 0.0, 0.70, 0.52)
+
+
+def reward_banner_region(size) -> Rect | None:
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        return Rect(int(w * REWARD_BANNER_AREA[0]), int(h * REWARD_BANNER_AREA[1]),
+                    int(w * REWARD_BANNER_AREA[2]), int(h * REWARD_BANNER_AREA[3]))
+    return None
+
+
+def find_pick_reward(game: Game):
+    region = reward_banner_region(getattr(game, "size", None))
+    return game.find(T.PICK_REWARD, region=region) if region is not None else game.find(T.PICK_REWARD)
 
 # "Pick a Reward!": event cards offered in battle (at 30%, 50% and 100%
 # damage). The rightmost card is always taken; cards are found by their
@@ -113,7 +130,7 @@ def _reward_gone(game: Game) -> bool:
     while True:
         game.wait(REWARD_LOOK)
         game.refresh()
-        if game.find(T.PICK_REWARD) is None:
+        if find_pick_reward(game) is None:
             return True
         if game.clock() >= until:
             return False

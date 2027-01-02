@@ -161,3 +161,13 @@ def test_switched_off_touches_nothing(event):
     bot, _ = _bot(game, datetime(2026, 12, 12, 9), on=False)
     Bot._craft_orders(bot)
     assert device.taps == []
+
+
+def test_craft_orders_skips_zoom_out_when_station_absent(event):
+    game, device = event.replay([blank_screen()])
+    bot, _ = _bot(game, datetime(2026, 12, 12, 9), on=True)
+    centred = []
+    bot._zoom_due = True
+    bot._centred = lambda: centred.append(1)
+    Bot._craft_orders(bot)
+    assert centred == [] and device.taps == []

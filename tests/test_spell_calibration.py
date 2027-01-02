@@ -131,7 +131,7 @@ def test_darkrun_aim_point_shifts_drill_down_5px_on_real_texture_and_skips_blank
 def test_multi_freeze_and_poison_stagger_instead_of_dumping_together_in_real_attack() -> None:
     casts: list[tuple[str, float, tuple[int, int]]] = []
     with tempfile.TemporaryDirectory(prefix="yuncoc_stagger_") as tmp:
-        tpl_root = conftest.template_root(pathlib.Path(tmp))
+        tpl_root = conftest.make_template_root(pathlib.Path(tmp))
         vision = Vision(TemplateLibrary(tpl_root), default_threshold=0.9)
         battle = CountingBattle([("troop", 6), ("spell", 3), ("spell", 2)])
 

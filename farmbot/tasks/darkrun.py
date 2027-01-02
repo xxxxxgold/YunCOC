@@ -115,7 +115,8 @@ def aim_point(game: Game, at: Point, cfg: Config) -> Point:
     roi = screen[max(0, y - 12):min(h, y + 12), max(0, x - 12):min(w, x + 12)]
     if roi.size == 0 or float(roi.std()) < DRILL_STD_MIN:
         return at
-    drop = (x, round(y + DRILL_FEET * w / 1177))
+    # Map zoom scales with screen height (reference_height=920), not aspect-dependent width.
+    drop = (x, round(y + DRILL_FEET * h / 920))
     return drop if aimable(drop, game, cfg) else at
 
 

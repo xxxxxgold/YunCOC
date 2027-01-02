@@ -160,7 +160,7 @@ def translate_body(text: str) -> str:
     if "\n```" in text and "Failure " in text:
         out = re.sub(r"Failure (\d+) of (\d+)\.", r"连续失败第 \1/\2 次。", text)
         return out.replace("The home village carries on.", "主世界挂机继续运行。")
-    if "; " in text and ", done " in text:
+    if ", done " in text:
         items = []
         for part in text.rstrip(".").split("; "):
             pm = re.fullmatch(r"(.+?), done (.+)", part)

@@ -56,6 +56,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(autouse=True)
+def _english_i18n(monkeypatch):
+    """Keep tests deterministic regardless of Windows display language or prior GUI tests."""
+    from farmbot import gui_lang, i18n
+
+    monkeypatch.setattr(gui_lang, "system_language", lambda folder=None: i18n.ENGLISH)
+    i18n.use(i18n.ENGLISH)
+    yield
+    i18n.use(i18n.ENGLISH)
+
+
+@pytest.fixture(autouse=True)
 def _army_on(monkeypatch):
     """The army feature (farmbot.army.ENABLED) is off until the next release; its tests
     run with it on. A test of the switched-off release sets it back off itself."""
@@ -373,8 +384,7 @@ def _no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(farmbot.device, "SERVER_PORT", 0)
 
 
-@pytest.fixture
-def template_root(tmp_path: Path) -> Path:
+def make_template_root(tmp_path: Path) -> Path:
     for name, seed in BUTTONS.items():
         out = tmp_path / f"{name}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -386,6 +396,11 @@ def template_root(tmp_path: Path) -> Path:
     draw_number(sample, 1234567890, 10, 10)
     text.learn(sample, Rect(0, 0, 300, 50), "1234567890", tmp_path / "fonts/loot")
     return tmp_path
+
+
+@pytest.fixture
+def template_root(tmp_path: Path) -> Path:
+    return make_template_root(tmp_path)
 
 
 @pytest.fixture

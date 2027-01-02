@@ -281,3 +281,30 @@ def test_masked_fft_matches_opencv_on_hits_and_flat_areas():
     non_binary[10, 10] = 128
     assert V._masked_scores(screen, template, non_binary) is None
     assert len(V.match_template(screen, template, 0.95, mask=non_binary)) == 1
+
+    # Cropped event-chest-sized regions (e.g. 180x180 = 32k px < 200k) also use FFT cleanly.
+    crop = screen[80:260, 160:340]
+    crop_fft = V._masked_scores(crop, template, mask)
+    crop_cv = cv2.matchTemplate(crop, template, cv2.TM_CCOEFF_NORMED, mask=cv2.merge([mask] * 3))
+    crop_cv[~np.isfinite(crop_cv)] = -1.0
+    assert crop_fft is not None and abs(float(crop_fft[40, 50]) - float(crop_cv[40, 50])) < 1e-3
+
+
+def test_passing_scale_deduplicates_identical_small_resizes(monkeypatch):
+    import numpy as np
+    from farmbot import vision as V
+
+    rng = np.random.default_rng(11)
+    screen = rng.integers(0, 255, (160, 160, 3), dtype=np.uint8)
+    tpl = rng.integers(0, 255, (13, 13, 3), dtype=np.uint8)  # 0.97..1.03 all resize identically to 13x13
+    calls = []
+    real_match = V.match_template
+
+    def spy_match(scr, template, threshold, region=None, *a, **kw):
+        calls.append(template.shape)
+        return real_match(scr, template, threshold, region, *a, **kw)
+
+    monkeypatch.setattr(V, "match_template", spy_match)
+    scale, score = V.passing_scale(screen, tpl, [1.0, 0.94], None, 0.9, skip=(tpl,))
+    assert (scale, score) == (1.0, 0.0)
+    assert len(calls) == 6  # only the 6 distinct (12, 12) scales ran; all 7 identical (13, 13) scales skipped

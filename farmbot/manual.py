@@ -32,6 +32,16 @@ ASK_AGAIN = 10.0  # s before an emulator window that wasn't this farm's is asked
 PLAYERS = ("mumu", "dnplayer", "ldplayer", "hd-player")  # how the emulators' window programs' names begin
 KEYS = range(0x01, 0xFF)  # every key and mouse button
 MOUSE = frozenset({0x01, 0x02, 0x04, 0x05, 0x06})  # left, right, middle, X1, X2 mouse buttons
+# Pure OS window-switching, modifier, lock, media/volume and IME virtual keys:
+# pressing Alt+Tab, Win, volume keys etc. while the emulator is foreground isn't playing Clash.
+IGNORE_KEYS = frozenset({
+    0x10, 0x11, 0x12, 0x13, 0x14,        # Shift, Ctrl, Alt, Pause, CapsLock
+    0x5B, 0x5C, 0x5D,                    # LWin, RWin, Apps
+    0x90, 0x91,                          # NumLock, ScrollLock
+    0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5,  # L/R Shift, Ctrl, Alt
+    *range(0xA6, 0xB8),                  # Browser & media / volume keys
+    0xE5,                                # IME ProcessKey
+})
 
 
 def is_player(path: Path | None) -> bool:
@@ -188,6 +198,8 @@ class Watcher:
         # As the window comes to the front, a key held (an Alt+Tab, say) or pressed before wasn't pressed in
         # it. A mouse button held is: the click that brought it to the front was on it.
         new = (down - self._held) | pressed if self._held is not None else {k for k in down if k in MOUSE}
+        new = {k for k in new if k not in IGNORE_KEYS}
+        cpid = 0
         if new and new <= MOUSE:
             cursor_pid = getattr(self._windows, "cursor_pid", None)
             if cursor_pid is not None:
@@ -197,6 +209,7 @@ class Watcher:
                     # foreground fires VK_LBUTTON before Windows switches GetForegroundWindow().
                     new = set()
         if new:
+            log.debug("Manual input in pid=%d (cursor_pid=%d, keys=%s)", pid, cpid, [hex(k) for k in sorted(new)])
             self._maybe[pid] = self._clock()
         self._held = down
         if ours and pid in self._maybe:

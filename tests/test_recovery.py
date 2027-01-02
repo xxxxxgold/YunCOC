@@ -14,8 +14,8 @@ from farmbot import config, recovery, update
 from test_update import GitHub, fake_app, run_installer, windows_only
 from test_update_parts import Files, sha, tree, release_dist
 
-OLD = {"COCFARM.exe": "1.0.0", "_internal/lib.dll": "1.0.0"}
-NEW = {"COCFARM.exe": "1.1.0 (crashes)", "_internal/lib.dll": "1.1.0"}
+OLD = {"YunCOC.exe": "1.0.0", "_internal/lib.dll": "1.0.0"}
+NEW = {"YunCOC.exe": "1.1.0 (crashes)", "_internal/lib.dll": "1.1.0"}
 
 
 def listed(tag: str, dist: Path | None = None, **extra) -> dict:
@@ -23,7 +23,7 @@ def listed(tag: str, dist: Path | None = None, **extra) -> dict:
     base = f"https://github.com/o/r/releases/download/{tag}/"
     assets = [{"name": p.name, "browser_download_url": base + p.name, "size": p.stat().st_size,
                "digest": "sha256:" + sha(p)} for p in sorted(dist.iterdir())] if dist else [
-        {"name": "COCFARM-windows.zip", "browser_download_url": base + "COCFARM-windows.zip", "size": 10,
+        {"name": "YunCOC-windows.zip", "browser_download_url": base + "YunCOC-windows.zip", "size": 10,
          "digest": "sha256:" + "ab" * 32}]
     return {"tag_name": tag, "html_url": f"https://github.com/o/r/releases/tag/{tag}", "assets": assets, **extra}
 
@@ -65,12 +65,12 @@ def test_updates_come_from_the_settings_repository_read_on_its_own(tmp_path):
 
 def test_only_cocfarm_releases_with_a_checked_zip_are_listed_newest_first():
     github = GitHub(answer(
-        listed("v1.0.0"), listed("v1.2.0"), listed("v1.1.0", draft=True), listed("v0.9.0", prerelease=True),
-        listed("opencv-5.1.0.95"), listed("v1.0.1-12"),
+        listed("v1.0.0"), listed("v1.2.0"), listed("v1.18.0-yun.1"), listed("v1.1.0", draft=True),
+        listed("v0.9.0", prerelease=True), listed("opencv-5.1.0.95"), listed("v1.0.1-12"),
         {**listed("v0.8.0"), "assets": [{**listed("v0.8.0")["assets"][0], "digest": ""}]},
         {**listed("v0.7.0"), "assets": [{**listed("v0.7.0")["assets"][0],
-                                          "browser_download_url": "https://evil.example/COCFARM-windows.zip"}]}))
-    assert [r.version for r in recovery.releases("o/r", github)] == ["1.2.0", "1.0.0"]
+                                          "browser_download_url": "https://evil.example/YunCOC-windows.zip"}]}))
+    assert [r.version for r in recovery.releases("o/r", github)] == ["1.18.0", "1.2.0", "1.0.0"]
 
 
 def test_github_out_of_reach_says_so():
@@ -234,7 +234,7 @@ def test_recovery_loads_nothing_that_might_be_what_broke():
     assert done.stdout.strip() == "[]", done.stderr
 
 
-FIX = {"COCFARM.exe": "1.2.0 (the fix)", "_internal/lib.dll": "1.2.0"}
+FIX = {"YunCOC.exe": "1.2.0 (the fix)", "_internal/lib.dll": "1.2.0"}
 
 
 def test_a_newer_release_is_offered_first_as_the_likely_fix():
@@ -273,8 +273,8 @@ SYSTEM = Path("C:/Windows/System32")
 
 
 def stand_in(name: str) -> bytes:
-    """A small Windows program to stand in for COCFARM.exe, marked as one with
-    no console, as COCFARM.exe is: opened as it comes, it flashed a terminal up."""
+    """A small Windows program to stand in for YunCOC.exe, marked as one with
+    no console, as YunCOC.exe is: opened as it comes, it flashed a terminal up."""
     program = bytearray((SYSTEM / name).read_bytes())
     header = int.from_bytes(program[0x3C:0x40], "little")
     assert program[header:header + 4] == b"PE\0\0"
@@ -285,15 +285,15 @@ def stand_in(name: str) -> bytes:
 
 
 def watched_install(tmp_path, new_exe: str | None, state: dict | None = None) -> tuple[Path, dict]:
-    """Install a "1.1.0" whose COCFARM.exe is ``new_exe`` (a text file if None)
+    """Install a "1.1.0" whose YunCOC.exe is ``new_exe`` (a text file if None)
     over a "1.0.0" (hostname.exe: opens and closes), watched; the app and its state."""
     app = fake_app(tmp_path / "COCFARM", {"_internal/lib.dll": "1.0.0", "farmbot.toml": "mine"})
-    (app / "COCFARM.exe").write_bytes(stand_in("hostname.exe"))
+    (app / "YunCOC.exe").write_bytes(stand_in("hostname.exe"))
     new = fake_app(tmp_path / "new" / "COCFARM", {"_internal/lib.dll": "1.1.0"})
     if new_exe:
-        (new / "COCFARM.exe").write_bytes(stand_in(new_exe))
+        (new / "YunCOC.exe").write_bytes(stand_in(new_exe))
     else:
-        (new / "COCFARM.exe").write_text("not a program")
+        (new / "YunCOC.exe").write_text("not a program")
     (app / "update.json").write_text(json.dumps(state or {}))
     commands = []
     update.install(new, app, "1.1.0", app / "update.json", launch=commands.append, watch=20)
@@ -307,13 +307,13 @@ def watched_install(tmp_path, new_exe: str | None, state: dict | None = None) ->
 def test_a_new_version_that_closes_before_its_window_shows_is_rolled_back(tmp_path):
     app, state = watched_install(tmp_path, "where.exe")  # (no arguments: says so and exits 2)
     assert (app / "_internal/lib.dll").read_text() == "1.0.0"
-    assert (app / "COCFARM.exe").read_bytes() == stand_in("hostname.exe")
+    assert (app / "YunCOC.exe").read_bytes() == stand_in("hostname.exe")
     assert (app / "farmbot.toml").read_text() == "mine"
     assert state["skip"] == "1.1.0" and state["rolled_back"] == "1.1.0"
     log = (app / "_update/install.log").read_text()
     assert "exit code 2" in log and "Back on the old version" in log
     note = update.finished_install(app / "update.json", app / "_update", current="1.0.0")
-    assert note.startswith("COCFARM 1.1.0 couldn't start on this PC, so COCFARM 1.0.0 was put back.")
+    assert note.startswith("YunCOC 1.1.0 couldn't start on this PC, so YunCOC 1.0.0 was put back.")
 
 
 @windows_only
@@ -331,7 +331,7 @@ def test_a_new_version_that_cant_even_be_opened_is_rolled_back(tmp_path):
 def test_a_new_version_that_starts_is_kept(tmp_path, new_exe, state):
     app, after = watched_install(tmp_path, new_exe, state)
     assert (app / "_internal/lib.dll").read_text() == "1.1.0" and "skip" not in after
-    assert "COCFARM 1.1.0 started" in (app / "_update/install.log").read_text()
+    assert "YunCOC 1.1.0 started" in (app / "_update/install.log").read_text()
 
 
 def settings_folder(root: Path, **files: str) -> Path:

@@ -161,8 +161,8 @@ def startup() -> str:
     from farmbot import __version__
     from farmbot.logshare import windows_name
 
-    how = "COCFARM.exe" if getattr(sys, "frozen", False) else "from source"
-    return (f"COCFARM {__version__} ({how}) on {windows_name()} ({platform.version()}), "
+    how = "YunCOC.exe" if getattr(sys, "frozen", False) else "from source"
+    return (f"YunCOC {__version__} ({how}) on {windows_name()} ({platform.version()}), "
             f"Python {platform.python_version()}")
 
 

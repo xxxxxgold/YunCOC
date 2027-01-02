@@ -14,8 +14,8 @@ from farmbot.update import CHECK_EVERY, Release, UpdateError, check, download, f
 
 def latest(tag: str, size: int = 10, digest: str = "sha256:" + "ab" * 32) -> bytes:
     return json.dumps({"tag_name": tag, "html_url": f"https://github.com/o/r/releases/{tag}", "assets": [
-        {"name": "COCFARM-windows.zip",
-         "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/COCFARM-windows.zip",
+        {"name": "YunCOC-windows.zip",
+         "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/YunCOC-windows.zip",
          "size": size, "digest": digest}]}).encode()
 
 
@@ -41,7 +41,7 @@ def test_check_finds_a_newer_release_and_remembers_it(tmp_path):
     github = GitHub((200, {"ETag": '"one"'}, latest("v0.6.0", 123, "sha256:" + "CAFE" * 16)))
     result = check("o/r", "0.5.0", state_path=state, now=lambda: 1000, get=github)
     assert result.release.version == "0.6.0" and result.release.size == 123 and result.release.sha256 == "cafe" * 16
-    assert result.release.download == "https://github.com/o/r/releases/download/v0.6.0/COCFARM-windows.zip"
+    assert result.release.download == "https://github.com/o/r/releases/download/v0.6.0/YunCOC-windows.zip"
     # Hours later the answer is remembered: GitHub isn't asked again.
     again = check("o/r", "0.5.0", state_path=state, now=lambda: 1000 + CHECK_EVERY - 1, get=github)
     assert again.release.version == "0.6.0" and len(github.calls) == 1
@@ -118,7 +118,7 @@ class Server:
 def test_download_resumes_and_checks_the_sha256(tmp_path, monkeypatch):
     monkeypatch.setattr(update.time, "sleep", lambda s: None)
     data = bytes(range(256)) * 40
-    release = Release("0.6.0", "page", "https://github.com/o/r/releases/download/v0.6.0/COCFARM-windows.zip",
+    release = Release("0.6.0", "page", "https://github.com/o/r/releases/download/v0.6.0/YunCOC-windows.zip",
                       len(data), hashlib.sha256(data).hexdigest())
     server = Server(data, drop_at=3000)
     seen = []
@@ -126,7 +126,7 @@ def test_download_resumes_and_checks_the_sha256(tmp_path, monkeypatch):
     assert path.read_bytes() == data and server.ranges == [0, 3000]
     assert seen[-1] == (len(data), len(data))
     # A damaged download is thrown away.
-    bad = Release("0.6.1", "page", "https://github.com/o/r/releases/download/v0.6.1/COCFARM-windows.zip",
+    bad = Release("0.6.1", "page", "https://github.com/o/r/releases/download/v0.6.1/YunCOC-windows.zip",
                   len(data), "00" * 32)
     with pytest.raises(UpdateError, match="damaged"):
         download(bad, tmp_path, opener=Server(data))
@@ -138,7 +138,7 @@ def test_a_connection_that_closes_early_without_an_error_is_resumed_too(tmp_path
     # file, failed its checksum, and everything downloaded so far was thrown away.
     monkeypatch.setattr(update.time, "sleep", lambda s: None)
     data = bytes(range(256)) * 40
-    release = Release("0.6.0", "page", "https://github.com/o/r/releases/download/v0.6.0/COCFARM-windows.zip",
+    release = Release("0.6.0", "page", "https://github.com/o/r/releases/download/v0.6.0/YunCOC-windows.zip",
                       len(data), hashlib.sha256(data).hexdigest())
     starts = []
 
@@ -183,12 +183,12 @@ def make_zip(path: Path, names: list[str]) -> Path:
 
 
 def test_unpack_only_accepts_a_cocfarm_folder(tmp_path):
-    good = make_zip(tmp_path / "good.zip", ["COCFARM/COCFARM.exe", "COCFARM/_internal/x.dll"])
+    good = make_zip(tmp_path / "good.zip", ["YunCOC/YunCOC.exe", "YunCOC/_internal/x.dll"])
     assert (unpack(good, tmp_path) / "_internal" / "x.dll").exists()
     with pytest.raises(UpdateError, match="unexpected"):
-        unpack(make_zip(tmp_path / "evil.zip", ["COCFARM/COCFARM.exe", "COCFARM/../../evil.txt"]), tmp_path)
-    with pytest.raises(UpdateError, match="COCFARM.exe"):
-        unpack(make_zip(tmp_path / "other.zip", ["COCFARM/readme.txt"]), tmp_path)
+        unpack(make_zip(tmp_path / "evil.zip", ["YunCOC/YunCOC.exe", "YunCOC/../../evil.txt"]), tmp_path)
+    with pytest.raises(UpdateError, match="YunCOC.exe"):
+        unpack(make_zip(tmp_path / "other.zip", ["YunCOC/readme.txt"]), tmp_path)
 
 
 def test_install_starts_the_script_and_the_next_start_says_how_it_went(tmp_path):
@@ -198,7 +198,7 @@ def test_install_starts_the_script_and_the_next_start_says_how_it_went(tmp_path)
     script = (tmp_path / "_update" / "install.ps1").read_text(encoding="utf-8-sig")
     assert '"farmbot.toml"' in script and '"attacks.csv"' in script and "@KEEP@" not in script
     assert "-ParentId" in commands[0] and str(tmp_path) in commands[0]
-    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to COCFARM 0.6.0."
+    assert finished_install(state, tmp_path / "_update", current="0.6.0") == "Updated to YunCOC 0.6.0."
     assert finished_install(state, tmp_path / "_update", current="0.6.0") is None  # said once
     install(tmp_path / "new", tmp_path, "0.6.0", state, launch=commands.append)
     assert "didn't install" in finished_install(state, tmp_path / "_update", current="0.5.0")
@@ -208,7 +208,7 @@ def run_installer(command: list[str], watch: bool = False) -> None:
     command[command.index("-ParentId") + 1] = "999999"  # COCFARM has already closed
     if not watch:  # (these "exes" are text files: opening one fails, which, watched, would put the old one back)
         command[command.index("-Watch") + 1] = "0"
-    # Its last step, starting the new COCFARM.exe, fails here: these "exes" are text files.
+    # Its last step, starting the new YunCOC.exe, fails here: these "exes" are text files.
     subprocess.run(command, timeout=120, capture_output=True)
 
 
@@ -225,15 +225,15 @@ windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the installer
 @windows_only
 def test_the_installer_swaps_the_program_and_keeps_your_files(tmp_path):
     app = fake_app(tmp_path / "COCFARM", {
-        "COCFARM.exe": "old", "_internal/lib.dll": "old", "_internal/gone.dll": "old", "farmbot.toml": "mine",
+        "YunCOC.exe": "old", "_internal/lib.dll": "old", "_internal/gone.dll": "old", "farmbot.toml": "mine",
         "attacks.csv": "mine", "templates/buttons/attack.png": "old", "templates/buttons/my_own.png": "mine"})
     new = fake_app(tmp_path / "new" / "COCFARM", {
-        "COCFARM.exe": "new", "_internal/lib.dll": "new", "templates/buttons/attack.png": "new", "farmbot.toml": "new"})
+        "YunCOC.exe": "new", "_internal/lib.dll": "new", "templates/buttons/attack.png": "new", "farmbot.toml": "new"})
     commands = []
     install(new, app, "0.6.0", tmp_path / "update.json", launch=commands.append)
     run_installer(commands[0])
     read = lambda name: (app / name).read_text()
-    assert read("COCFARM.exe") == "new" and read("_internal/lib.dll") == "new"
+    assert read("YunCOC.exe") == "new" and read("_internal/lib.dll") == "new"
     assert not (app / "_internal" / "gone.dll").exists()
     assert read("farmbot.toml") == "mine" and read("attacks.csv") == "mine"
     assert read("templates/buttons/attack.png") == "new" and read("templates/buttons/my_own.png") == "mine"
@@ -242,25 +242,25 @@ def test_the_installer_swaps_the_program_and_keeps_your_files(tmp_path):
 
 @windows_only
 def test_the_installer_puts_the_old_version_back_if_it_fails(tmp_path):
-    app = fake_app(tmp_path / "COCFARM", {"COCFARM.exe": "old", "_internal/lib.dll": "old"})
-    new = fake_app(tmp_path / "new" / "COCFARM", {"COCFARM.exe": "new", "_internal/lib.dll": "new"})
+    app = fake_app(tmp_path / "COCFARM", {"YunCOC.exe": "old", "_internal/lib.dll": "old"})
+    new = fake_app(tmp_path / "new" / "COCFARM", {"YunCOC.exe": "new", "_internal/lib.dll": "new"})
     commands = []
     install(new, app, "0.6.0", tmp_path / "update.json", launch=commands.append)
     with (app / "_internal" / "lib.dll").open():  # held open: the folder can't be moved
         run_installer(commands[0] + ["-Tries", "2"])
-    assert (app / "COCFARM.exe").read_text() == "old" and (app / "_internal" / "lib.dll").read_text() == "old"
+    assert (app / "YunCOC.exe").read_text() == "old" and (app / "_internal" / "lib.dll").read_text() == "old"
     assert "Putting the old version back" in (app / "_update" / "install.log").read_text()
 
 
 def test_a_restart_waits_for_cocfarm_to_close_then_opens_it_as_it_was(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", r"C:\Games\COC FARM\COCFARM.exe")
-    command = update.restart_command(pid=42, argv=[r"C:\Games\COC FARM\COCFARM.exe", "-c", "it's.toml", "gui"],
+    monkeypatch.setattr(sys, "executable", r"C:\Games\COC FARM\YunCOC.exe")
+    command = update.restart_command(pid=42, argv=[r"C:\Games\COC FARM\YunCOC.exe", "-c", "it's.toml", "gui"],
                                      cwd=r"C:\Games\COC FARM")
     script = command[-1]
     assert command[0] == "powershell.exe" and "Hidden" in command
     assert script.startswith("Wait-Process -Id 42 ")  # (opened sooner, it would hand over to this one and quit)
-    assert r"-FilePath 'C:\Games\COC FARM\COCFARM.exe'" in script
+    assert r"-FilePath 'C:\Games\COC FARM\YunCOC.exe'" in script
     assert r"-WorkingDirectory 'C:\Games\COC FARM'" in script
     assert "-ArgumentList '-c it''s.toml gui'" in script
     monkeypatch.setattr(sys, "frozen", False)

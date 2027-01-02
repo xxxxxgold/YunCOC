@@ -1038,3 +1038,30 @@ def test_the_walker_isnt_sent_out_with_the_heroes_who_lead(make_game, monkeypatc
     assert kinds.index("single") > max(i for i, k in enumerate(kinds) if k == "spell")  # the walls open first
     out = next(t for k, t in times if k == "single")
     assert min(t for k, t in times if k == "troop") - out >= 11  # and the army waits for her walk
+
+
+def test_queen_walk_without_invisibility_or_fox_skips_full_screen_sight(monkeypatch):
+    """When neither Invisibility Spells nor Spirit Fox are active on a Queen walk, _watch skips full-screen
+    HSV sight() while still triggering the hero's ability when hurt."""
+    from farmbot import armybar
+    from farmbot.armybar import Card
+
+    taps: list[tuple[int, int]] = []
+    now = [0.0]
+    card = Card(100, 840, 60, 790, "single", 100.0)
+    game = SimpleNamespace(
+        clock=lambda: now[0],
+        refresh=lambda: np.zeros((920, 1177, 3), np.uint8),
+        wait=lambda s, **kw: now.__setitem__(0, now[0] + s),
+        tap=lambda x, y, **kw: taps.append((x, y)),
+        has=lambda name: False,
+    )
+    cfg = Config()
+    cfg.attack.hero_walk, cfg.attack.walk_time, cfg.attack.walk_fox = "queen", 2.0, "off"
+    cfg.attack.hero_abilities = True
+    done = walk.Walk(hero=card, side="nw", start=(300, 200), began=0.0, invisibility=[])
+    monkeypatch.setattr(armybar, "hero_health", lambda screen, c: 0.40)
+    monkeypatch.setattr(walk, "_down", lambda *a: False)
+    monkeypatch.setattr(walk, "sight", lambda *a, **kw: pytest.fail("sight() should not run without invisibility/fox"))
+    walk._watch(game, cfg, done, {}, "Archer Queen")
+    assert done.fired and taps == [card.center]

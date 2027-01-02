@@ -54,6 +54,16 @@ def _burst(game: Game, cfg: Config, taps: int, gap: float) -> float | list[float
 
 SPEED_SETTLE = 2.5  # s after tapping the speed button before it's looked at again (it changes a moment later)
 SPEED_GREEN = 0.3  # share of the button that's green, at least (grey: just pressed, not to be tapped)
+SPEED_AREA = (0.72, 0.20, 0.28, 0.70)  # right side where the 1x/4x battle speed button sits
+
+
+def _speed_region(game: Game) -> Rect | None:
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        return Rect(int(w * SPEED_AREA[0]), int(h * SPEED_AREA[1]),
+                    int(w * SPEED_AREA[2]), int(h * SPEED_AREA[3]))
+    return None
 
 
 def speed_up(game: Game, cfg: Config) -> bool:
@@ -70,7 +80,7 @@ def speed_up(game: Game, cfg: Config) -> bool:
         return False
     if game.clock() - getattr(game, "speed_tapped_at", -SPEED_SETTLE) < SPEED_SETTLE:
         return False
-    one = game.find(T.SPEED)
+    one = game.find(T.SPEED, region=_speed_region(game))
     if one is None:
         return False
     if game.has(T.SPEED_ON):
@@ -102,7 +112,7 @@ def slow_down(game: Game, cfg: Config) -> bool:
         return False
     if game.clock() - getattr(game, "speed_tapped_at", -SPEED_SETTLE) < SPEED_SETTLE:
         return False
-    four = game.find(T.SPEED_ON)
+    four = game.find(T.SPEED_ON, region=_speed_region(game))
     if four is None:
         return False
     one = game.find(T.SPEED, threshold=0.3, region=Rect(four.x - four.w, four.y - four.h, four.w * 2, four.h * 2))

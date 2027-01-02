@@ -271,10 +271,19 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
              for r in sorted(picked, key=lambda r: r.x)]
     # Castle troops sit left of the spells: past one it's an empty slot with blue scenery behind it (24 Dec: in 10
     # of 616 battles, tapped 12 times and more, about 30 s, while the spells waited; the game never took one).
+    # Likewise, an uncounted box past the first spell whose frame shows on only one side (bleeding off a selected
+    # spell's glowing border onto an empty slot) is background scenery, not a spell card.
     first = next((c.left for c in cards if c.kind == "spell"), w)
-    return [Card(c.left, c.right, c.top, c.bottom, "spell", c.saturation)
-            if c.kind == "single" and c.left > first else c
-            for c in cards if c.kind != "castle" or c.left < first]
+    out: list[Card] = []
+    for c in cards:
+        if c.kind == "castle" and c.left >= first:
+            continue
+        if c.kind == "single" and c.left > first:
+            if min(_frame_sides(hsv, c.rect, cfg)) < cfg.min_frame_share / 2:
+                continue
+            c = Card(c.left, c.right, c.top, c.bottom, "spell", c.saturation)
+        out.append(c)
+    return out
 
 
 ART = (0.28, 0.80, 0.14, 0.88)  # a card's picture: top, bottom, left, right shares (no count, no level)

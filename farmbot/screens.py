@@ -47,9 +47,9 @@ POPUP_BUTTONS = (T.TRY_AGAIN, T.RELOAD, T.BB_OKAY, T.CONTINUE, T.STAR_BONUS_CLAI
 # and Map under a raid's result.
 CAPITAL_EXITS = (T.CAPITAL_RETURN_HOME, T.CAPITAL_LEAVE_RAID, T.CAPITAL_RESULT_MAP)
 
-# What covers a village, looked for first: anything over the village wins. (Not the chest's "Tap!" and the
-# card's swords: chest_room looks for them in their own small areas, which a look here doesn't save.)
-COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.PICK_REWARD, T.EVENT_CHEST, T.CHEST_SKIP,
+# What covers a village, looked for first: anything over the village wins. (The reward banner and the
+# chest's Skip/"Tap!" are prefetched in their own small regions below so they hit the cache directly.)
+COVERS = (T.MAINTENANCE, T.RATE_TITLE, T.RELOAD, T.TRY_AGAIN, T.EVENT_CHEST,
           T.RETURN_HOME, T.BB_RETURN_HOME, T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
 
 
@@ -77,7 +77,26 @@ def _identify(game: Game, refresh: bool) -> Screen:
     if refresh:
         game.refresh()
     # Every picture of a step looked for at once (the same answers, sooner).
-    game.prefetch([(name, None) for name in COVERS])
+    from farmbot.geometry import Rect
+
+    banner = builder._banner_region(game)
+    bb_return = builder._return_home_region(game)
+    looks: list[tuple[str, Rect | None]] = [
+        (name, banner if name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)
+         else bb_return if name == T.BB_RETURN_HOME else None)
+        for name in COVERS
+    ]
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        looks.append((T.PICK_REWARD, village.reward_banner_region(size)))
+        looks.append((T.CHEST_SKIP, Rect(int(w * village.SKIP_AREA[0]), int(h * village.SKIP_AREA[1]),
+                                         w - int(w * village.SKIP_AREA[0]), h - int(h * village.SKIP_AREA[1]))))
+        looks.append((T.CHEST_TAP, Rect(int(w * village.TAP_AREA[0]), int(h * village.TAP_AREA[1]),
+                                        int(w * village.TAP_AREA[2]), int(h * village.TAP_AREA[3]))))
+    else:
+        looks.append((T.PICK_REWARD, None))
+    game.prefetch(looks)
     if _seen(game, T.MAINTENANCE):  # over everything
         return Screen.MAINTENANCE
     if _seen(game, T.RATE_TITLE):  # Google Play's, over the game
@@ -86,13 +105,16 @@ def _identify(game: Game, refresh: bool) -> Screen:
         return Screen.POPUP
     if village.another_device(game):  # (its "Reload" too short for the picture: read)
         return Screen.POPUP
-    if _seen(game, T.PICK_REWARD):
+    if game.has(T.PICK_REWARD) and village.find_pick_reward(game) is not None:
         return Screen.REWARD
     if village.in_chest_room(game):  # (its window picture, or its Skip: the same in every room)
         return Screen.CHEST
-    if _seen(game, T.RETURN_HOME) or _seen(game, T.BB_RETURN_HOME):
+    if _seen(game, T.RETURN_HOME) or (game.has(T.BB_RETURN_HOME)
+                                      and game.find(T.BB_RETURN_HOME, region=bb_return) is not None):
         return Screen.RESULTS
-    if any(_seen(game, name) for name in (T.END_BATTLE, T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS)):
+    if (_seen(game, T.END_BATTLE)
+            or any(game.has(name) and game.find(name, region=banner) is not None
+                   for name in (T.BB_BATTLE_STARTS, T.BB_BATTLE_ENDS))):
         return Screen.BATTLE
     game.prefetch([(name, None) for name in (*POPUP_BUTTONS, T.BATTLE, T.LOGIN, *CAPITAL_EXITS, T.WAR_RETURN_HOME, T.WAR_TO_ENEMY, T.WAR_TO_HOME)]
                   + [(T.BB_BATTLE, game.region(builder.BATTLE_AREA))])
@@ -210,7 +232,9 @@ def settle(game: Game, steps: int | None = None) -> Screen:
             if not village.open_event_chests(game):
                 game.wait(UNKNOWN_WAIT)
         elif screen is Screen.RESULTS:
-            if not (game.click(T.RETURN_HOME) or game.click(T.BB_RETURN_HOME)):
+            from farmbot.tasks import builder
+
+            if not (game.click(T.RETURN_HOME) or game.click(T.BB_RETURN_HOME, region=builder._return_home_region(game))):
                 game.wait(1)
             game.wait(3)
         elif screen is Screen.BATTLE:
