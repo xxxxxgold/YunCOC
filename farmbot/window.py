@@ -33,7 +33,30 @@ PLAYER_TITLE = "BlueStacks App Player"
 PW_RENDERFULLCONTENT = 0x2
 MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 KEYEVENTF_KEYUP, KEYEVENTF_UNICODE = 0x0002, 0x0004
+INPUT_KEYBOARD = 1
 VK_ESCAPE = 0x1B
+
+
+class _MouseInput(ctypes.Structure):
+    _fields_ = [("dx", W.LONG), ("dy", W.LONG), ("mouseData", W.DWORD),
+                ("dwFlags", W.DWORD), ("time", W.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _KeybdInput(ctypes.Structure):
+    _fields_ = [("wVk", W.WORD), ("wScan", W.WORD), ("dwFlags", W.DWORD),
+                ("time", W.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _HardwareInput(ctypes.Structure):
+    _fields_ = [("uMsg", W.DWORD), ("wParamL", W.WORD), ("wParamH", W.WORD)]
+
+
+class _InputUnion(ctypes.Union):
+    _fields_ = [("mi", _MouseInput), ("ki", _KeybdInput), ("hi", _HardwareInput)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", W.DWORD), ("ii", _InputUnion)]
 
 
 class _BitmapInfoHeader(ctypes.Structure):
@@ -76,6 +99,7 @@ def _win32():
             ("SetCursorPos", [ctypes.c_int, ctypes.c_int], W.BOOL),
             ("mouse_event", [W.DWORD, W.DWORD, W.DWORD, W.DWORD, ctypes.c_void_p], None),
             ("keybd_event", [W.BYTE, W.BYTE, W.DWORD, ctypes.c_void_p], None),
+            ("SendInput", [W.UINT, ctypes.POINTER(_Input), ctypes.c_int], W.UINT),
             ("MapVirtualKeyW", [W.UINT, W.UINT], W.UINT),
             ("GetDC", [W.HWND], W.HDC),
             ("ReleaseDC", [W.HWND, W.HDC], ctypes.c_int),
@@ -173,11 +197,18 @@ class WindowDevice:
         w, h = self.size()
         if w <= 0 or h <= 0:
             raise DeviceError("the BlueStacks window has no size; is it minimised?")
-        window_dc = user32.GetDC(hwnd)
-        memory_dc = gdi32.CreateCompatibleDC(window_dc)
-        bitmap = gdi32.CreateCompatibleBitmap(window_dc, w, h)
-        old = gdi32.SelectObject(memory_dc, bitmap)
+        window_dc = memory_dc = bitmap = old = 0
         try:
+            window_dc = user32.GetDC(hwnd)
+            if not window_dc:
+                raise DeviceError("could not get a device context for the BlueStacks window")
+            memory_dc = gdi32.CreateCompatibleDC(window_dc)
+            if not memory_dc:
+                raise DeviceError("could not create a capture DC for the BlueStacks window")
+            bitmap = gdi32.CreateCompatibleBitmap(window_dc, w, h)
+            if not bitmap:
+                raise DeviceError("could not allocate a capture bitmap for the BlueStacks window")
+            old = gdi32.SelectObject(memory_dc, bitmap)
             if not user32.PrintWindow(hwnd, memory_dc, PW_RENDERFULLCONTENT):
                 raise DeviceError("could not capture the BlueStacks window")
             header = _BitmapInfoHeader(ctypes.sizeof(_BitmapInfoHeader), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
@@ -185,10 +216,14 @@ class WindowDevice:
             if not gdi32.GetDIBits(memory_dc, bitmap, 0, h, pixels.ctypes.data, ctypes.byref(header), 0):
                 raise DeviceError("could not read the BlueStacks window's pixels")
         finally:
-            gdi32.SelectObject(memory_dc, old)
-            gdi32.DeleteObject(bitmap)
-            gdi32.DeleteDC(memory_dc)
-            user32.ReleaseDC(hwnd, window_dc)
+            if old and memory_dc:
+                gdi32.SelectObject(memory_dc, old)
+            if bitmap:
+                gdi32.DeleteObject(bitmap)
+            if memory_dc:
+                gdi32.DeleteDC(memory_dc)
+            if window_dc:
+                user32.ReleaseDC(hwnd, window_dc)
         image = np.ascontiguousarray(pixels[:, :, :3])
         if not image.any():
             raise DeviceError("the BlueStacks window captured as black; is it minimised?")
@@ -198,10 +233,14 @@ class WindowDevice:
         """Bring BlueStacks to the front so real input lands on it."""
         user32, _, _ = _win32()
         player = user32.GetAncestor(self._view(), 2)  # GA_ROOT
+        restored = False
         if user32.IsIconic(player):
             user32.ShowWindow(player, 9)  # SW_RESTORE
+            restored = True
         if user32.GetForegroundWindow() != player:
             user32.SetForegroundWindow(player)
+            time.sleep(0.15)
+        elif restored:
             time.sleep(0.15)
 
     def _screen_point(self, x: int, y: int) -> tuple[int, int]:
@@ -224,9 +263,8 @@ class WindowDevice:
     def tap(self, x: int, y: int) -> None:
         """One click at (x, y) in the game view, with BlueStacks brought to the
         front; the cursor goes back where it was."""
-        sx, sy = self._screen_point(x, y)
-
         def click(user32) -> None:
+            sx, sy = self._screen_point(x, y)
             user32.SetCursorPos(sx, sy)
             time.sleep(0.02)
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, None)
@@ -239,10 +277,10 @@ class WindowDevice:
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
         """One mouse drag from (x1, y1) to (x2, y2) over ``duration_ms``."""
-        (sx1, sy1), (sx2, sy2) = self._screen_point(x1, y1), self._screen_point(x2, y2)
         steps = max(5, duration_ms // 20)
 
         def drag(user32) -> None:
+            (sx1, sy1), (sx2, sy2) = self._screen_point(x1, y1), self._screen_point(x2, y2)
             user32.SetCursorPos(sx1, sy1)
             user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, None)
             try:
@@ -256,9 +294,16 @@ class WindowDevice:
 
     def _key(self, vk: int = 0, char: str = "") -> None:
         user32, _, _ = _win32()
-        if char:  # unicode characters go through keybd_event's scan-code slot
-            user32.keybd_event(0, ord(char) & 0xFF, KEYEVENTF_UNICODE, None)
-            user32.keybd_event(0, ord(char) & 0xFF, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, None)
+        if char:  # SendInput supports full UTF-16 KEYEVENTF_UNICODE (keybd_event does not)
+            encoded = char.encode("utf-16-le")
+            units = [int.from_bytes(encoded[i:i + 2], "little") for i in range(0, len(encoded), 2)]
+            events = (_Input * (2 * len(units)))()
+            for i, unit in enumerate(units):
+                events[2 * i].type = INPUT_KEYBOARD
+                events[2 * i].ii.ki = _KeybdInput(0, unit, KEYEVENTF_UNICODE, 0, 0)
+                events[2 * i + 1].type = INPUT_KEYBOARD
+                events[2 * i + 1].ii.ki = _KeybdInput(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
+            user32.SendInput(len(events), events, ctypes.sizeof(_Input))
         else:  # BlueStacks reads the hardware scan code, not just the key code
             scan = user32.MapVirtualKeyW(vk, 0)
             user32.keybd_event(vk, scan, 0, None)
@@ -287,7 +332,10 @@ class WindowDevice:
         args = [self.player_exe, "--cmd", "launchApp", "--package", package]
         if self.instance:
             args[1:1] = ["--instance", self.instance]
-        subprocess.Popen(args, creationflags=NO_WINDOW)
+        try:
+            subprocess.Popen(args, creationflags=NO_WINDOW)
+        except OSError as exc:
+            raise DeviceError(f"could not start {package} through BlueStacks: {exc}") from exc
 
     def stop_app(self, package: str) -> None:
         """Presses Back (there's no force-stop without ADB)."""

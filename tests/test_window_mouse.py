@@ -47,3 +47,35 @@ def test_interrupted_still_lets_go(device, monkeypatch, act):
     with pytest.raises(KeyboardInterrupt):
         act(d)
     assert user32.buttons == [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP]
+
+
+def test_tap_and_swipe_resolve_screen_point_after_front_restores_window(device, monkeypatch):
+    d, user32 = device
+    monkeypatch.setattr(window.time, "sleep", lambda _: None)
+    order = []
+    monkeypatch.setattr(d, "_front", lambda: order.append("front"))
+    monkeypatch.setattr(d, "_screen_point", lambda x, y: (order.append("point"), (x, y))[1])
+    d.tap(10, 20)
+    assert order == ["front", "point"]
+    order.clear()
+    d.swipe(0, 0, 50, 50)
+    assert order == ["front", "point", "point"]
+
+
+def test_type_text_uses_sendinput_unicode(device, monkeypatch):
+    d, user32 = device
+    monkeypatch.setattr(window.time, "sleep", lambda _: None)
+    sent = []
+
+    def send_input(n, events, size):
+        sent.extend((events[i].ii.ki.wScan, events[i].ii.ki.dwFlags) for i in range(n))
+        return n
+
+    user32.SendInput = send_input
+    d.type_text("A中")
+    assert sent == [
+        (ord("A"), window.KEYEVENTF_UNICODE),
+        (ord("A"), window.KEYEVENTF_UNICODE | window.KEYEVENTF_KEYUP),
+        (ord("中"), window.KEYEVENTF_UNICODE),
+        (ord("中"), window.KEYEVENTF_UNICODE | window.KEYEVENTF_KEYUP),
+    ]

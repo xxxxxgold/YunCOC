@@ -74,9 +74,15 @@ def cmd_screenshot(args: argparse.Namespace) -> int:
 
 
 def cmd_crop(args: argparse.Namespace) -> int:
+    if args.x < 0 or args.y < 0 or args.w <= 0 or args.h <= 0:
+        print("crop rectangle must have x >= 0, y >= 0, w > 0, h > 0", file=sys.stderr)
+        return 1
     cfg = _config(args)
     image = _screen(args, cfg)
     r = Rect(args.x, args.y, args.w, args.h)
+    if r.y >= image.shape[0] or r.x >= image.shape[1]:
+        print("crop rectangle is outside the image", file=sys.stderr)
+        return 1
     crop = image[r.y:r.y + r.h, r.x:r.x + r.w]
     if crop.size == 0:
         print("crop rectangle is outside the image", file=sys.stderr)
@@ -153,6 +159,9 @@ def cmd_pictures(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     from farmbot import instances
 
+    if args.farm < 1:
+        print(f"error: farm number must be 1 or higher (got {args.farm})", file=sys.stderr)
+        return 1
     if args.farm > 1:  # another farm's settings (the Farms page adds them)
         instances.mend_sizes()
         path = instances.config_path(args.farm)

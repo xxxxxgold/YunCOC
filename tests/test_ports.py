@@ -357,3 +357,19 @@ def test_a_farm_whose_port_another_farms_mumu_holds_moves(tmp_path, monkeypatch)
     assert cfg.ldplayer_index == 2 and device.serial == "127.0.0.1:5559"
     assert ld.vms["LDPlayer9"] == {0: "LDPlayer-0", 2: "LDPlayer-1"}  # (its spare gone again)
     assert not [c for c in ld.calls if c[0] == "LDPlayer14" and c[1] != "list2"]
+
+
+def test_claims_handles_corrupted_json_and_cli_rejects_bad_farm_and_crop(tmp_path, capsys):
+    from farmbot import claims, cli
+
+    (tmp_path / "instance_mumu_0.json").write_text('{"pid": "bad", "farm": "x"}', encoding="utf-8")
+    (tmp_path / "account_a.json").write_text('[]', encoding="utf-8")
+    assert claims.played_elsewhere("mumu", folder=tmp_path) is None
+    assert claims.held_elsewhere("account a", folder=tmp_path) is False
+    assert claims.claim("instance mumu 0", 1, folder=tmp_path) is None
+    claims.release("instance mumu 0", folder=tmp_path)
+
+    assert cli.main(["run", "--farm", "0"]) == 1
+    assert "farm number must be 1" in capsys.readouterr().err
+    assert cli.main(["crop", "--", "img.png", "-5", "0", "10", "10", "test_btn"]) == 1
+    assert "x >= 0" in capsys.readouterr().err

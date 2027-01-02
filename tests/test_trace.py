@@ -748,3 +748,28 @@ def test_trace_concurrent_close_and_cap_drop_counting(tmp_path):
     assert trace._debug_users == before_users
     assert rec._stats["frames_dropped"] >= 3
 
+
+def test_prune_skips_active_session_and_write_summary_survives_truncated_meta(tmp_path):
+    from farmbot import trace
+    from farmbot.config import Config
+
+    cfg = Config()
+    cfg.trace.mode = "full"
+    cfg.trace.folder = str(tmp_path)
+    cfg.trace.max_mb = 10
+    cfg.trace.keep_days = 1
+    cfg.trace.annotate_on_close = False
+    rec = trace.TraceRecorder(cfg, tmp_path, farm=1)
+    active = rec.session_dir
+    assert active is not None and active.is_dir()
+    try:
+        # Even with keep_days=0 / max_mb=1, active session must never be pruned.
+        assert trace.prune_recordings(tmp_path, max_mb=1, keep_days=0) == 0
+        assert active.is_dir()
+    finally:
+        rec.close()
+    # Truncated meta.json must not crash write_summary.
+    (active / "meta.json").write_text("{bad json", encoding="utf-8")
+    summary = trace.write_summary(active)
+    assert summary.is_file() and "# Trace Summary:" in summary.read_text(encoding="utf-8")
+

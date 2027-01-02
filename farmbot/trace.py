@@ -141,12 +141,37 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def prune_recordings(root: Path, max_mb: int, keep_days: int, now: float | None = None) -> int:
+_ACTIVE_DIRS: set[Path] = set()
+_ACTIVE_DIRS_LOCK = threading.Lock()
+
+
+def _effective_mtime(entry: Path) -> float:
+    """Newest mtime of ``entry`` and its metadata/event files (NTFS dir mtime lags file writes)."""
+    best = entry.stat().st_mtime
+    for child in ("meta.json", "events.jsonl"):
+        p = entry / child
+        try:
+            if p.is_file():
+                best = max(best, p.stat().st_mtime)
+        except OSError:
+            pass
+    return best
+
+
+def prune_recordings(root: Path, max_mb: int, keep_days: int, now: float | None = None,
+                     keep: tuple[Path, ...] | set[Path] = ()) -> int:
     """Remove expired or oldest session directories past ``keep_days`` / ``max_mb``."""
     if not root.is_dir():
         return 0
     now = time.time() if now is None else now
     cutoff = now - keep_days * 86400
+    with _ACTIVE_DIRS_LOCK:
+        protected = set(_ACTIVE_DIRS)
+    for p in keep:
+        try:
+            protected.add(Path(p).resolve())
+        except OSError:
+            pass
     sessions: list[tuple[float, int, Path]] = []
     for entry in root.iterdir():
         if not entry.is_dir():
@@ -154,7 +179,9 @@ def prune_recordings(root: Path, max_mb: int, keep_days: int, now: float | None 
         if not ((entry / "meta.json").is_file() or (entry / "events.jsonl").is_file()):
             continue
         try:
-            mtime = entry.stat().st_mtime
+            if entry.resolve() in protected:
+                continue
+            mtime = _effective_mtime(entry)
         except OSError:
             continue
         sessions.append((mtime, _dir_size(entry), entry))
@@ -291,6 +318,7 @@ class TraceRecorder:
         self._current_frame_id: str | None = None
         self._latest_deduped_screen: np.ndarray | None = None
         self._latest_deduped_raw: np.ndarray | None = None
+        self._latest_deduped_thumb: np.ndarray | None = None
         self._latest_deduped_diff: float = 0.0
         self._latest_deduped_meta: dict[str, Any] = {}
         self._last_auto_dump: dict[str, float] = {}
@@ -324,6 +352,8 @@ class TraceRecorder:
         try:
             if self.mode == "full":
                 self.session_dir = self._allocate_dir(f"farm{self.farm}_full")
+                with _ACTIVE_DIRS_LOCK:
+                    _ACTIVE_DIRS.add(self.session_dir.resolve())
                 (self.session_dir / "frames").mkdir(parents=True, exist_ok=True)
                 self._jsonl_file = (self.session_dir / "events.jsonl").open("a", encoding="utf-8")
                 self._write_meta(self.session_dir, trigger="running")
@@ -335,6 +365,9 @@ class TraceRecorder:
             self._worker = threading.Thread(target=self._worker_loop, name=f"trace-farm{self.farm}", daemon=True)
             self._worker.start()
         except Exception:
+            if self.session_dir is not None:
+                with _ACTIVE_DIRS_LOCK:
+                    _ACTIVE_DIRS.discard(self.session_dir.resolve())
             if self._log_handler is not None:
                 try:
                     logging.getLogger().removeHandler(self._log_handler)
@@ -419,6 +452,7 @@ class TraceRecorder:
         with self._state_lock:
             screen = self._latest_deduped_screen
             raw = self._latest_deduped_raw
+            thumb = self._latest_deduped_thumb
             diff = self._latest_deduped_diff
             meta = dict(self._latest_deduped_meta)
             current = self._current_frame_id
@@ -426,12 +460,19 @@ class TraceRecorder:
                 return current
             self._latest_deduped_screen = None
             self._latest_deduped_raw = None
+            self._latest_deduped_thumb = None
             self._frame_seq += 1
             frame_id = f"f{self._frame_seq:06d}"
             self._current_frame_id = frame_id
-            self._last_thumb = _thumb_gray(screen)
+            if thumb is not None:
+                self._last_thumb = thumb
             rel_t = self._rel_t()
             self._last_saved_t = rel_t
+        if thumb is None:
+            computed = _thumb_gray(screen)
+            with self._state_lock:
+                if self._current_frame_id == frame_id:
+                    self._last_thumb = computed
         ext = "png" if self.cfg.image_format == "png" else "webp"
         enqueued = self._submit_frame_image(frame_id, rel_t, screen, raw)
         self._enqueue_event("frame", {
@@ -494,6 +535,7 @@ class TraceRecorder:
                     self._stats["frames_deduped"] += 1
                     self._latest_deduped_screen = screen
                     self._latest_deduped_raw = raw
+                    self._latest_deduped_thumb = thumb
                     self._latest_deduped_diff = diff
                     self._latest_deduped_meta = meta
                     frame_id = self._current_frame_id
@@ -506,6 +548,7 @@ class TraceRecorder:
                     self._last_saved_t = rel_t
                     self._latest_deduped_screen = None
                     self._latest_deduped_raw = None
+                    self._latest_deduped_thumb = None
                     self._latest_deduped_diff = 0.0
                     deduped = False
             if deduped:
@@ -790,6 +833,9 @@ class TraceRecorder:
         self._queue.put(("stop",))
         if self._worker.is_alive():
             self._worker.join(timeout=10.0)
+        if self.session_dir is not None:
+            with _ACTIVE_DIRS_LOCK:
+                _ACTIVE_DIRS.discard(self.session_dir.resolve())
         return self.last_dump or self.session_dir
 
     # -- worker thread ---------------------------------------------------
@@ -920,7 +966,7 @@ class TraceRecorder:
                 trace_report.render_session(target)
             except Exception:  # noqa: BLE001
                 pass
-        prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days)
+        prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(target,))
         return target
 
     def _handle_stop(self) -> None:
@@ -940,7 +986,7 @@ class TraceRecorder:
                     trace_report.render_session(self.session_dir)
                 except Exception:  # noqa: BLE001
                     pass
-            prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days)
+            prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(self.session_dir,))
 
     def _write_meta(self, target: Path, *, trigger: str, detail: str = "",
                     frames_in_bundle: int | None = None) -> None:
@@ -948,7 +994,9 @@ class TraceRecorder:
         serial = device_info.get("serial", "")
         if serial and serial in diag.facts:
             device_info["facts"] = dict(diag.facts[serial])
-        stats = dict(self._stats)
+        with self._state_lock:
+            stats = dict(self._stats)
+            scale_initial = dict(self._scale_info)
         if frames_in_bundle is not None:
             stats["frames_in_bundle"] = frames_in_bundle
         meta = {
@@ -964,11 +1012,18 @@ class TraceRecorder:
             "app_version": __version__,
             "image_format": self.cfg.image_format,
             "device": device_info,
-            "scale_initial": dict(self._scale_info),
+            "scale_initial": scale_initial,
             "config_diff": self._config_diff,
             "stats": stats,
         }
-        (target / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        meta_path = target / "meta.json"
+        temp = target / f".meta.json.tmp{os.getpid()}-{threading.get_ident()}"
+        try:
+            temp.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(temp, meta_path)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
 
 
 def read_events(session_dir: Path) -> list[dict[str, Any]]:
@@ -994,7 +1049,14 @@ def write_summary(session_dir: Path) -> Path:
     """Build ``summary.md`` inside ``session_dir`` for fast AI triage."""
     session_dir = Path(session_dir)
     meta_path = session_dir / "meta.json"
-    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    meta: dict[str, Any] = {}
+    if meta_path.is_file():
+        try:
+            loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                meta = loaded
+        except (OSError, ValueError):
+            meta = {}
     events = read_events(session_dir)
 
     phases: list[tuple[float, str]] = []

@@ -248,3 +248,30 @@ def test_without_adb_it_isnt_used():
     from farmbot.window import WindowDevice
 
     assert manual.watch(Config().device, WindowDevice()) is None
+
+
+def test_async_ask_promotes_click_even_after_focus_switches_away():
+    from pathlib import Path
+
+    now = [10.0]
+    pending_jobs = []
+
+    class FakeWin:
+        def __init__(self):
+            self.pid = 42
+            self.down = frozenset({0x01})
+            self.pressed = frozenset()
+
+        def front(self): return self.pid
+        def path(self, pid): return Path("MuMuNxDevice.exe") if pid == 42 else Path("notepad.exe")
+        def keys(self): return self.down, self.pressed
+        def cursor_pid(self): return self.pid
+
+    win = FakeWin()
+    watcher = manual.Watcher(lambda: {42}, win, clock=lambda: now[0], aside=pending_jobs.append)
+    assert watcher.look() is True  # clicks pid=42 while _ask is queued
+    assert watcher.last is None and len(pending_jobs) == 1
+    win.pid, win.down = 99, frozenset()  # user immediately switches focus away before _ask returns
+    assert watcher.look() is False
+    pending_jobs.pop()()  # _ask completes and confirms pid=42 is ours
+    assert watcher.last == 10.0 and 42 not in watcher._maybe

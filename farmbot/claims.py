@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 from farmbot.config import DeviceConfig
@@ -23,6 +24,35 @@ from farmbot.config import DeviceConfig
 log = logging.getLogger(__name__)
 
 FOLDER = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "COCFARM" / "claims"
+_kernel32 = None
+
+
+def _k32():
+    global _kernel32
+    if _kernel32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.GetExitCodeProcess.restype = wintypes.BOOL
+        k32.GetProcessTimes.argtypes = [wintypes.HANDLE, ctypes.POINTER(ctypes.c_ulonglong),
+                                        ctypes.POINTER(ctypes.c_ulonglong), ctypes.POINTER(ctypes.c_ulonglong),
+                                        ctypes.POINTER(ctypes.c_ulonglong)]
+        k32.GetProcessTimes.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        _kernel32 = k32
+    return _kernel32
+
+
+def _as_int(value, default: int = 0) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return default
 
 
 def _alive(pid: int) -> bool:
@@ -31,13 +61,14 @@ def _alive(pid: int) -> bool:
         return False
     if sys.platform == "win32":
         import ctypes
+        from ctypes import wintypes
 
-        kernel = ctypes.windll.kernel32
+        kernel = _k32()
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return False
         try:
-            code = ctypes.c_ulong()
+            code = wintypes.DWORD()
             return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
         finally:
             kernel.CloseHandle(handle)
@@ -55,7 +86,7 @@ def _started(pid: int) -> int | None:
         return None
     import ctypes
 
-    kernel = ctypes.windll.kernel32
+    kernel = _k32()
     handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
         return None
@@ -71,7 +102,7 @@ def _started(pid: int) -> int | None:
 
 def _holder(held: dict, pid: int) -> bool:
     """True if the claim ``held`` is another program's that still runs."""
-    holder = int(held.get("pid", 0) or 0)
+    holder = _as_int(held.get("pid"))
     if not holder or holder == pid or not _alive(holder):
         return False
     started = held.get("started")
@@ -97,7 +128,8 @@ def _path(name: str, folder: Path) -> Path:
 
 def _read(path: Path) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -113,9 +145,15 @@ def claim(name: str, farm: int, folder: Path | None = None, pid: int | None = No
         folder.mkdir(parents=True, exist_ok=True)
         held = _read(path)
         if _holder(held, pid):
-            return int(held.get("farm", 0) or 0)
-        path.write_text(json.dumps({"pid": pid, "started": _started(pid), "farm": farm, "name": name}),
-                        encoding="utf-8")
+            return _as_int(held.get("farm"))
+        temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+        try:
+            temp.write_text(json.dumps({"pid": pid, "started": _started(pid), "farm": farm, "name": name}),
+                            encoding="utf-8")
+            os.replace(temp, path)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise
     except OSError as exc:  # (claims are a safety net: never stop a farm over one)
         log.info("Couldn't claim %s: %s", name, exc, extra={"file_only": True})
     return None
@@ -125,7 +163,7 @@ def release(name: str, folder: Path | None = None, pid: int | None = None) -> No
     """Let go of ``name``, if this program holds it."""
     path = _path(name, folder or FOLDER)
     pid = os.getpid() if pid is None else pid
-    if int(_read(path).get("pid", 0) or 0) == pid:
+    if _as_int(_read(path).get("pid")) == pid:
         try:
             path.unlink()
         except OSError as exc:
@@ -144,7 +182,7 @@ def played_elsewhere(mode: str, folder: Path | None = None, pid: int | None = No
     for path in paths:
         held = _read(path)
         if _holder(held, pid):
-            return int(held.get("farm", 0) or 0)
+            return _as_int(held.get("farm"))
     return None
 
 

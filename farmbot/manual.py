@@ -42,6 +42,7 @@ IGNORE_KEYS = frozenset({
     *range(0xA6, 0xB8),                  # Browser & media / volume keys
     0xE5,                                # IME ProcessKey
 })
+ACTIVE_KEYS = tuple(k for k in KEYS if k not in IGNORE_KEYS)
 
 
 def is_player(path: Path | None) -> bool:
@@ -125,9 +126,17 @@ class Windows:
         """The keys and mouse buttons held down now, and those pressed since
         the last look (a touchpad's tap is over between two: 23 Dec, 11 of 40
         presses of 10 ms were seen held)."""
-        states = {k: self._user32.GetAsyncKeyState(k) for k in KEYS}
-        return (frozenset(k for k, s in states.items() if s & 0x8000),
-                frozenset(k for k, s in states.items() if s & 0x0001))
+        get = self._user32.GetAsyncKeyState
+        down: list[int] = []
+        pressed: list[int] = []
+        for k in ACTIVE_KEYS:
+            s = get(k)
+            if s:
+                if s & 0x8000:
+                    down.append(k)
+                if s & 0x0001:
+                    pressed.append(k)
+        return frozenset(down), frozenset(pressed)
 
 
 def _aside(work: Callable[[], None]) -> None:
@@ -146,6 +155,7 @@ class Watcher:
         self._asked: dict[int, float] = {}
         self._asking: set[int] = set()  # processes the emulator's tool is being asked about
         self._maybe: dict[int, float] = {}  # process -> a click in it before the answer came
+        self._lock = threading.Lock()
         self._held: frozenset[int] | None = None  # held at the last look (None: the window wasn't in front then)
         self._over = threading.Event()
 
@@ -170,9 +180,16 @@ class Watcher:
         if not is_player(self._windows.path(pid)):
             self._ours[pid] = False
             return False
-        self._asking.add(pid)
-        self._aside(lambda: self._ask(pid))
-        return self._ours.get(pid) if pid not in self._asking else None
+        with self._lock:
+            self._asking.add(pid)
+        try:
+            self._aside(lambda: self._ask(pid))
+        except Exception:
+            with self._lock:
+                self._asking.discard(pid)
+            raise
+        with self._lock:
+            return self._ours.get(pid) if pid not in self._asking else None
 
     def _ask(self, pid: int) -> None:
         """Asks the emulator's own tool, which takes a second or two (MuMu's
@@ -183,8 +200,12 @@ class Watcher:
             ours = pids is None or pid in pids
         except Exception as exc:  # noqa: BLE001 - (its tool not answering, say): asked again later
             log.debug("Couldn't tell whose emulator window it is: %s", exc)
-        self._ours[pid] = ours
-        self._asking.discard(pid)
+        with self._lock:
+            self._ours[pid] = ours
+            self._asking.discard(pid)
+            pending = self._maybe.pop(pid, None)
+            if ours and pending is not None:
+                self.last = pending if self.last is None else max(self.last, pending)
 
     def look(self) -> bool:
         """One look. True while this farm's emulator window is in front, or may be."""
@@ -192,7 +213,8 @@ class Watcher:
         ours = self._is_ours(pid)
         if ours is False:
             self._held = None
-            self._maybe.pop(pid, None)
+            with self._lock:
+                self._maybe.pop(pid, None)
             return False
         down, pressed = self._windows.keys()
         # As the window comes to the front, a key held (an Alt+Tab, say) or pressed before wasn't pressed in
@@ -210,10 +232,13 @@ class Watcher:
                     new = set()
         if new:
             log.debug("Manual input in pid=%d (cursor_pid=%d, keys=%s)", pid, cpid, [hex(k) for k in sorted(new)])
-            self._maybe[pid] = self._clock()
+            with self._lock:
+                self._maybe[pid] = self._clock()
         self._held = down
-        if ours and pid in self._maybe:
-            self.last = self._maybe.pop(pid)
+        with self._lock:
+            if self._ours.get(pid) and pid in self._maybe:
+                pending = self._maybe.pop(pid)
+                self.last = pending if self.last is None else max(self.last, pending)
         return True
 
     def run(self) -> None:

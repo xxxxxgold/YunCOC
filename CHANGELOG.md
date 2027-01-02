@@ -17,6 +17,11 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **Windows 平台句柄安全、窗口输入、手动暂停与录制器并发加固**：
+  - `ports.py` 与 `claims.py` 改为缓存私有 `WinDLL("kernel32")` 并声明完整 64 位 `HANDLE` 参数/返回值类型（消除 64 位句柄截断/溢出及句柄泄漏）；`claims.py` 补齐损坏 JSON 类型防护与原子写入消除多进程抢占竞态；`ports.listening_pid()` 去除逐行正则改为后缀匹配。
+  - `window.py` 将无 ADB 文本输入改为标准 64 位 `SendInput` + `KEYBDINPUT`（UTF-16 `KEYEVENTF_UNICODE`），将 `tap()`/`swipe()` 坐标转换移入 `_front()` 恢复最小化窗口之后（修复最小化点击 `-32000` 离屏），并为 `screenshot()` GDI 句柄与 `start_app()` 补齐异常安全防护。
+  - `manual.py` 修复异步 `_ask()` 完成前切换窗口导致手动点击丢失及 `_aside` 失败卡死 `_asking` 的问题，并精简 `Windows.keys()` 跳过忽略键做单遍遍历；`wakeup.py` 改用独立临时 XML 文件防多进程碰撞；`cli.py` 拦截 `--farm < 1` 与非法负裁切坐标。
+  - `trace.py` 追踪活跃会话目录并按有效 mtime 防 `prune_recordings()` 误删活跃多开或刚落盘的黑匣子快照；`_write_meta()` 改为加锁快照并原子写入，`write_summary()` 兜底残缺 `meta.json` 防 `JSONDecodeError`，且 `_promote_deduped_frame()` 复用已算缩略图避免在状态锁内执行 OpenCV 缩放。
 - **真机回归、自动模式防死循环与任务/数据层加固**：
   - `game.click_when_visible()` 补齐 `region` 参数透传（修复 `builder._find_now()` 真机 `TypeError`）；`bot._stop_storage_full()` 补齐 `not self._extra_off("builder")`（修复 `auto` 模式下夜世界暂停 2 小时期间每 60 秒向夜世界空转切换的死循环）。
   - `super_troops.py` 将 `T.GEM` 纳入 `NEEDED` 并加固 `_close()` 防止缺失宝石模板时误点关闭军队确认页，且首轮复用现成截屏避免冗余 `refresh()`。

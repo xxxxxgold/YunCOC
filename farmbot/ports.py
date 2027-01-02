@@ -8,12 +8,31 @@ connection, so before connecting the bot looks at who holds its port.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from pathlib import Path
 
 from farmbot.device import CONSOLE_TEXT, NO_WINDOW
+
+_kernel32 = None
+
+
+def _k32():
+    global _kernel32
+    if _kernel32 is None:
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                   ctypes.POINTER(wintypes.DWORD)]
+        k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        _kernel32 = k32
+    return _kernel32
 
 
 def listening_pid(port: int, netstat: str | None = None) -> int | None:
@@ -26,12 +45,13 @@ def listening_pid(port: int, netstat: str | None = None) -> int | None:
                                      timeout=15, check=False, creationflags=NO_WINDOW).stdout
         except (OSError, subprocess.SubprocessError):
             return None
+    suffix = f":{port}"
     for line in netstat.splitlines():
         parts = line.split()
         # TCP  0.0.0.0:5555  0.0.0.0:0  LISTENING  38652
         # The state is in Windows' language ("ABHÖREN", "IN ASCOLTO"), so a
         # listening port is told by its remote end: port 0, which a connection never has.
-        if (len(parts) >= 5 and parts[0].upper() == "TCP" and re.search(rf":{port}$", parts[1])
+        if (len(parts) >= 5 and parts[0].upper() == "TCP" and parts[1].endswith(suffix)
                 and parts[2].endswith(":0")):
             return int(parts[-1]) if parts[-1].isdigit() else None
     return None
@@ -39,13 +59,12 @@ def listening_pid(port: int, netstat: str | None = None) -> int | None:
 
 def process_path(pid: int) -> Path | None:
     """The program file of process ``pid``."""
-    if sys.platform != "win32":
+    if sys.platform != "win32" or pid <= 0:
         return None
     import ctypes
     from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32 = _k32()
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return None

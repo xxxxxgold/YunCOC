@@ -153,10 +153,17 @@ def schedule(at: datetime, run: Runner = subprocess.run) -> bool:
     if sys.platform != "win32" and run is subprocess.run:
         return False
     program, args, folder = command()
-    path = Path(tempfile.gettempdir()) / "cocfarm-wakeup.xml"
+    path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(prefix="cocfarm-wakeup-", suffix=".xml", delete=False) as fh:
+            path = Path(fh.name)
         path.write_text(task_xml(at, program, args, folder), encoding="utf-16")
     except OSError as exc:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         log.info("Wake-up: couldn't write the task: %s", exc)
         return False
     try:
