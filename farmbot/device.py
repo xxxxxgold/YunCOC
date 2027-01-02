@@ -255,7 +255,28 @@ class AdbDevice:
             time.sleep(RECONNECT_EVERY)
             afresh = True  # (adb can go on calling a dead connection "already connected")
 
+    def _sync_port(self) -> None:
+        """Follow if another farm on the same ``adb_path`` already moved off a frozen server."""
+        if not self._own_server:
+            return
+        current = server_port_for(self.adb_path)
+        if current and current != self._port:
+            self._port = current
+            self._server = ["-P", str(current)]
+            self._shell_v2 = None
+
+    def _recover_frozen(self, exc: DeviceError) -> None:
+        """When COCFARM's own adb server stops answering, move to a fresh port for the next call."""
+        said = str(exc)
+        stuck = said.startswith("adb timed out") or any(s.decode() in said for s in NO_SERVER)
+        # (a free port first: on some PCs one with nothing on it doesn't refuse, it says nothing either)
+        if self._own_server and stuck and not _port_free(self._port) and frozen(self._port):
+            self._port = leave_frozen_server(self.adb_path, self._port)
+            self._server = ["-P", str(self._port)]
+            self._shell_v2 = None
+
     def _call(self, command: list[str], args: tuple[str, ...]) -> bytes:
+        self._sync_port()
         if self._direct and args and args[0] in ("shell", "exec-out"):
             try:
                 return self._via_server(args)
@@ -267,30 +288,31 @@ class AdbDevice:
         """Run adb.exe. When it couldn't get through because COCFARM's server
         froze, the next call goes to a new one (this one still fails: a tap
         may have been made). Restarting the emulator doesn't help there."""
+        self._sync_port()
         try:
             return self._run(command)
         except DeviceError as exc:
-            said = str(exc)
-            stuck = said.startswith("adb timed out") or any(s.decode() in said for s in NO_SERVER)
-            # (a free port first: on some PCs one with nothing on it doesn't refuse, it says nothing either)
-            if self._own_server and stuck and not _port_free(self._port) and frozen(self._port):
-                self._port = leave_frozen_server(self.adb_path, self._port)
-                self._server = ["-P", str(self._port)]
-                self._shell_v2 = None
+            self._recover_frozen(exc)
             raise
 
     def _via_server(self, args: tuple[str, ...]) -> bytes:
         """``adb shell``/``adb exec-out`` spoken straight to the adb server."""
         line = " ".join(args[1:])
-        if args[0] == "exec-out":
-            return _server_call(self._port, self.serial, "exec:" + line)
-        if self._shell_v2 is None:
-            self._shell_v2 = "shell_v2" in _server_features(self._port, self.serial)
-            if not self._shell_v2:
-                log.info("%s has no shell v2; using the plain shell", self.serial, extra={"file_only": True})
-        if self._shell_v2:
-            return _server_call(self._port, self.serial, "shell,v2,raw:" + line, v2=True)
-        return _server_call(self._port, self.serial, "shell:" + line)
+        try:
+            if args[0] == "exec-out":
+                return _server_call(self._port, self.serial, "exec:" + line)
+            if self._shell_v2 is None:
+                self._shell_v2 = "shell_v2" in _server_features(self._port, self.serial)
+                if not self._shell_v2:
+                    log.info("%s has no shell v2; using the plain shell", self.serial, extra={"file_only": True})
+            if self._shell_v2:
+                return _server_call(self._port, self.serial, "shell,v2,raw:" + line, v2=True)
+            return _server_call(self._port, self.serial, "shell:" + line)
+        except _NoServer:
+            raise
+        except DeviceError as exc:
+            self._recover_frozen(exc)
+            raise
 
     def shell(self, *args: str) -> str:
         """``adb shell`` with ``args``: its output, as text."""
@@ -508,7 +530,14 @@ class AdbDevice:
             os.unlink(fh.name)
 
     def _push_direct(self, data: bytes, remote: str) -> None:
-        self._reconnecting(lambda: _server_push(self._port, self.serial, data, remote))
+        self._sync_port()
+        try:
+            self._reconnecting(lambda: _server_push(self._port, self.serial, data, remote))
+        except _NoServer:
+            raise
+        except DeviceError as exc:
+            self._recover_frozen(exc)
+            raise
 
     def _write_block(self, source: str, device: str, block: int) -> str:
         """Shell to copy block number ``$i`` of ``source`` into ``device``,
@@ -575,9 +604,8 @@ class AdbDevice:
         """Android's back button: closes the game's open window."""
         self.shell("input", "keyevent", "4")
 
-    def foreground_package(self) -> str:
-        """The focused app's package, from ``dumpsys window`` ("" if none shows)."""
-        out = self.shell("dumpsys", "window")
+    @staticmethod
+    def _parse_focus(out: str) -> str:
         for line in out.splitlines():
             if "mCurrentFocus" in line or "mFocusedApp" in line:
                 for token in line.replace("}", " ").split():
@@ -586,6 +614,19 @@ class AdbDevice:
                         # list is one; a package name has no colon)
                         return token.split("/")[0].rsplit(":", 1)[-1]
         return ""
+
+    def foreground_package(self) -> str:
+        """The focused app's package, from ``dumpsys window displays`` (falling back to
+        full ``dumpsys window`` on older Android builds that omit focus lines there)."""
+        if getattr(self, "_displays_focus", True):
+            found = self._parse_focus(self.shell("dumpsys", "window", "displays"))
+            if found:
+                return found
+            fallback = self._parse_focus(self.shell("dumpsys", "window"))
+            if fallback:
+                self._displays_focus = False
+            return fallback
+        return self._parse_focus(self.shell("dumpsys", "window"))
 
     def screen_size(self) -> tuple[int, int]:
         """(width, height) in pixels, from ``wm size`` (the override, when one is set)."""

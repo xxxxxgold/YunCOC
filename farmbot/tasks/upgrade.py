@@ -44,7 +44,7 @@ from typing import Callable
 from farmbot.config import BuilderConfig, Config, UpgradeConfig
 from farmbot.diag import FILE_ONLY
 from farmbot.game import Game, T
-from farmbot.tasks.build_list import (BUILDER, FAILED, HOME, HUD_SHIFT_PX, LOCKED, PLACED, BuildList, Row, busy,
+from farmbot.tasks.build_list import (BUILDER, FAILED, HOME, HUD_SHIFT_PX, LOCKED, PLACED, BuildList, Row, _list_top, busy,
                                       find_row, first_affordable, dearest_affordable, picked_rows, forget_filters, passed_over, skip_key,
                                       upgradable_names, free_builders, free_lab, free_rows, from_top, goblins,
                                       leaving_town_hall, list_shown, open_tab, place_free, rows, set_filter, started,
@@ -201,7 +201,8 @@ def upgrade(game: Game, cfg: Config, read_resources: Reader, full: set[str], las
                     and ("pets" not in kinds or "dark" not in budget or seen.get("pets_busy"))):
                 busy_since.update(at=game.clock(), asked=asked, report=dict(report))
         _put_helpers_to_work(game, ucfg, lst, uses_builders, "research" in kinds, report)
-        if hand_over is not None:
+        if (hand_over is not None and not (seen and seen.get("broken"))
+                and (not (seen and seen.get("closed")) or _list_open(game, lst))):
             # The walls need one free: what was free less what these upgrades just put to work.
             still_free = None if free is None else max(free - (builders - left["builders"]), 0)
             hand_over.update(loot=replace(loot, **budget), builders=still_free)
@@ -436,7 +437,9 @@ def _open(game: Game, read_resources: Reader, full: set[str]) -> dict[str, int] 
 
 def _open_list(game: Game) -> bool:
     game.refresh()
-    if not game.click(T.BUILD) or not game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT):
+    top = _list_top(game)
+    if not game.click(T.BUILD) or not (game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT, region=top)
+                                       if top is not None else game.wait_for(T.CLOSE, timeout=LIST_OPEN_TIMEOUT)):
         log.info("Upgrades: the Build list didn't open")
         return False
     game.wait(LIST_OPEN_WAIT)
@@ -652,18 +655,25 @@ def _buildings(game: Game, kinds: list[str | None], money: list[str], budget: di
                     break
                 what = "a new building" if kind == "new" else kind or "a building"
                 outcome = _spend(game, row, budget, read_resources, what, lst)
+                if started(outcome):
+                    spent = True
+                    builders -= 1
+                    done += 1
+                    if builders <= 0:
+                        if outcome == PLACED:
+                            seen["closed"] = True
+                        break
+                    if not _list_open(game, lst):
+                        seen["broken"] = True
+                        return done
+                    continue
                 if not _list_open(game, lst):
                     seen["broken"] = True
                     return done
-                if not started(outcome):
-                    seen["failed"] = True
-                    skip.add(skip_key(row))
-                    _pass_over(game, row)
-                    failed += outcome != LOCKED
-                    continue
-                spent = True
-                builders -= 1
-                done += 1
+                seen["failed"] = True
+                skip.add(skip_key(row))
+                _pass_over(game, row)
+                failed += outcome != LOCKED
     seen["looked"] = True
     return done
 
@@ -712,17 +722,24 @@ def _picked(game: Game, money: list[str], budget: dict[str, int], builders: int,
             found.pop(0)  # (all of it upgrading now)
             continue
         outcome = _spend(game, here, budget, read_resources, name, lst)
+        if started(outcome):
+            builders -= 1
+            done += 1  # (kept: "Cannon x 6" has more of the same; one gone isn't found next time)
+            if builders <= 0:
+                if outcome == PLACED:
+                    seen["closed"] = True
+                break
+            if not _list_open(game, lst):
+                seen["broken"] = True
+                return done
+            continue
         if not _list_open(game, lst):
             seen["broken"] = True
             return done
-        if not started(outcome):
-            seen["failed"] = True
-            _pass_over(game, here)
-            failed += outcome != LOCKED
-            found.pop(0)
-            continue
-        builders -= 1
-        done += 1  # (kept: "Cannon x 6" has more of the same; one gone isn't found next time)
+        seen["failed"] = True
+        _pass_over(game, here)
+        failed += outcome != LOCKED
+        found.pop(0)
     return done
 
 

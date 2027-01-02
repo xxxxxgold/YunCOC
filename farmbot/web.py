@@ -293,24 +293,31 @@ const kept=()=>[...document.querySelectorAll('details[open]')].map(d=>d.dataset.
 let opened=0;document.addEventListener('focusin',()=>{opened=Date.now()});
 const sheet=()=>{try{return document.querySelector('.sheet:popover-open')}catch{return null}};
 const busy=()=>sheet()||document.activeElement&&document.activeElement.tagName==='SELECT'&&Date.now()-opened<PICKING*1000;
-const show=async(answer)=>{if(answer.status===401){location.replace('/');return}if(!answer.ok)throw 0;
+const show=async(answer,force=false)=>{if(answer.status===401){location.replace('/');return}if(!answer.ok)throw 0;
 const fresh=new DOMParser().parseFromString((await answer.text()).replace(/<style[^]*?<[/]style>/,''),'text/html');
 const old=document.querySelector('main'),next=fresh.querySelector('main');
-if(old.dataset.is!==next.dataset.is){const on=document.activeElement,at=on&&on.closest('[data-key]');
+if(force||old.dataset.is!==next.dataset.is){const on=document.activeElement,at=on&&on.closest('[data-key]');
 const again=at&&on.value&&`[data-key="${CSS.escape(at.dataset.key)}"] button[value="${CSS.escape(on.value)}"]`;
 const open=kept(),along=(document.querySelector('.people')||{}).scrollLeft;old.replaceWith(next);
 for(const d of document.querySelectorAll('details'))d.open=open.includes(d.dataset.of);
 if(along)document.querySelector('.people').scrollLeft=along;if(again){const b=document.querySelector(again);if(b)b.focus({preventScroll:true})}}
 document.querySelector('#when').replaceWith(fresh.querySelector('#when'))};
 let sending=false;
-const look=async()=>{if(sending||busy()||document.hidden)return;
-try{const from=location.search,answer=await fetch('/'+from,{cache:'no-store'});if(!sending&&!busy()&&from===location.search)await show(answer)}
+const look=async(force=false)=>{if(sending||busy()||document.hidden)return;
+try{const from=location.search,answer=await fetch('/'+from,{cache:'no-store'});if(!sending&&!busy()&&from===location.search)await show(answer,force)}
 catch{const w=document.querySelector('#when');w.textContent="Can't reach COCFARM. Trying again.";w.className='small lost'}};
 const send=async(form,button)=>{const data=new URLSearchParams(new FormData(form));
 if(button&&button.name)data.set(button.name,button.value);
-sending=true;for(const b of form.closest('[data-key]').querySelectorAll('button,select'))b.disabled=true;
-try{await fetch(form.action,{method:'POST',body:data})}catch{}
-await new Promise(r=>setTimeout(r,500));sending=false;document.activeElement.blur();look()};
+const card=form.closest('[data-key]');
+const controls=card?[...card.querySelectorAll('button,select')]:[];
+const was=controls.map(b=>b.disabled);
+sending=true;for(const b of controls)b.disabled=true;
+try{const res=await fetch(form.action,{method:'POST',body:data,redirect:'manual'});
+if(res.status===401||res.status===403){location.replace('/');return}}catch{}
+await new Promise(r=>setTimeout(r,500));sending=false;
+if(document.activeElement)document.activeElement.blur();
+await look(true);
+for(let i=0;i<controls.length;i++)if(controls[i].isConnected)controls[i].disabled=was[i]};
 document.addEventListener('click',e=>{const a=e.target.closest('a[data-who]');if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;
 e.preventDefault();if(a.hash)location.hash=a.hash;history.pushState(null,'','/'+a.search+location.hash);look()});
 addEventListener('popstate',()=>look());

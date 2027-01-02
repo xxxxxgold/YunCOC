@@ -554,3 +554,79 @@ def test_a_push_waits_for_the_connection_too(monkeypatch):
     device._direct = True
     device.push_bytes(b"x", "/data/local/tmp/x")
     assert 12 <= away.now < 17
+
+
+def test_adb_server_request_uses_utf8_byte_length():
+    import pytest
+    from farmbot import adb_server
+
+    sent = bytearray()
+
+    class _Sock:
+        def sendall(self, data):
+            sent.extend(data)
+
+        def recv(self, n):
+            return b"OKAY"[:n]
+
+    msg = "shell:echo 中文"
+    adb_server._request(_Sock(), msg)
+    payload = msg.encode("utf-8")
+    assert bytes(sent) == f"{len(payload):04x}".encode("ascii") + payload
+    with pytest.raises(DeviceError, match="too long"):
+        adb_server._request(_Sock(), "a" * 0x10000)
+
+
+def test_direct_server_timeout_leaves_frozen_server_and_syncs_sibling(monkeypatch):
+    import pytest
+    import farmbot.device
+
+    monkeypatch.setattr(farmbot.device, "SERVER_PORT", 16037)
+    monkeypatch.setattr(farmbot.device, "_ports", {})
+    monkeypatch.setattr(farmbot.device, "_left", set())
+    monkeypatch.setattr(farmbot.device, "_port_free", lambda p: p != 16037)
+    monkeypatch.setattr(farmbot.device, "frozen", lambda p: p == 16037)
+
+    dev1 = AdbDevice("127.0.0.1:5555", "adb_test_bin")
+    dev2 = AdbDevice("127.0.0.1:5556", "adb_test_bin")
+    dev1._direct = dev2._direct = True
+    dev1._shell_v2 = dev2._shell_v2 = True
+
+    seen_ports = []
+
+    def fake_call(port, serial, service, v2=False):
+        seen_ports.append((serial, port))
+        if port == 16037:
+            raise DeviceError(f"adb timed out: {service}")
+        return b"ok"
+
+    monkeypatch.setattr(farmbot.device, "_server_call", fake_call)
+    monkeypatch.setattr(farmbot.device, "_server_features", lambda p, s: {"shell_v2"})
+
+    with pytest.raises(DeviceError, match="timed out"):
+        dev1.shell("echo", "hi")
+    assert dev1._port == 16038
+    assert dev2.shell("echo", "hi") == "ok"
+    assert dev2._port == 16038
+    assert seen_ports == [("127.0.0.1:5555", 16037), ("127.0.0.1:5556", 16038)]
+
+
+def test_foreground_package_prefers_displays_and_caches_fallback(monkeypatch):
+    calls = []
+    dev = AdbDevice("127.0.0.1:5555", "adb", server_port=0)
+    monkeypatch.setattr(dev, "shell", lambda *a: (
+        calls.append(a) or "mCurrentFocus=Window{1 u0 com.supercell.clashofclans/com.supercell.titan.GameApp}"
+    ))
+    assert dev.foreground_package() == "com.supercell.clashofclans"
+    assert calls == [("dumpsys", "window", "displays")]
+
+    # Older Android where `displays` omits mCurrentFocus: falls back once and remembers.
+    calls.clear()
+    dev2 = AdbDevice("127.0.0.1:5555", "adb", server_port=0)
+    monkeypatch.setattr(dev2, "shell", lambda *a: (
+        calls.append(a) or ("" if a == ("dumpsys", "window", "displays")
+                            else "mFocusedApp=ActivityRecord{1 u0 com.supercell.clashofclans/a}")
+    ))
+    assert dev2.foreground_package() == "com.supercell.clashofclans"
+    assert dev2.foreground_package() == "com.supercell.clashofclans"
+    assert calls == [("dumpsys", "window", "displays"), ("dumpsys", "window"), ("dumpsys", "window")]

@@ -94,7 +94,10 @@ def _read_exact(sock: socket.socket, n: int) -> bytes:
 
 
 def _request(sock: socket.socket, message: str) -> None:
-    sock.sendall(f"{len(message):04x}{message}".encode())
+    payload = message.encode("utf-8")
+    if len(payload) > 0xFFFF:
+        raise DeviceError(f"adb request too long: {len(payload)} bytes")
+    sock.sendall(f"{len(payload):04x}".encode("ascii") + payload)
     status = _read_exact(sock, 4)
     if status == b"OKAY":
         return

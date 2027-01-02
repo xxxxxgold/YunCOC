@@ -202,11 +202,17 @@ def _await_reload(game: Game) -> None:
 def leave_battle(game: Game) -> bool:
     """If a scouting or battle screen is still showing (say, after an error
     mid-search), end it and go home rather than failing until a restart."""
+    from farmbot import screens
+
     game.refresh()
-    if not game.find(T.END_BATTLE):
+    end_reg = screens.end_battle_region(game)
+    if not (game.find(T.END_BATTLE, region=end_reg) if end_reg is not None else game.find(T.END_BATTLE)):
         return False
     log.warning("Still on a battle screen; ending it")
-    game.click(T.END_BATTLE)
+    if end_reg is not None:
+        game.click(T.END_BATTLE, region=end_reg)
+    else:
+        game.click(T.END_BATTLE)
     # Scouting goes straight home; a started battle asks first, then shows results.
     if game.has(T.SURRENDER_OK):
         game.click_when_visible(T.SURRENDER_OK, timeout=SURRENDER_OK_TIMEOUT)

@@ -827,3 +827,26 @@ def test_free_walls_in_the_builder_base_are_looked_for_once_an_hour(monkeypatch)
     assert len(looks) == 2
     upgrade._free_buildings(game, upgrade.HOME), upgrade._free_buildings(game, upgrade.HOME)
     assert len(looks) == 4  # (at home it's on the way to the new buildings)
+
+
+def test_upgrade_counts_started_before_list_check_and_skips_broken_handover(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.tasks.build_list import Row
+
+    game = SimpleNamespace(has=lambda name: False, unupgradable={}, clock=lambda: 100.0)
+    list_checks = []
+    monkeypatch.setattr(upgrade, "open_tab", lambda g, tab, lst=None: None, raising=False)
+    monkeypatch.setattr(upgrade, "set_filter", lambda g, r, k, sort, lst: True)
+    monkeypatch.setattr(upgrade, "first_affordable", lambda *a, **k: Row("gold", 1_000, 0, 0, 10))
+    monkeypatch.setattr(upgrade, "_spend", lambda *a, **k: UPGRADED)
+    monkeypatch.setattr(upgrade, "_list_open", lambda g, lst: list_checks.append(1) or False)
+
+    # With 1 builder, starting an upgrade breaks without a redundant _list_open refresh and returns done=1.
+    seen = {}
+    assert upgrade._buildings(game, [None], ["gold"], {"gold": 9_000}, 1, None, upgrade.HOME, seen=seen) == 1
+    assert list_checks == [] and not seen.get("broken")
+
+    # With 2 builders, if _list_open fails after the first started upgrade, done still counts that 1 upgrade.
+    seen2 = {}
+    assert upgrade._buildings(game, [None], ["gold"], {"gold": 9_000}, 2, None, upgrade.HOME, seen=seen2) == 1
+    assert len(list_checks) == 1 and seen2.get("broken") is True

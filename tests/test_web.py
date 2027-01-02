@@ -917,3 +917,10 @@ def test_grey_text_reads_at_wcag_aa_on_the_page_in_both_schemes():
         for back in (colours["window"], colours["page"], colours["panel"]):
             hi, lo = sorted((luminance(colours["muted"]), luminance(back)), reverse=True)
             assert (hi + 0.05) / (lo + 0.05) >= 4.5, (colours["muted"], back)
+
+
+def test_web_script_avoids_double_render_and_reenables_controls():
+    assert "redirect:'manual'" in web.SCRIPT
+    assert "res.status===401||res.status===403" in web.SCRIPT
+    assert "controls[i].isConnected" in web.SCRIPT
+    assert "await look(true)" in web.SCRIPT
