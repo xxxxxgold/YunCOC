@@ -44,14 +44,15 @@ class Result:
 
 def stars(screen: np.ndarray, shift: Shift = (0, 0)) -> int | None:
     """Stars earned, or None if the three stars aren't plainly there."""
-    s = screen.shape[1] / STANDARD_WIDTH
-    value = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)[..., 2]
+    sh, sw = screen.shape[:2]
+    s = sw / STANDARD_WIDTH
     count = 0
     for x, y in STARS:
         x, y, h = round((x + shift[0]) * s), round((y + shift[1]) * s), max(2, round(STAR_HALF * s))
-        if not (h <= x <= value.shape[1] - h and h <= y <= value.shape[0] - h):
+        if not (h <= x <= sw - h and h <= y <= sh - h):
             return None  # (moved off the screen)
-        level = float(value[y - h:y + h, x - h:x + h].mean())
+        # HSV Value channel equals max(B, G, R) per pixel; avoid full-frame BGR->HSV for three small patches.
+        level = float(screen[y - h:y + h, x - h:x + h].max(axis=2).mean())
         if level >= EARNED:
             count += 1
         elif level > UNEARNED:

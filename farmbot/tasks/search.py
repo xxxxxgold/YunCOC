@@ -377,13 +377,13 @@ def storage_max(game: Game, regions: RegionsConfig, kind: str) -> int | None:
         game.refresh()
         return label() is not None
 
-    most = None
+    most, opened_m = None, None
     for _ in range(2):  # a second tap if the game missed the first
         game.tap(*bar)
         if _soon(game, is_open, MAX_OPENS):
-            m = label()
-            if m is not None:
-                most = game.vision.read_number(game._current(), _max_number_region(m, where), T.LOOT_FONT,
+            opened_m = label()
+            if opened_m is not None:
+                most = game.vision.read_number(game._current(), _max_number_region(opened_m, where), T.LOOT_FONT,
                                                MAX_STYLE)
             break
     # Close it. The home village's light box (November 2026) stays open on a
@@ -392,12 +392,16 @@ def storage_max(game: Game, regions: RegionsConfig, kind: str) -> int | None:
     # double tap on each bar). The dark, see-through box (the builder base's)
     # closes from the bar: never tapped first, a tap on it reaches what's
     # under it (the builder base's boat: home).
-    game.refresh()
-    m = label()
-    order = ("box", "bar") if m is not None and _light_box(game, m) else ("bar", "box", "bar")
-    for close in order:
+    if opened_m is None:
         game.refresh()
-        m = label()
+        opened_m = label()
+    order = ("box", "bar") if opened_m is not None and _light_box(game, opened_m) else ("bar", "box", "bar")
+    for idx, close in enumerate(order):
+        if idx > 0:
+            game.refresh()
+            m = label()
+        else:
+            m = opened_m
         if m is None:
             break
         game.tap(*((m.x, m.y) if close == "box" else bar))
@@ -586,6 +590,18 @@ def _blocked(game: Game, why: str) -> SearchBlocked:
                          "Try again later.\" (a battle left without surrendering still runs)")
 
 
+NEXT_AREA = (0.72, 0.50, 0.28, 0.40)  # bottom-right band where the scouting "Next" button sits
+
+
+def _next_region(game: Game) -> Rect | None:
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+        w, h = size
+        return Rect(int(w * NEXT_AREA[0]), int(h * NEXT_AREA[1]),
+                    int(w * NEXT_AREA[2]), int(h * NEXT_AREA[3]))
+    return None
+
+
 def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
     """Until a base shows (its Next button). Raises :class:`SearchBlocked`
     if the game says it can't attack. Halfway through a long wait the UI
@@ -596,7 +612,8 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
     tapped = start
     while True:
         game.refresh()
-        if game.find(T.NEXT):
+        next_reg = _next_region(game)
+        if game.find(T.NEXT, region=next_reg):
             return True
         if _unable_to_attack(game):
             raise _blocked(game, "its words")
@@ -619,7 +636,7 @@ def _wait_for_base(game: Game, timeout: float = NEXT_TIMEOUT) -> bool:
             raise NextNotFound("next button never appeared: a battle result showed instead of a base")
         if not recalibrated and game.clock() - start >= RECALIBRATE_AFTER:
             recalibrated = True
-            if game.recalibrate(T.NEXT) and game.find(T.NEXT):
+            if game.recalibrate(T.NEXT) and game.find(T.NEXT, region=_next_region(game)):
                 return True
         if game.clock() >= deadline:
             if white_share(game.screen) >= LOCKOUT_WHITE:
@@ -640,7 +657,7 @@ def refresh_for_new_content(game: Game) -> bool:
     if not (game.has(T.NEW_CONTENT) and game.find(T.NEW_CONTENT)):
         return False
     log.info("The game has new content to load: pressing Refresh")
-    if not game.click(T.NEW_CONTENT_REFRESH):
+    if not (game.has(T.NEW_CONTENT_REFRESH) and game.click(T.NEW_CONTENT_REFRESH)):
         return False
     if not game.wait_for(T.BATTLE, timeout=NEW_CONTENT_RELOAD):
         log.warning("The village didn't show within %ds of Refresh", NEW_CONTENT_RELOAD)
@@ -650,10 +667,11 @@ def refresh_for_new_content(game: Game) -> bool:
 def _press_next(game: Game, regions: RegionsConfig, delay: float, loot: Loot | None, view: np.ndarray) -> Loot | None:
     """Tap Next (looked for once more if it's gone a moment), then wait
     ``delay``, looking for the next base meanwhile (see :func:`_pause_for_next`)."""
-    if not game.click(T.NEXT):
+    next_reg = _next_region(game)
+    if not game.click(T.NEXT, region=next_reg):
         game.wait(NEXT_RETRY_WAIT, exact=True)
         game.refresh()
-        if not game.click(T.NEXT):
+        if not game.click(T.NEXT, region=_next_region(game)):
             log.warning("Next not detected to tap: %s", _screen_state(game))
             raise NextNotFound("next button disappeared")
     return _pause_for_next(game, regions, game.lingered(delay), loot, view)
@@ -682,7 +700,7 @@ def _pause_for_next(game: Game, regions: RegionsConfig, pause: float, loot: Loot
         game.wait(gap, exact=True)
         began = game.clock()
         game.refresh()
-        up = game.find(T.NEXT) is not None
+        up = game.find(T.NEXT, region=_next_region(game)) is not None
         gap = max(PAUSE_LOOK, game.clock() - began)  # (a slow PC, busy loading the base, isn't looked at all the time)
         if up and gone:
             break
@@ -690,13 +708,13 @@ def _pause_for_next(game: Game, regions: RegionsConfig, pause: float, loot: Loot
     showed = game.clock() - tapped
     game.wait(LOOT_SETTLE, exact=True)
     game.refresh()
-    first = read_loot(game, regions) if game.find(T.NEXT) else None
+    first = read_loot(game, regions) if game.find(T.NEXT, region=_next_region(game)) else None
     if first is None or first == loot or same_base(view, _view(game.screen)):
         game.wait(max(end - game.clock(), 0.0), exact=True)
         return None
     game.wait(max(end - game.clock(), LOOT_AGAIN), exact=True)
     game.refresh()
-    if not game.find(T.NEXT):
+    if not game.find(T.NEXT, region=_next_region(game)):
         return None
     log.debug("The next base showed %.1fs after Next; its loot is checked after %.1fs", showed, game.clock() - tapped)
     return first

@@ -28,14 +28,15 @@ from farmbot.redline import SIDE_ANGLES, RedLine, picked
 log = logging.getLogger(__name__)
 
 
-def building_area(screen: np.ndarray, cfg: ZoneConfig) -> np.ndarray | None:
+def building_area(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None = None) -> np.ndarray | None:
     """Convex hull of the bright building-area grass, or ``None``.
 
     The grass is a little darker on some screens (the scouting view is
     dimmed slightly on some emulators), so a darker threshold is tried when
     the configured one finds nothing.
     """
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    if hsv is None:
+        hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     for darker in (0, 10, 20):
         hull = _grass_hull(hsv, cfg, cfg.grass_min_value - darker)
         if hull is not None:
@@ -68,17 +69,18 @@ def _blank(mask: np.ndarray, rects: list[list[int]]) -> None:
         mask[max(r.y, 0):r.y + r.h, max(r.x, 0):r.x + r.w] = 0
 
 
-def ground(screen: np.ndarray) -> np.ndarray:
+def ground(screen: np.ndarray, *, hsv: np.ndarray | None = None) -> np.ndarray:
     """Grass or dirt, per pixel."""
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    if hsv is None:
+        hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     grass = cv2.inRange(hsv, (22, 90, 90), (58, 255, 255))
     dirt = cv2.inRange(hsv, (10, 80, 80), (21, 255, 255))
     return (grass | dirt) > 0
 
 
-def open_ground(screen: np.ndarray, cfg: ZoneConfig) -> np.ndarray:
+def open_ground(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None = None) -> np.ndarray:
     """Share of non-ground pixels around each pixel (0 = all grass/dirt)."""
-    blocked = 1.0 - ground(screen).astype(np.float32)
+    blocked = 1.0 - ground(screen, hsv=hsv).astype(np.float32)
     k = cfg.ground_window
     return cv2.blur(blocked, (k, k))
 
@@ -117,17 +119,18 @@ CLUSTER_STEP = 2  # the clusters are found on every second pixel
 CLUSTER_OFFSET = 1.5  # the ring goes this many times ``offset_px`` out from the buildings
 
 
-def building_cluster(screen: np.ndarray, cfg: ZoneConfig) -> np.ndarray | None:
+def building_cluster(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None = None,
+                     tex: np.ndarray | None = None) -> np.ndarray | None:
     """Convex hull of the clusters of buildings, or ``None``.
 
     Buildings, walls and decorations are what isn't grass or dirt. Joined
     up, the base is the patches of them bigger than a tree or a rock that
     don't run off the screen (the forest round the map does). A small base
     can be in a few (its buildings, a Builder's Hut set apart)."""
-    blocked = ~ground(screen)
+    blocked = ~ground(screen, hsv=hsv)
     by_texture = float(blocked.mean()) > GROUND_UNKNOWN
     if by_texture:  # no grass to tell buildings by (city, stone): they're what's busy with edges
-        blocked = texture(screen) > TEXTURE_BUSY
+        blocked = (texture(screen) if tex is None else tex) > TEXTURE_BUSY
     blocked = blocked.astype(np.uint8) * 255
     _blank(blocked, cfg.exclude)
     # At half size: the shapes are big, and it takes a quarter of the time.
@@ -149,12 +152,13 @@ def building_cluster(screen: np.ndarray, cfg: ZoneConfig) -> np.ndarray | None:
     return hull if cv2.contourArea(hull) >= CLUSTER_MIN_SHARE * screen.shape[0] * screen.shape[1] else None
 
 
-def base_outline(screen: np.ndarray, cfg: ZoneConfig) -> tuple[np.ndarray, float] | None:
+def base_outline(screen: np.ndarray, cfg: ZoneConfig, *, hsv: np.ndarray | None = None,
+                 tex: np.ndarray | None = None) -> tuple[np.ndarray, float] | None:
     """The building area's hull and how far out (px on a screen 860 wide)
     the ring goes: the bright grass, or, where that is (nearly) the whole
     map, the cluster of buildings."""
-    hull = building_area(screen, cfg)
-    cluster = building_cluster(screen, cfg)
+    hull = building_area(screen, cfg, hsv=hsv)
+    cluster = building_cluster(screen, cfg, hsv=hsv, tex=tex)
     if cluster is not None and (hull is None or cv2.contourArea(cluster) < CLUSTER_GRASS_SHARE * cv2.contourArea(hull)):
         log.debug("Deploy zone: the bright grass is the whole map; going round the buildings")
         return cluster, cfg.offset_px * CLUSTER_OFFSET
@@ -164,14 +168,17 @@ def base_outline(screen: np.ndarray, cfg: ZoneConfig) -> tuple[np.ndarray, float
 def detect(screen: np.ndarray, cfg: ZoneConfig) -> RedLine | None:
     """The red line around the base on ``screen``: the ring troops can be
     dropped outside of. None when the base's buildings can't be found."""
-    blocked = open_ground(screen, cfg)
-    outline = base_outline(screen, cfg)
-    if unknown_ground(blocked):
+    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    blocked = open_ground(screen, cfg, hsv=hsv)
+    unknown = unknown_ground(blocked)
+    tex = texture(screen) if unknown else None
+    outline = base_outline(screen, cfg, hsv=hsv, tex=tex)
+    if unknown:
         # no grass: the busy blob cut loose from the scenery, where it is the
         # bigger (the cluster of buildings can miss part of a busy city's
         # base); on a plain floor the cluster is the bigger, and the busy
         # blob may be only a heap of troops or decorations in the middle
-        busy = busy_base(screen, cfg)
+        busy = busy_base(screen, cfg, tex=tex)
         if busy is not None and (outline is None or cv2.contourArea(busy) > cv2.contourArea(outline[0])):
             return _ring(screen, busy, cfg.offset_px * BUSY_OFFSET, cfg, None, 0.0)
     if outline is None:
@@ -179,8 +186,8 @@ def detect(screen: np.ndarray, cfg: ZoneConfig) -> RedLine | None:
         return None
     hull, offset = outline
     most = cfg.max_blocked
-    if unknown_ground(blocked):
-        blocked, most = texture(screen), TEXTURE_BUSY
+    if unknown:
+        blocked, most = tex, TEXTURE_BUSY
     return _ring(screen, hull, offset, cfg, blocked, most)
 
 
@@ -200,11 +207,11 @@ BUSY_MIDDLE = (0.5, 0.45)  # where the base is looked for, in the screen's width
 BUSY_OFFSET = 2.5  # the ring goes this many times ``offset_px`` out (the coarse look draws the blob a little in)
 
 
-def busy_base(screen: np.ndarray, cfg: ZoneConfig) -> np.ndarray | None:
+def busy_base(screen: np.ndarray, cfg: ZoneConfig, *, tex: np.ndarray | None = None) -> np.ndarray | None:
     """Hull of the dense, busy blob round the screen's middle, cut loose
     from busy scenery round the map, or ``None``."""
     h, w = screen.shape[:2]
-    busy = (texture(screen) > TEXTURE_BUSY).astype(np.float32)
+    busy = ((texture(screen) if tex is None else tex) > TEXTURE_BUSY).astype(np.float32)
     _blank(busy, cfg.exclude)
     cell = max(2, round(scaled(BUSY_CELL, w)))
     cells = cv2.resize(busy, (w // cell, h // cell), interpolation=cv2.INTER_AREA)

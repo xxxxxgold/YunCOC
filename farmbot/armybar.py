@@ -231,7 +231,16 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
         return []
     edges = _edge_columns(cv2.cvtColor(area, cv2.COLOR_BGR2GRAY), cfg)
     lo, hi = cfg.card_width * (1 - cfg.width_tolerance), cfg.card_width * (1 + cfg.width_tolerance)
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
+    # Convert only the army bar's horizontal band to HSV (~18x faster than full-screen BGR->HSV).
+    hsv = cv2.cvtColor(screen[band.y:band.y + band.h], cv2.COLOR_BGR2HSV)
+
+    def _rel(r: Rect) -> Rect:
+        return Rect(r.x, r.y - band.y, r.w, r.h)
+
+    def _align(r: Rect) -> Rect:
+        moved = _by_header(hsv, _rel(r), cfg)
+        return Rect(moved.x, moved.y + band.y, moved.w, moved.h)
+
     # Every pair of edges a card's width apart that frames a real card is a
     # candidate; where candidates overlap (one straddling a gap and part of
     # the next card), the one closest to a card's width, then the best
@@ -242,11 +251,12 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
             if not lo <= right - left <= hi:
                 continue
             rect = Rect(band.x + left, band.y, right - left, band.h)
-            sides = _frame_sides(hsv, rect, cfg)
+            rel = _rel(rect)
+            sides = _frame_sides(hsv, rel, cfg)
             if max(sides) < cfg.min_frame_share:
-                sides = _pale_sides(hsv, rect, cfg)
+                sides = _pale_sides(hsv, rel, cfg)
             empty = is_empty_slot(screen, rect)
-            kind = _classify(hsv, rect, cfg, no_level=_no_level_badge(screen, rect))
+            kind = _classify(hsv, rel, cfg, no_level=_no_level_badge(screen, rect))
             if max(sides) < cfg.min_frame_share or (empty and kind != "castle"):
                 continue
             candidates.append((sum(sides) / 2 - WIDTH_PENALTY * abs(rect.w - cfg.card_width) / cfg.card_width, rect))
@@ -254,7 +264,7 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
     for _, rect in sorted(candidates, key=lambda c: -c[0]):
         if all(min(rect.x + rect.w, p.x + p.w) - max(rect.x, p.x) <= MAX_OVERLAP for p in picked):
             picked.append(rect)
-    picked = [_by_header(hsv, rect, cfg) for rect in picked]
+    picked = [_align(rect) for rect in picked]
     # A card-sized space between two cards holds a card whose edges didn't
     # show (a red super troop's, or a picture that covers its frame).
     picked.sort(key=lambda r: r.x)
@@ -262,12 +272,13 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
         space = b.x - (a.x + a.w)
         if cfg.card_width * 0.85 <= space <= cfg.card_width + 2 * GAP_FILL:
             rect = Rect(a.x + a.w + (space - cfg.card_width) // 2, a.y, cfg.card_width, a.h)
+            rel = _rel(rect)
             empty = is_empty_slot(screen, rect)
-            kind = _classify(hsv, rect, cfg, no_level=_no_level_badge(screen, rect))
-            if (not empty or kind == "castle") and max(_frame_sides(hsv, rect, cfg)) >= cfg.min_frame_share / 2:
-                picked.append(_by_header(hsv, rect, cfg))
+            kind = _classify(hsv, rel, cfg, no_level=_no_level_badge(screen, rect))
+            if (not empty or kind == "castle") and max(_frame_sides(hsv, rel, cfg)) >= cfg.min_frame_share / 2:
+                picked.append(_align(rect))
     cards = [Card(r.x, r.x + r.w, r.y, r.y + r.h,
-                  _classify(hsv, r, cfg, no_level=_no_level_badge(screen, r)), _saturation(hsv, r))
+                  _classify(hsv, _rel(r), cfg, no_level=_no_level_badge(screen, r)), _saturation(hsv, _rel(r)))
              for r in sorted(picked, key=lambda r: r.x)]
     # Castle troops sit left of the spells: past one it's an empty slot with blue scenery behind it (24 Dec: in 10
     # of 616 battles, tapped 12 times and more, about 30 s, while the spells waited; the game never took one).
@@ -279,7 +290,7 @@ def find_cards(screen: np.ndarray, cfg: BarConfig) -> list[Card]:
         if c.kind == "castle" and c.left >= first:
             continue
         if c.kind == "single" and c.left > first:
-            if min(_frame_sides(hsv, c.rect, cfg)) < cfg.min_frame_share / 2:
+            if min(_frame_sides(hsv, _rel(c.rect), cfg)) < cfg.min_frame_share / 2:
                 continue
             c = Card(c.left, c.right, c.top, c.bottom, "spell", c.saturation)
         out.append(c)
@@ -309,8 +320,10 @@ def card_is(screen: np.ndarray, card: Card, picture: np.ndarray, threshold: floa
 
 def is_spent(screen: np.ndarray, card: Card, cfg: BarConfig) -> bool:
     """True once the card has greyed out (no units left)."""
-    hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
-    return _saturation(hsv, card.rect) < cfg.spent_ratio * card.saturation
+    r = card.rect
+    patch = screen[max(r.y + 3, 0):r.y + r.h - 3, max(r.x + 3, 0):r.x + r.w - 3]
+    sat = float(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[..., 1].mean()) if patch.size else 0.0
+    return sat < cfg.spent_ratio * card.saturation
 
 
 CARD_WIDTH_AT_1177 = 91  # px wide a card is on 1177 px wide frames (18 Nov)
