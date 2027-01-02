@@ -18,6 +18,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - **Queen Walk / Earthquake Entry Side vs Lightning Order (`farmbot/tasks/attack.py`)**: Resolved the single-side `quake_front()` push side before running `airzap.zap()` and `lightning_target` so Lightning Spells always destroy the Air Defenses on the actual entry side first instead of clearing the opposite side and walking into a full-HP Air Defense.
+- **Phantom Spell Card Past Selected Spell (`farmbot/armybar.py`)**: Stopped promoting one-sided uncounted empty slots bleeding off a selected spell's glowing border into phantom `"spell"` cards (eliminating 7s deploy-failure stalls and `tuner` army-mismatch rejections).
 - **Air Defense Rubble Rejection & Template Guard (`farmbot/tasks/airzap.py`, `farmbot/tasks/darkrun.py`)**:
   - Tightened `CORE_SHIFT` (`4 → 1 px`) and added pre-zap core pixel MAD check (`CORE_MAD_MAX = 24.0`, `SELF_KEEP = 0.50`, `BORDER_SELF = 0.65`) after Round 6 live traces caught scorched rubble mimicking dark AD contrast and wasting bolts #4–#8; verified 100% separation across all 24 live zap samples.
   - Guarded `game.has(T.AIR_DEFENSE)` in `_capture_baseline()` / `_template_score()` to prevent `FileNotFoundError` aborting Lightning spells, and scaled `darkrun.aim_point()` `DRILL_FEET` by `h / 920` instead of aspect-dependent width.

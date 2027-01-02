@@ -133,6 +133,31 @@ class ClanCastleTests(unittest.TestCase):
         screen[12:25, 350 + 64:350 + 82] = 255  # a spell's card, with its count
         assert [c.kind for c in armybar.find_cards(screen, cfg.bar)] == ["troop", "castle", "castle", "spell"]
 
+    def test_one_sided_empty_slot_bleeding_off_selected_spell_is_ignored(self):
+        # Live Round 8: a selected spell's glowing right rim can overlap an adjacent empty slot over grass,
+        # giving a one-sided frame (left >=0.3, right 0.0) with no count; must not be promoted to a phantom spell.
+        cfg, screen = bar()
+        screen[:, 240:] = (15, 45, 18)  # dark green grass background right of cards
+        purple = cv2.cvtColor(np.uint8([[[135, 230, 235]]]), cv2.COLOR_HSV2BGR)[0, 0]
+        screen[10:120, 350:444] = purple
+        screen[10:120, 443:445] = 255  # bright white selected-card right border
+        screen[96:103, 360:368] = 255
+        screen[12:25, 350 + 64:350 + 82] = 255  # real spell card [350..444]
+        # Phantom empty slot [444..540]: catches selected spell's glow on left, bright dot at bottom, grass on right.
+        screen[10:120, 446:453] = purple
+        screen[10:120, 540:544] = (5, 15, 5)  # contrasting edge over grass
+        screen[96:103, 454:462] = 255
+        found = armybar.find_cards(screen, cfg.bar)
+        assert [c.kind for c in found] == ["troop", "castle", "spell"]
+        assert all(c.left < 440 for c in found)
+
+        # A real two-sided uncounted spell card to the right of the first spell is still kept as a spell.
+        screen[10:120, 446:453] = (15, 45, 18)
+        screen[10:120, 455:549] = purple
+        screen[96:103, 465:473] = 255
+        found2 = armybar.find_cards(screen, cfg.bar)
+        assert [c.kind for c in found2] == ["troop", "castle", "spell", "spell"]
+
     def test_siege_switch_and_abilities(self):
         check_siege_switch_does_not_disable_banner()
 

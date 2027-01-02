@@ -181,12 +181,24 @@ def _troop_bar(m: re.Match) -> str:
             out.append("部落援兵")
         elif p == "single":
             out.append("英雄/单格")
+        elif p == "siege":
+            out.append("攻城机器")
+        elif p == "troop":
+            out.append("兵种")
+        elif p == "spell":
+            out.append("法术")
         elif (tm := re.fullmatch(r"troop x(\d+)", p)):
             out.append(f"兵种 ×{tm.group(1)}")
         elif (tm := re.fullmatch(r"troop (.+?) x(\d+)", p)):
             out.append(f"{zh_terms.zh_entity(tm.group(1).title())} ×{tm.group(2)}")
+        elif (tm := re.fullmatch(r"troop (.+)", p)):
+            out.append(zh_terms.zh_entity(tm.group(1).title()))
+        elif (sm := re.fullmatch(r"spell x(\d+)", p)):
+            out.append(f"法术 ×{sm.group(1)}")
         elif (sm := re.fullmatch(r"spell (.+?) x(\d+)", p)):
             out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())} ×{sm.group(2)}")
+        elif (sm := re.fullmatch(r"spell (.+)", p)):
+            out.append(f"法术 {zh_terms.zh_entity(sm.group(1).title())}")
         else:
             out.append(zh_terms.zh_entity(p))
     return f"出兵栏{tag}：" + "，".join(out)
