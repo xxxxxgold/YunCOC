@@ -291,9 +291,29 @@ def pick_reward(game: Game) -> bool:
 
 def clear_popups(game: Game, rounds: int = 5) -> int:
     """Press any known dismiss/reconnect button until none is visible."""
+    from farmbot.builderparts.battle import _return_home_region
+
     pressed = 0
     for _ in range(rounds):
         game.refresh()
+        bb_return = _return_home_region(game)
+        prefetch = getattr(game, "prefetch", None)
+        if callable(prefetch):
+            size = getattr(game, "size", None)
+            looks: list[tuple[str, Rect | None]] = [
+                (T.REMOVE_ADS, None), (T.RATE_TITLE, None), (T.EVENT_CHEST, None), (T.CONFIRM, None),
+                *((b, bb_return if b == T.BB_RETURN_HOME else None) for b in POPUP_BUTTONS),
+            ]
+            if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+                w, h = size
+                looks.append((T.PICK_REWARD, reward_banner_region(size)))
+                looks.append((T.CHEST_SKIP, Rect(int(w * SKIP_AREA[0]), int(h * SKIP_AREA[1]),
+                                                 w - int(w * SKIP_AREA[0]), h - int(h * SKIP_AREA[1]))))
+                looks.append((T.CHEST_TAP, Rect(int(w * TAP_AREA[0]), int(h * TAP_AREA[1]),
+                                                int(w * TAP_AREA[2]), int(h * TAP_AREA[3]))))
+            else:
+                looks.append((T.PICK_REWARD, None))
+            prefetch(looks)
         if close_ad(game):  # before Okay, which is on ads too
             pressed += 1
             continue
@@ -319,7 +339,8 @@ def clear_popups(game: Game, rounds: int = 5) -> int:
             game.screen = None
             hit = T.RELOAD
         else:
-            hit = next((b for b in POPUP_BUTTONS if game.has(b) and game.click(b)), None)
+            hit = next((b for b in POPUP_BUTTONS
+                        if game.has(b) and game.click(b, region=bb_return if b == T.BB_RETURN_HOME else None)), None)
         if hit is None and game.has(T.CONFIRM) and _confirm_is_free(game):
             hit = T.CONFIRM if game.click(T.CONFIRM) else None
         if hit is None:

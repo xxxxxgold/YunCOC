@@ -218,6 +218,13 @@ def test_zoomed_out_view_survives_a_battle_in_between():
     game._zoomed_view = enemy  # an enemy battle zoomed out in between
     assert game._still_zoomed_out(village)  # back at our village: still recognized
     assert not game._still_zoomed_out(zoomed_in)  # zoomed-in village: must still pinch
+    # LRU promotion: returning to our village keeps it ahead of older enemy stages across 2-stage battles.
+    game._zoomed_view = _grass(3)
+    game._zoomed_view = _grass(4)
+    assert game._still_zoomed_out(village)
+    game._zoomed_view = _grass(5)
+    game._zoomed_view = _grass(6)
+    assert game._still_zoomed_out(village)
 
 
 def test_recentre_waits_for_coast_before_caching_zoomed_view():

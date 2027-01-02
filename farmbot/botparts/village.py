@@ -389,6 +389,16 @@ class VillageMixin:
                     # A full storage takes nothing more: its collectors keep theirs.
                     log.info("Collectors: leaving the %s ones (storage full)", " and ".join(sorted(full & set(kinds))))
                     kinds = tuple(k for k in kinds if k not in full)
+                if kinds == ("ice",):
+                    # Seasonal ice-cube event only: check the current view before spending ~5s zooming out.
+                    screen = self.game.refresh()
+                    if screen is not None and getattr(screen, "ndim", 0) >= 2:
+                        from farmbot import bubbles
+
+                        h, w = screen.shape[:2]
+                        if not any(b.kind == "ice" and not village.near_side_buttons(b.x, b.y, w, h)
+                                   for b in bubbles.find(screen)):
+                            kinds = ()
                 if kinds:
                     self._centred()
                     village.collect_resources(self.game, kinds)

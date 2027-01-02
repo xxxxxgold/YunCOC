@@ -110,10 +110,10 @@ PLAY_STORE = "com.android.vending"
 UPDATE_WORDS = ("update", "actualiz", "atualiz", "mettre à jour", "mise à jour", "aktualisier", "aggiorn",
                 "güncelle", "обнов", "оновл", "aktualiz", "bijwerk", "perbarui", "cập nhật", "更新", "업데이트")
 RECENTRE_DRAGS = 2
-RECENTRE_DRAG_MS = 300
+RECENTRE_DRAG_MS = 700  # slow drag so the map doesn't fling 2x past centre on emulators
 RECENTRE_SETTLE = 0.3
 RECENTRE_COAST_CHECKS = 3  # settle checks after recentre swipes so coasting stops before caching _zoomed_view
-ZOOMED_VIEWS_MAX = 3  # recent zoomed-out views kept (home, builder base, battle) so a battle doesn't evict the village's
+ZOOMED_VIEWS_MAX = 4  # recent zoomed-out views kept (home, builder base, 2 battle stages) with LRU promotion
 ZOOMED_VIEW_SCALE_MAX = 1.08  # older cached view must also match scale closely (never accept a zoomed-in view)
 
 
@@ -482,7 +482,8 @@ class Game:
             self._seen_on, self._seen = screen, {}
         todo = [(name, region) for name, region in dict.fromkeys(looks)
                 if (name, None, region) not in self._seen and name not in ANY_SIZE
-                and not (name in WINDOW_ANCHORS and not self.window_scale) and self.has(name)]
+                and not (name in WINDOW_ANCHORS and not self.window_scale)
+                and self.has(name) and self.vision.library.has(name)]
         if len(todo) < 2:
             return
         pool = find_pool()
@@ -864,6 +865,9 @@ class Game:
                 scale = view_scale(view, screen)
                 if scale is None or scale > ZOOMED_VIEW_SCALE_MAX:
                     continue
+                # Promote hit to MRU so our own village isn't evicted by subsequent enemy battle stages.
+                pos = len(self._zoomed_views) - 1 - idx
+                self._zoomed_views.append(self._zoomed_views.pop(pos))
             return True
         return False
 
@@ -1048,13 +1052,14 @@ class Game:
         self.screen = None
         return True
 
-    def wait_for(self, name: str, timeout: float, interval: float = 0.5, threshold: float | None = None) -> Match | None:
+    def wait_for(self, name: str, timeout: float, interval: float = 0.5, threshold: float | None = None,
+                 region: Rect | None = None) -> Match | None:
         """Looks for the picture ``name`` every ``interval`` seconds for up to
         ``timeout``: its match, or None."""
         deadline = self.clock() + timeout
         while True:
             self.refresh()
-            match = self.find(name, threshold)
+            match = self.find(name, threshold, region)
             if match or self.clock() >= deadline:
                 return match
             self.wait(interval, exact=True)  # a poll: see wait()
