@@ -252,7 +252,14 @@ def _picker_shows(game: Game, panel: Rect, below: int) -> None:
     (a picker that closed leaves the Clan Castle row under its cards' place)."""
     screen = game.refresh()
     shown = _panel(screen, below)
-    if game.find(T.CASTLE_ROW) is not None or shown is None or not _overlap(shown, panel):
+    if shown is None or not _overlap(shown, panel):
+        raise BuildError("the picker isn't open any more (not tapping)")
+    size = getattr(game, "size", None)
+    region = None
+    if isinstance(size, tuple) and len(size) == 2 and 0 <= below < size[1]:
+        y0 = below & ~1
+        region = Rect(0, y0, size[0], size[1] - y0)
+    if (game.find(T.CASTLE_ROW, region=region) if region is not None else game.find(T.CASTLE_ROW)) is not None:
         raise BuildError("the picker isn't open any more (not tapping)")
 
 
@@ -331,6 +338,8 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
             game.wait(POLL)
     if not cards:
         raise BuildError(f"the {row} picker didn't open")
+    aborted = False
+    gone = _game_gone()
     try:
         todo = dict(wanted)
         towards_end, swipes, turned = True, 0, False
@@ -347,7 +356,9 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
                     todo.pop(unit)
                     continue
                 _add(game, row, card, unit, todo.pop(unit), label, panel, below)
-                screen = game.refresh()
+                if not todo:
+                    return
+                screen = game.screen if game.screen is not None else game.refresh()
                 cards = _picker_cards(screen, panel, row, pictures)
             if not todo:
                 return
@@ -369,8 +380,13 @@ def _fill_row(game: Game, row: str, wanted: dict[int, int], label: Rect, band: R
                     skipped.update(todo)
                     return
                 towards_end, swipes, turned = False, 0, True
+    except gone:
+        aborted = True
+        raise
     finally:
-        _close_picker(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            _close_picker(game)
 
 
 def _build_rows(game: Game, have: dict[str, dict[int, int]] | None, want: dict[str, dict[int, int]],
@@ -454,6 +470,7 @@ def _pick_hero(game: Game, n: int, hero: int, pictures, skipped: set[int] | None
     def shows(screen: np.ndarray) -> bool:
         return _top_hero(screen, column, troop, pictures) is not None
 
+    aborted = False
     try:
         game.wait(A.HERO_WAIT)
         screen = game.refresh()
@@ -477,8 +494,13 @@ def _pick_hero(game: Game, n: int, hero: int, pictures, skipped: set[int] | None
             raise BuildError(f"{A._name(hero)} didn't go into the {A._ordinal(n + 1)} hero column")
         log.info("Army: %s in the %s hero column", A._name(hero), A._ordinal(n + 1))
         return True
+    except _game_gone():
+        aborted = True
+        raise
     finally:
-        A._close_select_hero(game, spot, shows)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            A._close_select_hero(game, spot, shows)
 
 
 def _set_heroes(game: Game, columns: list[int], wanted: list[int], changes: list[tuple[int, int, int]],
@@ -522,11 +544,11 @@ def _game_gone() -> tuple[type[BaseException], ...]:
     game or the emulator gone, the game logged out or on its break)."""
     from farmbot import screens
     from farmbot.device import DeviceError, GameNotInstalled, GaveUp
-    from farmbot.game import Stopped
+    from farmbot.game import GameNotInFront, Stopped
     from farmbot.tasks import village
 
-    return (Stopped, DeviceError, GameNotInstalled, GaveUp, screens.NotLoggedIn, screens.MaintenanceBreak,
-            village.OtherDevice)
+    return (Stopped, GameNotInFront, DeviceError, GameNotInstalled, GaveUp, screens.NotLoggedIn,
+            screens.MaintenanceBreak, village.OtherDevice)
 
 
 def _put_back(game: Game, old: list[Entry], changes: list[tuple[int, int, int]], heroes: bool, rows: bool) -> bool:
@@ -575,9 +597,14 @@ def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = Fals
         log.warning("Army: the army window didn't open; the army is left as it is")
         return None, None
     heroes, rows = bool(_heroes_of(wanted)), _wants_rows(wanted)
+    gone = _game_gone()
+    aborted = False
     try:
         try:
             old, space = A.read_army(game, heroes=heroes)
+        except gone:
+            aborted = True
+            raise
         except A.ArmyReadError as exc:
             log.warning("Army: My Army can't be read (%s); the army is left as it is", exc)
             return None, None
@@ -603,7 +630,6 @@ def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = Fals
         columns = _heroes_of(old) if heroes else None
         changes: list[tuple[int, int, int]] = []
         skipped: set[int] = set()
-        gone = _game_gone()
         if changing is not None:
             changing(old)
         try:
@@ -627,6 +653,7 @@ def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = Fals
         except (BuildError, A.ArmyReadError) as exc:
             problem = str(exc)
         except gone:
+            aborted = True
             log.warning("Army: stopped while building: My Army may be half built until the bot tries again")
             raise
         except Exception as exc:  # noqa: BLE001 - whatever it was, the old army goes back
@@ -641,6 +668,7 @@ def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = Fals
                 return False, space
             log.warning("Army: the old army couldn't be put back either: My Army isn't %s", army.describe(old))
         except gone:
+            aborted = True
             log.warning("Army: stopped while putting the old army back: My Army may be half built until the bot "
                         "tries again")
             raise
@@ -648,8 +676,10 @@ def build_army(game: Game, wanted: list[Entry], fit=None, keep_rest: bool = Fals
             log.warning("Army: the old army couldn't be put back either (%s)", exc)
         return None, space
     finally:
-        try:
-            _close_picker(game)
-        except BuildError:
-            pass
-        clan._close_army(game)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            try:
+                _close_picker(game)
+            except BuildError:
+                pass
+            clan._close_army(game)

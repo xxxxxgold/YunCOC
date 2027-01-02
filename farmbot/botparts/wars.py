@@ -243,7 +243,7 @@ class WarsMixin:
         except EXTRA_HARD:
             raise
         except Exception as exc:  # noqa: BLE001 - the battles are fought all the same, in the end
-            if who != "War" or self._war_misses < WAR_MISSES:
+            if who == "War" and self._war_misses < WAR_MISSES:
                 raise  # (tried again: a war's soon, WAR_AGAIN)
             log.warning("%s: making its army failed (%s): fought with the army there is", who, exc)
             screens.settle(self.game)
@@ -447,12 +447,16 @@ class WarsMixin:
         """Before a Builder Base round: the clan war is in the home village,
         so with a look at it due the farm sails there first (the round sails
         back). Not getting there costs only this look."""
-        if not (self._war_attacks_due() and not self._extra_off("war_attacks") and not self._war_out_until()
-                or self._war_donations_due() and not self._extra_off("war_donations")):
+        attacks_due = self._war_attacks_due() and not self._extra_off("war_attacks") and not self._war_out_until()
+        donations_due = self._war_donations_due() and not self._extra_off("war_donations")
+        if not (attacks_due or donations_due):
             return
         if not self._home_from_builder("for a look at the clan war"):
-            self._war_after = self._now() + WAR_LOOK
-            self._war_donate_after[getattr(self, "_account", None)] = self._now() + WAR_LOOK
+            now = self._now()
+            if attacks_due:
+                self._war_after = now + WAR_LOOK
+            if donations_due:
+                self._war_donate_after[getattr(self, "_account", None)] = now + WAR_LOOK
             return
         if self.check_account():
             return  # (another account's settings now: the next round looks for it)
@@ -524,11 +528,15 @@ class WarsMixin:
         self.game.ledger.begin("home", "battle")
         cfg = self._war_config()
         self.game.war_out = self.game.war_next = self.game.war_left = None
+        from farmbot.bot import EXTRA_HARD
+
         try:
             look = self._army_ready("War", cfg) if war.attacks_to_make(self.game) else None
             if self._wait_for_castle(look, now):
                 return
             made = war.attacks(self.game, cfg)
+        except EXTRA_HARD:
+            raise
         except Exception:
             self._war_misses += 1
             if self._war_misses <= WAR_MISSES:

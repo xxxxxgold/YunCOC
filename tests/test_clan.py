@@ -172,6 +172,22 @@ def test_the_game_crashing_while_donating_never_pauses_requests(visiting, monkey
     assert not bot._extra_off("_clan_visit")
 
 
+def test_clan_visit_skips_close_chat_when_not_in_clan(visiting, monkeypatch):
+    bot, clock, _ = visiting
+    closed = []
+    monkeypatch.setattr(clan, "close_chat", lambda game: closed.append(1))
+    bot._in_clan = False
+    bot._clan_visit()
+    assert closed == []
+
+
+def test_extra_hard_includes_game_not_in_front():
+    from farmbot.bot import EXTRA_HARD
+    from farmbot.game import GameNotInFront
+
+    assert GameNotInFront in EXTRA_HARD
+
+
 def test_the_request_is_due_when_its_timer_can_run_out(visiting):
     bot, clock, done = visiting
     bot._request_troops()  # at 1000 s: the button then shows "10m" (9 to 10 minutes)

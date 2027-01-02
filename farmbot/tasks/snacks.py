@@ -191,10 +191,16 @@ def use_snacks(game: Game) -> int:
 
     if not (game.has(T.SNACK_USE) and game.has(T.SNACK_USE_WINDOW)):
         return -1
-    game.refresh()
-    box = _box(game)
-    if box is None or badge(game, box) is None:
-        return -1
+    cached = getattr(game, "_snack_box", None)
+    if cached is not None:
+        game._snack_box = None
+    if cached is not None and cached[0] is not None and cached[0] is game.screen:
+        box = cached[1]
+    else:
+        game.refresh()
+        box = _box(game)
+        if box is None or badge(game, box) is None:
+            return -1
     used = 0
     aborted = False
     game.tap(box.x, box.y)  # the strip opens

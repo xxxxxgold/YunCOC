@@ -245,3 +245,63 @@ def test_the_settings_are_kept_and_checked():
     assert cfg.war.donate_presets == {"55": ["2 Ice Golem", "Archer"]}
     assert "war.donate_army" in validate({"war.donate_army": ["2 Ice Gollem"]})[1]
     assert "war.donate_by" in validate({"war.donate_by": "level"})[1]
+
+
+def test_widescreen_offsets_and_edge_clamping_for_war_donate():
+    import numpy as np
+    from types import SimpleNamespace
+    from farmbot.geometry import Rect
+
+    seen = []
+
+    class WideGame:
+        size = (1636, 920)
+        def has(self, name): return True
+        def region(self, r): return r
+        def find(self, name, region=None):
+            seen.append(region)
+            return SimpleNamespace(x=region.x + 10, y=region.y + 10)
+
+    war_donate.donate_button(WideGame())
+    dx = (1636 - 1177) // 2
+    assert seen == [Rect((war_donate.DONATE_AREA.x + dx) & ~1, war_donate.DONATE_AREA.y,
+                         war_donate.DONATE_AREA.w, war_donate.DONATE_AREA.h)]
+    # Near-edge button must not crash with cv2.error or negative-slice wraparound.
+    small = np.zeros((50, 50, 3), np.uint8)
+    assert war_donate.can_donate(small, SimpleNamespace(x=5, y=5)) is False
+    assert war_donate.can_donate(small, SimpleNamespace(x=-100, y=-100)) is False
+    assert war_donate.bar_share(small) == 0.0
+    assert war_donate._slots(small) == []
+
+
+def test_donate_to_all_aborts_cleanly_on_stopped_and_game_not_in_front(monkeypatch):
+    from farmbot.game import GameNotInFront, Stopped
+
+    for exc in (Stopped(), GameNotInFront("launcher")):
+        clan = Clan(monkeypatch, bases=3, at=1)
+        taps = []
+        clan.game.tap = lambda x, y, taps=taps: taps.append((x, y))
+        monkeypatch.setattr(war_donate, "give", lambda *a, exc=exc, **k: (_ for _ in ()).throw(exc))
+        with pytest.raises(type(exc)):
+            war_donate.donate_to_all(clan.game, WarConfig())
+        assert taps == [] and clan.left == 0
+
+
+def test_give_breaks_after_nothing_fits_instead_of_rechecking_remaining_units(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+
+    screen = np.full((920, 1177, 3), (0, 200, 0), dtype=np.uint8)
+    game = SimpleNamespace(screen=screen, size=(1177, 920), refresh=lambda: screen,
+                           has=lambda n: True, region=lambda r: r)
+    monkeypatch.setattr(war_donate, "donate_button", lambda g: SimpleNamespace(x=400, y=740))
+    monkeypatch.setattr(war_donate, "read_fill", lambda g, s: Fill(0, 55))
+    monkeypatch.setattr(war_donate, "can_donate", lambda s, b: True)
+    monkeypatch.setattr(war_donate, "_open_window", lambda g: True)
+    monkeypatch.setattr(donate, "wait_for_cards", lambda g, w: 0)
+    monkeypatch.setattr(donate, "read_cards", lambda *a, **k: [])
+    monkeypatch.setattr(donate, "pays_with_gems", lambda *a, **k: False)
+    checks = []
+    monkeypatch.setattr(war_donate, "_nothing_fits", lambda g, p, dy, name: checks.append(name) or True)
+    assert war_donate.give(game, WarConfig(), 1, []) == 0
+    assert len(checks) == 1  # broke on first unit instead of looping over all 4

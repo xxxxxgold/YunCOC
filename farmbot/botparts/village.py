@@ -435,6 +435,7 @@ class VillageMixin:
         last = getattr(self, "_snack_badge", None)
         if last is not None and snacks.same_badge(last[0], number) and now < last[1]:
             return
+        game._snack_box = (game.screen, box)
         used = snacks.use_snacks(game)
         if used == 0:
             log.info("Snacks: none to use now (looked again when the box's number changes)")

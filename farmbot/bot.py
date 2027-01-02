@@ -18,7 +18,7 @@ from farmbot.timings import Timings
 from farmbot.notify import Notifier
 from farmbot.config import AttackConfig, BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
 from farmbot.device import Device, DeviceError, GameNotInstalled, GaveUp
-from farmbot.game import Game, Stopped, T, TakenOver, off_centre, view_shift
+from farmbot.game import Game, GameNotInFront, Stopped, T, TakenOver, off_centre, view_shift
 from farmbot.history import AttackRecord
 # (What's imported in this block and used only in farmbot/botparts now is kept, as are the names that
 # moved there: farmbot.bot.<name> is how tests and older code reach them)
@@ -140,8 +140,8 @@ def _army_file(village: object) -> Path:
 
 
 # What an extra failing with ends the round, not only the extra.
-EXTRA_HARD = (Stopped, screens.NotLoggedIn, screens.MaintenanceBreak, SameAccount, DeviceError, GameNotInstalled,
-              village.OtherDevice)
+EXTRA_HARD = (Stopped, GameNotInFront, screens.NotLoggedIn, screens.MaintenanceBreak, SameAccount, DeviceError,
+              GameNotInstalled, village.OtherDevice)
 
 class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin, VillageMixin, UpgradesMixin,
           AccountsMixin, RecoveryMixin, RestsMixin, ReportsMixin):
@@ -358,6 +358,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         self._builder_walls_known: dict = {}
         self._treasury_after: datetime | None = None  # when to look at the Clan Castle's treasury again
         self._craft_after: datetime | None = None  # when to look at the Craft Event's board again
+        self._snack_badge: tuple | None = None
+        self._request_full = False
+        self._doing = ""
+        self._stars_screen = None
+        self._stars_cached = None
         self._capital_after: datetime | None = None  # when to look for Clan Capital raids again
         self._raid_problems: set[tuple] = set()  # what kept raids from being made, told: (account, what, weekend)
         self._games_after: datetime | None = None  # when to look at the Clan Games board again
@@ -595,7 +600,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         what it last made of it, and what it was at: for a failure's log line."""
         g = self.game
         said = [f"emulator {self.config.device.mode}", f"UI scale {g.ui_scale or 1.0:.2f}",
-                f"window scale {g.window_scale or g.vision.window_scale:.2f}"]
+                f"window scale {g.window_scale or getattr(getattr(g, 'vision', None), 'window_scale', 1.0):.2f}"]
         screen = getattr(g, "screen", None)
         if screen is not None and hasattr(screen, "shape"):
             said.append(f"screen {screen.shape[1]}x{screen.shape[0]}")
@@ -610,9 +615,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
     def _stars_to_earn(self) -> "starbonus.Stars | None":
         """The day's Star Bonus stars, when some are still to earn and the
         bot is set to earn them."""
+        screen = self.game.screen
+        if screen is not None and screen is getattr(self, "_stars_screen", None):
+            return self._stars_cached
         self.game.refresh()
         stars = self._bonus_before = starbonus.read(self.game)  # (also: whether a window can follow the battle)
-        return None if not self.config.attack.star_bonus or stars is None or stars.done else stars
+        due = None if not self.config.attack.star_bonus or stars is None or stars.done else stars
+        self._stars_screen, self._stars_cached = self.game.screen, due
+        return due
 
     def _star_bonus_due(self) -> "starbonus.Stars | None":
         """:meth:`_stars_to_earn`, said in the log: the next battle is then
@@ -868,9 +878,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
 
         # One after another, each kind in turn from the first again, until
         # none left can be paid for.
-        def clear(shift: tuple[int, int]) -> int:
+        def clear(shift: tuple[int, int], limit: int) -> int:
             removed = 0
-            while removed < village.OBSTACLE_ROUND_MAX:
+            while removed < limit:
                 for kind, floor in targets:
                     if village.remove_home_obstacle(self.game, kind, read_bank, floor, self.checkpoint, shift):
                         removed += 1  # (it's gone: nothing left selected; an obstacle can't be dragged anyway)
@@ -880,7 +890,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                     break
             return removed
 
-        removed = clear((0, 0))
+        removed = clear((0, 0), village.OBSTACLE_ROUND_MAX)
         # Then behind the buttons: the map dragged each way in turn, and put
         # back where it was after each look.
         if removed < village.OBSTACLE_ROUND_MAX:
@@ -888,20 +898,29 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             w, h = self.game.size
             middle = (w // 2, round(h * 0.42))
             for dx, dy in village.OBSTACLE_LOOKS:
+                if removed >= village.OBSTACLE_ROUND_MAX:
+                    break
                 self.checkpoint()
                 self.game._drag_view(*middle, dx, dy)
                 shift = view_shift(centred, self.game.refresh())
                 if shift is not None and screens.identify(self.game, refresh=False) is screens.Screen.HOME:
-                    removed += clear(shift)
+                    removed += clear(shift, village.OBSTACLE_ROUND_MAX - removed)
                 # Put back with the same slow drags, as many as it takes: the
                 # quick ones of Game.recentre fling the map on (one of 219
                 # px moved it 330), and missed by 30 to 100 px.
+                returned = False
                 for _ in range(village.OBSTACLE_PUT_BACK):
                     shift = view_shift(centred, self.game.refresh())
-                    if shift is None or off_centre(centred, self.game.screen) is None:
+                    if shift is None:
+                        break
+                    if off_centre(centred, self.game.screen) is None:
+                        returned = True
                         break
                     self.game._drag_view(*middle, -shift[0], -shift[1])
-                if off_centre(centred, self.game.refresh()) is not None or view_shift(centred, self.game.screen) is None:
+                if not returned:
+                    shift = view_shift(centred, self.game.refresh())
+                    returned = shift is not None and off_centre(centred, self.game.screen) is None
+                if not returned:
                     log.info("The village view didn't go back after looking behind the buttons: obstacles left for now")
                     break
         self._obstacles_done("home")
@@ -1345,11 +1364,19 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         Home). True once the village shows. A few chests at most: a chest room
         that stays whatever is tapped (a window over it) is left to the next
         round, which deals with what's on screen."""
+        from farmbot.geometry import Rect
+
         deadline = self.game.clock() + timeout
-        chests, read_at = 0, self.game.clock()
+        chests, read_at = 0, self.game.clock() + HOME_WORDS
         while True:
             self.game.refresh()
-            if self.game.find(T.BATTLE):
+            size = getattr(self.game, "size", None)
+            if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0:
+                y0 = (size[1] // 2) & ~1
+                found = self.game.find(T.BATTLE, region=Rect(0, y0, size[0] // 3, size[1] - y0))
+            else:
+                found = self.game.find(T.BATTLE)
+            if found:
                 return True
             if chests < HOME_CHESTS and village.in_chest_room(self.game) and village.open_event_chests(self.game):
                 chests += 1
@@ -1367,7 +1394,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
     def _record_trace_error(self, reason: str, detail: str = "", where: str = "") -> None:
         rec = getattr(self.game, "recorder", None)
         if rec is not None:
-            rec.record_error(reason, detail or self._doing, where=where, screen=self.game.screen)
+            rec.record_error(reason, detail or getattr(self, "_doing", ""), where=where, screen=self.game.screen)
 
     def _save_error_screen(self) -> None:
         """Keep what the bot was looking at when a round failed, for debugging."""

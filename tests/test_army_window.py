@@ -752,7 +752,24 @@ def test_stop_mid_build_ends_it_and_says_so(_ocr, _window, caplog, monkeypatch):
     monkeypatch.setattr(B, "_fill_row", stop)
     with caplog.at_level(logging.INFO, logger="farmbot.tasks.army_build"), pytest.raises(Stopped):
         B.build_army(game, [{"id": DRAGON, "count": 3}])
-    assert "half built" in caplog.text and _window == [game]
+    assert "half built" in caplog.text and _window == []
+
+
+def test_game_not_in_front_propagates_without_closing_windows(_ocr, _window, monkeypatch):
+    from farmbot.game import GameNotInFront
+
+    game = _Building({"troop": [("archer", 1)]})
+    _ocr.append(game)
+    taps_at_abort = []
+
+    def abort(*a, **k):
+        taps_at_abort.append(len(game.taps))
+        raise GameNotInFront("launcher")
+
+    monkeypatch.setattr(B, "_fill_row", abort)
+    with pytest.raises(GameNotInFront):
+        B.build_army(game, [{"id": DRAGON, "count": 3}])
+    assert _window == [] and len(game.taps) == taps_at_abort[0]
 
 
 def test_nothing_buildable_leaves_my_army_alone(_ocr, _window):

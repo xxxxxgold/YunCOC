@@ -33,17 +33,24 @@ class ClanMixin:
             return
         # One visit to the clan chat: the membership check, donations and the
         # request all run in it, and it's closed once at the end.
+        chat_used = False
         if (cfg.clan.donate or cfg.clan.request_troops) and self._in_clan is None:
+            chat_used = True
             self._extra(self._clan_check)
         clan_ok = self._in_clan is not False
         self.checkpoint()
         # The request first: it's on a timer, and donating can take a while.
         # Each is an extra of its own, so donations failing don't pause it.
         if cfg.clan.request_troops and clan_ok:
+            if not (cfg.clan.empty_castle and not self._castle_awaited()):
+                if self._next_request is None or self.game.clock() >= self._next_request - clan.WAIT_OUT:
+                    chat_used = True
             self._extra(self._request_troops)
         if cfg.clan.donate and clan_ok:
+            if self._donate_due():
+                chat_used = True
             self._extra(self._donate)
-        if cfg.clan.donate or cfg.clan.request_troops:
+        if chat_used or getattr(self.game, "_clan_chat_screen", None) is not None:
             self._extra(self._close_chat)
 
     def _clan_check(self) -> None:

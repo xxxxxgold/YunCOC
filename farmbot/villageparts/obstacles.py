@@ -273,10 +273,10 @@ def _lowest(kind: str, game: Game | None = None) -> float:
     base = OBSTACLE_MAP_CONFIDENCE.get(kind, OBSTACLE_CONFIDENCE)
     if game is not None:
         key = f"obstacles/map/{kind}"
-        if game.has(key) and not any("haze" in name.rsplit("/", 1)[-1] for name, _ in game.vision.library.get(key)):
+        lib = getattr(getattr(game, "vision", None), "library", None)
+        if lib is not None and game.has(key) and not any("haze" in name.rsplit("/", 1)[-1] for name, _ in lib.get(key)):
             return base
-    haze = GEM_BOX_HAZE_CONFIDENCE if kind == "gem_box" else OBSTACLE_HAZE_CONFIDENCE
-    return min(base, haze)
+    return min(base, OBSTACLE_HAZE_CONFIDENCE)
 
 
 def _passes(kind: str, match: Match) -> bool:
