@@ -608,3 +608,65 @@ def test_ldplayer_settings_that_didnt_take_are_written_again_then_warned_about(t
     with caplog.at_level("WARNING"):
         ldplayer.set_up(install, inst, {"--resolution": "860,672,240"}, run=console, sleep=lambda s: None)
     assert "kept its old resolution" in caplog.text
+
+
+def test_ldplayer_quit_instance_waits_for_shutdown(tmp_path, monkeypatch):
+    from farmbot import ldplayer
+
+    install = ldplayer.Install(tmp_path, 9)
+    monkeypatch.setattr(ldplayer, "find_installs", lambda: [install])
+    states = ["1", "1", "1", "0"]  # initial lookup + 2 still-running polls + stopped
+    sleeps = []
+
+    def console(cmd):
+        if cmd[1] == "list2":
+            running = states.pop(0) if states else "0"
+            return f"0,LDPlayer,0,0,{running},100,200,860,672,240\n"
+        return ""
+
+    ldplayer.quit_instance(DeviceConfig(mode="ldplayer"), run=console, sleep=sleeps.append)
+    assert len(sleeps) == 3 and states == []
+
+
+def test_launch_emulator_false_restarts_running_bluestacks_after_settings_change(tmp_path):
+    conf = tmp_path / "bluestacks.conf"
+    conf.write_text('bst.enable_adb_access="1"\nbst.instance.Pie64.fb_width="1280"\n', encoding="utf-8")
+    inst = bluestacks.Instance("Pie64", "Main", 5555)
+    install = bluestacks.Install(tmp_path, tmp_path, True, [inst])
+    is_up = [True]
+    started = []
+
+    def fake_apply(*a):
+        is_up[0] = False
+
+    def fake_start(*a):
+        started.append(1)
+        is_up[0] = True
+
+    dev = bluestacks.open_device(
+        DeviceConfig(launch_emulator=False),
+        sleep=lambda s: None,
+        find=lambda: install,
+        running=lambda: is_up[0],
+        start=fake_start,
+        make=FakeAdb,
+        apply=fake_apply,
+    )
+    assert isinstance(dev, FakeAdb) and started == [1]
+
+
+def test_ldplayer_clear_port_distinguishes_two_custom_zero_version_installs(tmp_path):
+    from farmbot import ldplayer
+
+    a = ldplayer.Install(tmp_path / "CustomA", 0)
+    b = ldplayer.Install(tmp_path / "CustomB", 0)
+    inst = ldplayer.Instance(0, "LDPlayer", False, -1, -1, 860, 672, 240)
+    closed = []
+
+    def run(cmd):
+        closed.append(cmd)
+        return ""
+
+    assert ldplayer.clear_port(a, inst, [a, b], run=run, sleep=lambda s: None,
+                               owner_of=lambda port: None if closed else b.path / "dnplayer.exe") is True
+    assert any(cmd[0] == str(b.console) and ("quit" in cmd or "quitall" in cmd) for cmd in closed)

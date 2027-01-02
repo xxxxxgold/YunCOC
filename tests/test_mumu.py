@@ -293,3 +293,22 @@ def test_a_setting_that_didnt_take_is_written_again_then_warned_about(caplog):
         mumu.set_up(_install(), mumu.instances(_install(), never)[0], {"resolution_dpi.custom": "240"},
                     run=never, sleep=lambda s: None)
     assert "kept resolution_dpi.custom=10.000000 instead of resolution_dpi.custom=240" in caplog.text
+
+
+def test_mumu_set_up_warning_reuses_read_settings_and_parse_info_handles_null_index(caplog):
+    reads = []
+    sleeps = []
+
+    def stubborn(cmd):
+        args = cmd[1:]
+        if args[:1] == ["setting"] and "-a" in args:
+            reads.append(args)
+            return json.dumps(dict(SETTINGS_DONE, **{"resolution_dpi.custom": "10", "max_frame_rate": "30"}))
+        return "{}"
+
+    inst = mumu.Instance(0, "Main", False, False, None, "stopped", None)
+    with caplog.at_level("WARNING"):
+        mumu.set_up(_install(), inst, {"resolution_dpi.custom": "240", "max_frame_rate": "60"},
+                    run=stubborn, sleep=sleeps.append)
+    assert len(reads) == 2 and sleeps == [2]  # 2 read-backs only, no per-key reads and no trailing sleep
+    assert mumu.parse_info('{"index": null, "name": "Bad"}') == []

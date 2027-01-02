@@ -14,10 +14,12 @@ a port or installing platform-tools:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -141,10 +143,68 @@ def find_install(registry: Callable[[str], tuple[Path, Path] | None] = _registry
         conf = data_dir / "bluestacks.conf"
         if not conf.is_file() or not (install_dir / PLAYER_EXE).is_file():  # (removed, its data folder left behind)
             continue
-        adb_enabled, instances = parse_conf(conf.read_text(encoding="utf-8", errors="replace"))
+        try:
+            text = conf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        adb_enabled, instances = parse_conf(text)
         log.debug("BlueStacks at %s, data %s, instances %s", install_dir, data_dir, [i.name for i in instances])
         return Install(install_dir, data_dir, adb_enabled, instances)
     return None
+
+
+def _player_pids() -> set[int] | None:
+    """Fast Win32 snapshot of live ``HD-Player.exe`` PIDs (~20 ms vs ~1.3s PowerShell), or None on error."""
+    if sys.platform != "win32":
+        return set()
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Entry(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", wintypes.WCHAR * 260),
+            ]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Entry)]
+        k32.Process32FirstW.restype = wintypes.BOOL
+        k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Entry)]
+        k32.Process32NextW.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        if not snap or snap == wintypes.HANDLE(-1).value:
+            return None
+        try:
+            entry = _Entry()
+            entry.dwSize = ctypes.sizeof(entry)
+            target = PLAYER_EXE.lower()
+            out: set[int] = set()
+            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                if entry.szExeFile.lower() == target:
+                    out.add(int(entry.th32ProcessID))
+                ok = k32.Process32NextW(snap, ctypes.byref(entry))
+            return out
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
+        return None
+
+
+_DEFAULT_SUBPROCESS_RUN = subprocess.run
 
 
 def players(listing: str | None = None, *, strict: bool = False) -> list[tuple[int, str]]:
@@ -152,6 +212,10 @@ def players(listing: str | None = None, *, strict: bool = False) -> list[tuple[i
     if listing is None:
         if sys.platform != "win32":
             return []
+        if subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+            pids = _player_pids()
+            if pids is not None and not pids:
+                return []
         command = (f"Get-CimInstance Win32_Process -Filter \"Name='{PLAYER_EXE}'\" -ErrorAction Stop | "
                    "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
         try:
@@ -177,17 +241,24 @@ def players(listing: str | None = None, *, strict: bool = False) -> list[tuple[i
     return found
 
 
+_DEFAULT_PLAYERS = players
+
+
 def _shows(shown: str, instance: str, main: str) -> bool:
     return (shown or main).lower() == (instance or main).lower()
 
 
 def no_unowned_players() -> bool:
     """A restarted controller has no handles for players that survived it."""
+    owned = {p.pid for p in _owned_players.copy().values() if p.poll() is None}
+    if players is _DEFAULT_PLAYERS and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        pids = _player_pids()
+        if pids is not None:
+            return all(pid in owned for pid in pids)
     try:
         live = players(strict=True)
     except DeviceError:
         return False
-    owned = {p.pid for p in _owned_players.copy().values() if p.poll() is None}
     return all(pid in owned for pid, _ in live)
 
 
@@ -196,11 +267,15 @@ def _player_closed(instance: str) -> bool:
     owned = _owned_players.copy()
     if name in owned and owned[name].poll() is None:
         return False
+    other_owned = {process.pid for key, process in owned.items() if key != name and process.poll() is None}
+    if players is _DEFAULT_PLAYERS and subprocess.run is _DEFAULT_SUBPROCESS_RUN:
+        pids = _player_pids()
+        if pids is not None and pids <= other_owned:
+            return True
     try:
         live = players(strict=True)
     except DeviceError:
         return False
-    other_owned = {process.pid for key, process in owned.items() if key != name and process.poll() is None}
     # An unidentified, unowned player may still be this instance or its replacement.
     return all(shown.lower() != name and (shown or pid in other_owned) for pid, shown in live)
 
@@ -244,6 +319,8 @@ def _windows_tool(cmd: list[str]) -> str:
                               creationflags=NO_WINDOW).stdout or ""
     except subprocess.TimeoutExpired as exc:
         raise DeviceError(f"Windows' {cmd[0]} didn't answer within {TOOL_TIMEOUT}s") from exc
+    except OSError as exc:
+        raise DeviceError(f"Windows' {cmd[0]} couldn't run: {exc}") from exc
 
 
 def stop_player(sleep: Callable[[float], None] = time.sleep, running: Callable[[], bool] | None = None,
@@ -299,9 +376,13 @@ def _read_conf(install: Install) -> bytes:
 
 
 def _save_conf(install: Install, data: bytes) -> None:
+    conf = install.data_dir / "bluestacks.conf"
+    temp = conf.with_name(f".{conf.name}.tmp{os.getpid()}-{threading.get_ident()}")
     try:
-        (install.data_dir / "bluestacks.conf").write_bytes(data)
+        temp.write_bytes(data)
+        os.replace(temp, conf)
     except OSError as exc:  # (held by BlueStacks' own programs, or not this Windows user's to write)
+        temp.unlink(missing_ok=True)
         raise DeviceError(f"BlueStacks' settings couldn't be changed: {exc}") from exc
 
 
@@ -363,12 +444,32 @@ def read_global(install: Install) -> dict[str, str]:
             if (m := _LINE.match(line)) and not m.group(1).startswith("bst.instance.")}
 
 
+def _read_conf_pair(install: Install, instance: Instance) -> tuple[dict[str, str], dict[str, str]]:
+    """Read instance settings and global ``bst.`` settings from ``bluestacks.conf`` in one pass."""
+    try:
+        text = (install.data_dir / "bluestacks.conf").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}, {}
+    prefix = f"bst.instance.{instance.name}."
+    own: dict[str, str] = {}
+    shared: dict[str, str] = {}
+    for line in text.splitlines():
+        m = _LINE.match(line)
+        if not m:
+            continue
+        k, v = m.group(1), m.group(2)
+        if k.startswith(prefix):
+            own[k[len(prefix):]] = v
+        elif not k.startswith("bst.instance."):
+            shared[k] = v
+    return own, shared
+
+
 def settings_to_change(install: Install, instance: Instance, cfg: DeviceConfig) -> dict[str, int]:
-    current = read_instance(install, instance)
+    current, shared = _read_conf_pair(install, instance)
     if not current:
         return {}
     changes = {k: v for k, v in wanted_settings(cfg).items() if current.get(k) != str(v)}
-    shared = read_global(install)
     changes.update({k: v for k, v in WANTED_GLOBAL.items() if shared.get(k) != str(v)})
     return changes
 
@@ -411,7 +512,7 @@ def apply_settings(install: Install, instance: Instance, values: dict[str, int],
 
 def _not_kept(install: Install, instance: Instance, wanted: dict[str, int]) -> dict[str, int]:
     """The ``wanted`` settings bluestacks.conf doesn't have (now)."""
-    own, shared = read_instance(install, instance), read_global(install)
+    own, shared = _read_conf_pair(install, instance)
     return {k: v for k, v in wanted.items() if (shared if k.startswith("bst.") else own).get(k) != str(v)}
 
 
@@ -514,27 +615,48 @@ def open_device(cfg: DeviceConfig, sleep: Callable[[float], None] = time.sleep,
             log.info("BlueStacks' port %s is another emulator's: giving %s port %d", instance.adb_port,
                      instance.display_name, port)
             changes.update({"adb_port": port, "status.adb_port": port})
+    stopped_by_us = False
     if changes:
+        was_running = bool(running())
         apply(install, instance, changes)
+        stopped_by_us = stopped_by_us or was_running
 
     if not install.adb_enabled:
         if not cfg.enable_adb:
             if not running():
+                if not cfg.launch_emulator and not stopped_by_us:
+                    raise DeviceError("BlueStacks is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
                 start(install, instance)
             return open_window(install, instance, cfg, sleep, clock)
+        was_running = bool(running())
         enable(install)
+        stopped_by_us = stopped_by_us or was_running or True
 
     if not running():
-        if not cfg.launch_emulator and install.adb_enabled:
+        if not cfg.launch_emulator and not stopped_by_us:
             raise DeviceError("BlueStacks is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
         start(install, instance)
 
     deadline = clock() + cfg.launch_timeout
     last_error: Exception | None = None
+    conf_path = install.data_dir / "bluestacks.conf"
+    last_mtime: int | None = None
+    cached_install = install
     while True:
         # BlueStacks writes the port once the instance has booted, and can
-        # change it between runs, so re-read it on every attempt.
-        current = find() or install
+        # change it between runs, so re-read it when bluestacks.conf updates.
+        if find is find_install:
+            try:
+                mtime = conf_path.stat().st_mtime_ns
+                if mtime != last_mtime:
+                    adb_on, insts = parse_conf(conf_path.read_text(encoding="utf-8", errors="replace"))
+                    cached_install = Install(install.install_dir, install.data_dir, adb_on, insts)
+                    last_mtime = mtime
+            except OSError:
+                pass
+            current = cached_install
+        else:
+            current = find() or install
         inst = current.instance(instance.name) or instance
         if inst.serial:
             try:
@@ -606,7 +728,7 @@ def close_emulator(cfg: DeviceConfig, sleep: Callable[[float], None] = time.slee
     if cfg.mode == "ldplayer":
         from farmbot import ldplayer
 
-        ldplayer.quit_instance(cfg)
+        ldplayer.quit_instance(cfg, sleep=sleep)
     elif cfg.mode == "mumu":
         from farmbot import mumu
 

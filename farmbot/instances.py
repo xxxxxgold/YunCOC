@@ -101,9 +101,13 @@ def _write_json(path: Path, value) -> None:
     """``value`` written to ``path`` beside it first, then put in its place: a
     file cut off mid-write would read as unreadable (every farm picked again)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.tmp{os.getpid()}")
-    temp.write_text(json.dumps(value), encoding="utf-8")
-    os.replace(temp, path)
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+    try:
+        temp.write_text(json.dumps(value), encoding="utf-8")
+        os.replace(temp, path)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def picked(root: Path | None = None) -> list[int]:
@@ -762,8 +766,8 @@ def remove(n: int, root: Path | None = None) -> None:
     while target.exists():
         i += 1
         target = path.with_name(f"removed-{n}-{i}")
-    pick(n, False, root)
     path.rename(target)
+    pick(n, False, root)
     log.info("Removed farm %d (its files are in %s)", n, target)
 
 
@@ -786,7 +790,7 @@ def _copying(cmd: list[str]) -> str:
     try:
         result = subprocess.run(cmd, capture_output=True, timeout=1200, check=False,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env=_clean_env())
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise DeviceError(f"couldn't copy the instance: {exc}") from exc
     return result.stdout.decode("utf-8", errors="replace")
 
@@ -836,8 +840,11 @@ def _room_for(folder: Path, drive: Path) -> None:
 
     if not folder.is_dir():
         return
-    size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
-    free = shutil.disk_usage(drive).free
+    try:
+        size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())
+        free = shutil.disk_usage(drive).free
+    except OSError:
+        return
     if free < size + SPARE_ROOM:
         raise DeviceError(f"not enough disk space to copy the instance: it needs {(size + SPARE_ROOM) / 2**30:.1f} GB "
                           f"and {drive.anchor or drive} has {free / 2**30:.1f} GB free")
@@ -916,8 +923,10 @@ def _copy_ldplayer(cfg: DeviceConfig, run, close: bool, sleep, avoid: set[int] |
         run([str(install.console), "quit", "--index", str(source.index)])
         _wait_closed(lambda: any(i.running for i in ldplayer.instances(install, run) if i.index == source.index),
                      sleep)
-    before = _spares(install, before, avoid, run)
+    spares_added = False
     try:
+        before = _spares(install, before, avoid, run)
+        spares_added = True
         titles = {i.title for i in before}
         k = 1
         while f"LDPlayer-{k}" in titles:
@@ -932,8 +941,14 @@ def _copy_ldplayer(cfg: DeviceConfig, run, close: bool, sleep, avoid: set[int] |
             raise DeviceError(f"{install.name} made the copy as instance {made[0].index + 1}, whose port another "
                               "LDPlayer's instance uses")
         return str(made[0].index)
-    finally:  # (a failed copy leaves no spare behind either)
-        _remove_spares(install, before, run)
+    finally:  # (a failed copy or spare creation leaves no spare behind either)
+        if spares_added:
+            _remove_spares(install, before, run)
+        else:
+            try:
+                _remove_spares(install, ldplayer.instances(install, run), run)
+            except DeviceError:
+                pass
 
 
 def _copy_mumu(cfg: DeviceConfig, run, close: bool, sleep, copying) -> str:

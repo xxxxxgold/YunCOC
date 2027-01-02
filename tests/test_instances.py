@@ -390,3 +390,16 @@ def test_the_picked_farms_are_never_left_half_written(root, monkeypatch):
     with pytest.raises(OSError):
         instances.pick(1, False, root)
     assert (root / instances.FOLDER / instances.PICKED).read_text(encoding="utf-8") == before
+    assert not list((root / instances.FOLDER).glob(".picked.json.tmp*"))
+
+
+def test_remove_leaves_picked_intact_if_rename_fails(root, monkeypatch):
+    from pathlib import Path
+
+    n = instances.add(DeviceConfig(mode="manual", serial="127.0.0.1:5559"), root)
+    instances.pick(n, True, root)
+    assert n in instances.picked(root)
+    monkeypatch.setattr(Path, "rename", lambda self, target: (_ for _ in ()).throw(PermissionError("locked")))
+    with pytest.raises(PermissionError):
+        instances.remove(n, root)
+    assert n in instances.picked(root)

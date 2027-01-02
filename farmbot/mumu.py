@@ -199,8 +199,11 @@ def find_install(extra: list[Path] | None = None) -> Install | None:
     """MuMu Player, if installed."""
     dirs = list(extra or []) + _registry_dirs()
     for root in DEFAULT_ROOTS:
-        if root.is_dir():
-            dirs += [d for d in root.iterdir() if d.is_dir() and "mumu" in d.name.lower()]
+        try:
+            if root.is_dir():
+                dirs += [d for d in root.iterdir() if d.is_dir() and "mumu" in d.name.lower()]
+        except OSError:
+            continue
     for d in dirs:
         for folder in (d, d.parent):  # the icon can be in the tools folder itself
             tools = _tools(folder)
@@ -221,7 +224,7 @@ def parse_info(text: str) -> list[Instance]:
             found.append(Instance(int(e["index"]), str(e.get("name", "")), bool(e.get("is_android_started")),
                                   bool(e.get("is_process_started")), int(port) if port else None,
                                   str(e.get("player_state", "")), int(pid) if pid else None))
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
             continue
     return sorted(found, key=lambda i: i.index)
 
@@ -290,19 +293,22 @@ def set_up(install: Install, inst: Instance, changes: dict[str, str], run: Runne
         current = next((i for i in instances(install, run) if i.index == inst.index), replace(inst, started=False))
         _wait_stopped(install, current, run, sleep)
     left = changes
-    for _ in range(2):
+    have: dict[str, str] = {}
+    for attempt in range(2):
         args = [manager, "setting", "-v", index]
         for key, value in left.items():
             args += ["-k", key, "-val", value]
         run(args)
-        left = {k: v for k, v in setup_needed(read_settings(install, inst.index, run)).items() if k in changes}
+        have = read_settings(install, inst.index, run)
+        left = {k: v for k, v in setup_needed(have).items() if k in changes}
         if not left:
             return
         log.info("%s didn't take %s; writing them again", install.name, ", ".join(f"{k}={v}" for k, v in left.items()))
-        sleep(2)
+        if attempt == 0:
+            sleep(2)
     log.warning("%s kept %s instead of %s: the game may be drawn at a size COCFARM's pictures don't match. "
                 "Set them in its settings (Display) by hand", install.name,
-                ", ".join(f"{k}={read_settings(install, inst.index, run).get(k)}" for k in left),
+                ", ".join(f"{k}={have.get(k)}" for k in left),
                 ", ".join(f"{k}={v}" for k, v in left.items()))
 
 
@@ -321,7 +327,9 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         raise DeviceError(f"{install.name} has no instance {cfg.mumu_index + 1} "
                           f"(have: {', '.join(str(i.index + 1) for i in found) or 'none'}).")
     changes = setup_needed(read_settings(install, inst.index, run))
+    stopped_by_us = False
     if changes:
+        stopped_by_us = bool(inst.started)
         log.warning("Setting up %s: %s (restarts it)", install.name,
                     ", ".join(f"{k}={v}" for k, v in changes.items()))
         set_up(install, inst, changes, run, sleep)
@@ -330,7 +338,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         # Still closing (a restart): it can't be launched until it's down.
         inst = _wait_stopped(install, inst, run, sleep)
     if not inst.started:
-        if not cfg.launch_emulator:
+        if not cfg.launch_emulator and not stopped_by_us:
             raise DeviceError(f"{install.name} is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
         log.info("Starting %s (instance %d)", install.name, inst.index + 1)
         run([str(install.manager), "control", "-v", str(inst.index), "launch"])
@@ -413,7 +421,7 @@ def _wait_stopped(install: Install, inst: Instance, run: Runner = _run,
         try:
             subprocess.run(["taskkill", "/PID", str(inst.pid), "/T", "/F"], capture_output=True, check=False,
                            timeout=KILL_TIMEOUT, creationflags=NO_WINDOW)
-        except subprocess.TimeoutExpired as exc:
+        except (OSError, subprocess.TimeoutExpired) as exc:
             raise DeviceError(f"{install.name} didn't close, and Windows couldn't end it within {KILL_TIMEOUT}s"
                               ) from exc
         sleep(3)

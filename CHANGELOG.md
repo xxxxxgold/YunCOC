@@ -17,6 +17,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **三大模拟器启停、进程轮询与多开管理加固**：
+  - `bluestacks.py` 为 `players()`、`no_unowned_players()` 与 `_player_closed()` 引入 Win32 `CreateToolhelp32Snapshot` 进程快照快路径（实测 `19ms` vs PowerShell `1361ms`，提速约 `70×` 且免频繁拉起 PowerShell）；`_save_conf()` 改为线程隔离临时文件原子替换，`settings_to_change`/`_not_kept` 合并单次读盘，`open_device()` 轮询按 `mtime` 增量重读配置，并补齐 `find_install()` / `_windows_tool()` 的 `OSError` 捕获。
+  - `ldplayer.py`、`mumu.py` 与 `bluestacks.py` 统一修复 `launch_emulator=False` 时因自动改配置/清端口先关机再误报「未运行」无法重启的问题；`ldplayer.quit_instance()` 改为真正等待 `_quit()` 停机（消除重启与多开配额交接抢跑）；`ldplayer.py` 为 64 位句柄窗口枚举与关闭补齐私有 `WinDLL("user32")` 完整 `argtypes`/`restype` 并修复 `clear_port()` 自定义目录同为 0 版本误判；`mumu.set_up()` 复用最后一次配置读取消除警告格式化期间多达 13 次重复拉起 `MuMuManager.exe` 及末尾多余等待，并补齐 `parse_info()` `TypeError` 与 `_wait_stopped()` `OSError` 保护。
+  - `instances.py` 为 `_write_json()` 补齐线程隔离临时文件与失败清理，修复 `remove()` 先改 `picked.json` 再重命名导致的失败脏状态与 `_copy_ldplayer()` 中途失败遗留空备份实例的问题，并放宽 `_copying()` / `_room_for()` 的 `OSError` 捕获。
 - **TOML 配置安全、多线程原子写入与学习器/Web/脱敏加固**：
   - `configparts/tomltext.py` 与 `config.py` 修复字符串含换行符或控制字符写入 `farmbot.toml` 导致配置损坏无法重载的严重缺陷（全面按 TOML 1.0 基本字符串转义），在 `validate()` 中归一化清理 Webhook/Token/Ollama URL 首尾空白，并为 `save_config()` 临时文件增加线程 ID 隔离防多线程竞争覆盖。
   - `tuner.py` 修复 `undo_last()` 锁外检查 TOCTOU 竞态、缺失 `done` 键 `KeyError`、`put_back()` 非原子覆写、`_lost()` `open=None` 崩溃与移除/改名旋钮导致学习器永久失效的问题，为 `status()`/`wins()` 补齐读取锁与临时文件异常清理。

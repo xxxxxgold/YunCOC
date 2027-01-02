@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,12 +136,18 @@ def find_installs(extra: list[Path] | None = None) -> list[Install]:
     """Every LDPlayer found, newest version first."""
     dirs = list(extra or []) + _registry_dirs()
     for root in DEFAULT_ROOTS:
-        if root.is_dir():
-            dirs += [d for d in root.iterdir() if d.is_dir()]
+        try:
+            if root.is_dir():
+                dirs += [d for d in root.iterdir() if d.is_dir()]
+        except OSError:
+            continue
     installs: dict[str, Install] = {}
     for d in dirs:
-        if (d / CONSOLE_EXE).is_file():
-            installs.setdefault(str(d.resolve()).lower(), Install(d, _version(d)))
+        try:
+            if (d / CONSOLE_EXE).is_file():
+                installs.setdefault(str(d.resolve()).lower(), Install(d, _version(d)))
+        except OSError:
+            continue
     return sorted(installs.values(), key=lambda i: -i.version)
 
 
@@ -278,7 +285,7 @@ def _write(install: Install, inst: Instance, changes: dict[str, object], run: Ru
             data = json.loads(path.read_text(encoding="utf-8"))
             data.update(keys)
             # (Whole or not at all: LDPlayer doesn't start an instance whose settings are cut short.)
-            temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+            temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
             try:
                 temp.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
                 os.replace(temp, path)
@@ -316,6 +323,22 @@ AD_WATCH = 300  # seconds after connecting that LDPlayer's ad windows are looked
 AD_WATCH_EVERY = 3  # seconds between looks
 
 
+def _user32():
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+    user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+    user32.EnumWindows.restype = wintypes.BOOL
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+    return user32
+
+
 def _ad_windows() -> list[tuple[int, Path | None]]:
     """Every window of class ``AD_WINDOW_CLASS``, with its program's path."""
     if sys.platform != "win32":
@@ -323,7 +346,7 @@ def _ad_windows() -> list[tuple[int, Path | None]]:
     import ctypes
     from ctypes import wintypes
 
-    user32 = ctypes.windll.user32
+    user32 = _user32()
     found: list[tuple[int, Path | None]] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -341,9 +364,7 @@ def _ad_windows() -> list[tuple[int, Path | None]]:
 
 
 def _close_window(hwnd: int) -> None:
-    import ctypes
-
-    ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: as its own close button
+    _user32().PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE: as its own close button
 
 
 def close_ad_windows(installs: list[Install], windows: Callable[[], list[tuple[int, Path | None]]] | None = None,
@@ -453,7 +474,8 @@ def clear_port(install: Install, inst: Instance, installs: list[Install], run: R
         if not others and _running(install, inst.index, run):
             return False  # this LDPlayer's own
         other = others[0] if others else other  # none listed as running: the folder's own LDPlayer
-    if kind == "ldplayer" and (other is None or other.path == install.path or other.version == install.version):
+    if kind == "ldplayer" and (other is None or other.path == install.path
+                               or (install.version != 0 and other.version == install.version)):
         return False  # this LDPlayer's own
     if kind in ("ldplayer", "bluestacks", "mumu"):
         from farmbot import instances as farms
@@ -631,6 +653,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         raise DeviceError(f"{install.name} has no instance {cfg.ldplayer_index + 1} "
                           f"(have: {', '.join(str(i.index + 1) for i in found) or 'none'}).")
     other = sharing_farm(install, inst, installs)
+    stopped_by_us = False
     if other is not None:
         from farmbot import instances as farms
 
@@ -644,9 +667,11 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
             log.info("Restarting %s to get its connection", install.name)
             _quit(install, inst, run, sleep)
             inst.running = False
+            stopped_by_us = True
     settings = read_settings(install, inst.index)
     changes = setup_needed(inst, settings, cfg)
     if changes:
+        stopped_by_us = stopped_by_us or bool(inst.running)
         log.warning("Setting up %s: %s (restarts it)", install.name, describe_changes(inst, settings, changes))
         set_up(install, inst, changes, run, sleep, cfg)
         inst.running = False
@@ -662,8 +687,9 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         log.info("Restarting %s to get its connection", install.name)
         _quit(install, inst, run, sleep)
         inst.running = False
+        stopped_by_us = True
     if not inst.running:
-        if not cfg.launch_emulator:
+        if not cfg.launch_emulator and not stopped_by_us:
             raise DeviceError(f"{install.name} is not running. Start it, or turn on 'Open the emulator automatically' in Settings → Emulator.")
         log.info("Starting %s (instance %d)", install.name, inst.index + 1)
         run([str(install.console), "launch", "--index", str(inst.index)])
@@ -710,11 +736,15 @@ def _gone(install: Install, index: int, run: Runner) -> bool:
     return current is not None and current.pid <= 0 and current.vm_pid <= 0
 
 
-def quit_instance(cfg: DeviceConfig, run: Runner = _run) -> None:
-    """Close the configured LDPlayer instance (it is started again by
-    ``open_device``)."""
+def quit_instance(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], None] = time.sleep) -> None:
+    """Close the configured LDPlayer instance and wait until it stops (it is
+    started again by ``open_device``)."""
     install = pick_install(cfg, find_installs())
     if install is None:
         raise DeviceError("LDPlayer was not found")
     log.warning("Closing %s (instance %d) to start it again", install.name, cfg.ldplayer_index + 1)
-    run([str(install.console), "quit", "--index", str(cfg.ldplayer_index)])
+    inst = next((i for i in instances(install, run) if i.index == cfg.ldplayer_index), None)
+    if inst is not None:
+        _quit(install, inst, run, sleep)
+    else:
+        run([str(install.console), "quit", "--index", str(cfg.ldplayer_index)])
