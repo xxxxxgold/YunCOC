@@ -41,7 +41,8 @@ from farmbot.villageparts.popups import (_await_reload, _confirm_is_free, AD_CLO
                                          close_rate_dialog, deselect, DIALOG_AREA, disconnected, DISCONNECTS,
                                          leave_battle, lit_swords, OTHER_DEVICE_LIKE, other_device_reload, OTHER_DEVICE_WORDS,
                                          POPUP_BUTTONS, SKIP_AREA, TAP_AREA)
-from farmbot.villageparts.rewards import (_frame_light, _reward_gone, recommended_card, REWARD_CARDS, reward_cards,
+from farmbot.villageparts.rewards import (_frame_light, _reward_gone, find_pick_reward, recommended_card,
+                                          REWARD_BANNER_AREA, reward_banner_region, REWARD_CARDS, reward_cards,
                                           reward_choice, REWARD_FRAME_LIGHT, REWARD_FRAME_RUN, REWARD_FRAME_SHARE,
                                           reward_frames, REWARD_FRAMES_SEARCH, REWARD_FRAMES_TOP, REWARD_RIGHTMOST,
                                           REWARD_THUMB, REWARD_THUMB_SHARE)
@@ -224,7 +225,7 @@ def _settled_cards(game: Game, banner: Rect) -> tuple[list[tuple[int, int]], Rec
             break
         game.wait(REWARD_SETTLE_GAP)
         game.refresh()
-        again = game.find(T.PICK_REWARD)
+        again = find_pick_reward(game)
         if again is None:
             return [], None
         more = reward_cards(game.screen, again.x, again.y)
@@ -243,7 +244,7 @@ def pick_reward(game: Game) -> bool:
     closed = getattr(game, "reward_closed_at", None)
     if closed is not None and game.clock() - closed < REWARD_AFTERGLOW:
         return False  # (the last one's banner flickering back as it closes: no new popup, 12 Dec, live)
-    banner = game.find(T.PICK_REWARD)
+    banner = find_pick_reward(game)
     if banner is None:
         return False
     cards, banner = _settled_cards(game, banner)

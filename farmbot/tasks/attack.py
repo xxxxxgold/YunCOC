@@ -2439,8 +2439,7 @@ def attack(game: Game, cfg: Config, target: Loot | None = None, room: dict[str, 
 REWARD_BAR_WAIT = 3.0  # s a picked troop's card is waited for, the battle held (it mostly takes 1-2 s)
 REWARD_BAR_LATE = 5.0  # s more it is looked for while the battle goes on (seen: 5 s in all, at 74%, 12 Dec)
 REWARD_USED_LOOK = 3.0  # s after a reward card's use to see it used up
-# The "Pick a Reward!" banner sits centred in the upper half above the 360+ px cards (~6x faster than full screen).
-REWARD_BANNER_AREA = (0.15, 0.0, 0.70, 0.52)
+from farmbot.villageparts.rewards import REWARD_BANNER_AREA, find_pick_reward
 
 
 def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
@@ -2453,11 +2452,7 @@ def _reward_watch(game: Game, cfg: Config) -> Callable[[], None]:
         saved = game.screen, game.raw, game._has
         try:
             game.refresh()
-            size = getattr(game, "size", None)
-            region = (Rect(int(size[0] * REWARD_BANNER_AREA[0]), int(size[1] * REWARD_BANNER_AREA[1]),
-                           int(size[0] * REWARD_BANNER_AREA[2]), int(size[1] * REWARD_BANNER_AREA[3]))
-                      if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0 else None)
-            if game.has(T.PICK_REWARD) and game.find(T.PICK_REWARD, region=region) is not None:
+            if game.has(T.PICK_REWARD) and find_pick_reward(game) is not None:
                 took_reward(game, cfg, saved[1])
             else:
                 _keep_look(game)

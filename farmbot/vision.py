@@ -351,11 +351,16 @@ def _masked_prep(template: np.ndarray, mask: np.ndarray) -> _MaskedTemplate | ob
     return entry
 
 
+MASKED_WORTH = 15_000  # px of area where FFT beats OpenCV's scalar masked loop (2.4-3.2x faster on event regions)
+MASKED_TPL_MIN = 100  # template px below which scalar masked matching is already negligible
+
+
 def _masked_scores(area: np.ndarray, template: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
     """Exact ``TM_CCOEFF_NORMED`` for a binary-masked BGR template via FFT ``TM_CCORR``
     (~3x faster than OpenCV's scalar masked loop, identical on hits). Returns ``None``
-    for small regions, grayscale images or non-binary masks so OpenCV handles them."""
-    if (area.shape[0] * area.shape[1] < FULL_WORTH or area.ndim != 3 or template.ndim != 3
+    for tiny regions/templates, grayscale images or non-binary masks so OpenCV handles them."""
+    if (area.shape[0] * area.shape[1] < MASKED_WORTH or template.shape[0] * template.shape[1] < MASKED_TPL_MIN
+            or area.ndim != 3 or template.ndim != 3
             or area.shape[2] != 3 or template.shape[2] != 3 or mask.ndim != 2
             or mask.shape != template.shape[:2] or mask.dtype != np.uint8):
         return None
@@ -640,20 +645,32 @@ def _sizes_near(sizes: list[float]) -> list[float]:
 
 
 def passing_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], region: Rect | None,
-                   threshold: float) -> tuple[float, float]:
+                   threshold: float, skip: tuple[np.ndarray, ...] = ()) -> tuple[float, float]:
     """``best_scale`` for a caller that only wants a size passing
     ``threshold``: each size gets ``match_template``'s quick look instead of
     a full match. ``(1.0, 0.0)`` when none passes."""
-    def score(scale: float) -> float:
-        return max((m.score for m in match_template(screen, _resized(template, scale), threshold, region)), default=0.0)
+    unique: list[tuple[float, np.ndarray]] = []
+    seen: list[np.ndarray] = list(skip)
+    for s in _sizes_near(sizes):
+        resized = _resized(template, s)
+        if any(resized.shape == prev.shape and np.array_equal(resized, prev) for prev in seen):
+            continue
+        seen.append(resized)
+        unique.append((s, resized))
+    if not unique:
+        return (1.0, 0.0)
 
-    candidates = _sizes_near(sizes)
+    def score(pair: tuple[float, np.ndarray]) -> float:
+        return max((m.score for m in match_template(screen, pair[1], threshold, region)), default=0.0)
+
     area = _crop(screen, region)[0]
     if min(area.shape[:2]) >= COARSE_MIN:
         _half(area)  # (once, for all of them)
-    scores = list(_scale_pool().map(score, candidates))
-    i = max(range(len(candidates)), key=lambda k: (scores[k], -k))
-    return (candidates[i], scores[i]) if scores[i] else (1.0, 0.0)
+    if area.shape[0] * area.shape[1] >= FULL_WORTH and any(min(t.shape[:2]) < COARSE_MIN for _, t in unique):
+        _full_level(area)  # (once, before worker threads hit _full_scores concurrently)
+    scores = list(_scale_pool().map(score, unique)) if len(unique) > 1 else [score(unique[0])]
+    i = max(range(len(unique)), key=lambda k: (scores[k], -k))
+    return (unique[i][0], scores[i]) if scores[i] else (1.0, 0.0)
 
 
 def best_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], region: Rect | None = None) -> tuple[float, float]:
@@ -690,7 +707,7 @@ def _scale_pool() -> ThreadPoolExecutor:
 # storage) is looked for picture by picture; over much of a screen that is a third
 # of a second, so they are looked for side by side. Threads of their own: Game's
 # (game.find_pool) wait for these, and these for _scale_pool's, never the other way.
-SIDE_BY_SIDE = 4  # pictures at least
+SIDE_BY_SIDE = 2  # pictures at least (2-3 pic button folders like return_home/end_battle/continue run ~2x faster)
 SIDE_BY_SIDE_AREA = 200_000  # px looked at, at least: a small region is done sooner than handed out
 _picture_executor: ThreadPoolExecutor | None = None
 
@@ -822,7 +839,7 @@ class Vision:
             place = Rect(left, top, min(m.x + half_w, x1) - left, min(m.y + half_h, y1) - top)
             found = best_scale(screen, image, sizes, place)
             best = max(best, found, key=lambda f: f[1])
-        return best if best[1] >= threshold else passing_scale(screen, image, sizes, region, threshold)
+        return best if best[1] >= threshold else passing_scale(screen, image, sizes, region, threshold, skip=(image,))
 
     def likeness(self, screen: np.ndarray, image: np.ndarray) -> float:
         """Best score of ``image`` at its own size or the window's."""
