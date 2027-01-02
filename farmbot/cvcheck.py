@@ -13,17 +13,18 @@ from __future__ import annotations
 NAMES = (
     "BFMatcher", "BORDER_CONSTANT", "BORDER_REPLICATE", "CC_STAT_AREA", "CC_STAT_HEIGHT", "CC_STAT_LEFT",
     "CC_STAT_TOP", "CC_STAT_WIDTH", "CHAIN_APPROX_NONE", "CHAIN_APPROX_SIMPLE", "COLOR_BGR2BGRA", "COLOR_BGR2GRAY",
-    "COLOR_BGR2HSV", "COLOR_GRAY2BGR", "COLOR_GRAY2BGRA", "COLOR_RGBA2BGR", "CV_32F", "FONT_HERSHEY_SIMPLEX", "GaussianBlur", "IMREAD_COLOR",
+    "COLOR_BGR2HSV", "COLOR_BGR2RGB", "COLOR_BGRA2RGB", "COLOR_GRAY2BGR", "COLOR_GRAY2BGRA", "COLOR_GRAY2RGB",
+    "COLOR_RGBA2BGR", "CV_32F", "CV_32S", "FONT_HERSHEY_SIMPLEX", "GaussianBlur", "IMREAD_COLOR",
     "IMREAD_GRAYSCALE", "IMREAD_UNCHANGED", "IMWRITE_WEBP_QUALITY", "INTER_AREA", "INTER_CUBIC", "INTER_LINEAR",
     "INTER_NEAREST", "MARKER_CROSS", "MARKER_TILTED_CROSS", "MORPH_CLOSE", "MORPH_ELLIPSE", "MORPH_OPEN",
-    "MORPH_RECT", "NORM_HAMMING", "NORM_MINMAX", "ORB_create", "RANSAC", "RETR_CCOMP", "RETR_EXTERNAL", "Sobel",
-    "TM_CCOEFF_NORMED", "TM_CCORR", "absdiff", "blur", "boundingRect", "circle", "connectedComponentsWithStats",
-    "contourArea", "convertScaleAbs", "convexHull", "copyMakeBorder", "countNonZero", "createCLAHE",
-    "createHanningWindow", "cvtColor", "dilate", "drawMarker", "erode", "error", "estimateAffinePartial2D",
-    "fillConvexPoly", "fillPoly", "filter2D", "findContours", "findNonZero", "getStructuringElement", "imdecode",
-    "imencode", "imwrite", "inRange", "line", "matchTemplate", "max", "medianBlur", "merge", "minMaxLoc",
-    "moments", "morphologyEx", "normalize", "phaseCorrelate", "pointPolygonTest", "putText", "rectangle", "resize",
-    "setNumThreads", "split", "subtract",
+    "MORPH_RECT", "NORM_HAMMING", "NORM_MINMAX", "ORB_create", "RANSAC", "REDUCE_SUM", "RETR_CCOMP", "RETR_EXTERNAL",
+    "Sobel", "TM_CCOEFF_NORMED", "TM_CCORR", "absdiff", "bitwise_or", "blur", "boundingRect", "boxFilter", "circle",
+    "connectedComponentsWithStats", "contourArea", "convertScaleAbs", "convexHull", "copyMakeBorder", "countNonZero",
+    "createCLAHE", "createHanningWindow", "cvtColor", "dilate", "drawMarker", "erode", "error",
+    "estimateAffinePartial2D", "fillConvexPoly", "fillPoly", "filter2D", "findContours", "findNonZero",
+    "getStructuringElement", "imdecode", "imencode", "imwrite", "inRange", "line", "matchTemplate", "max",
+    "medianBlur", "merge", "minMaxLoc", "moments", "morphologyEx", "normalize", "phaseCorrelate",
+    "pointPolygonTest", "putText", "rectangle", "reduce", "resize", "setNumThreads", "split", "subtract",
 )
 FORMATS = (".png", ".jpg", ".webp")  # read and written: screenshots, pictures, error shots
 

@@ -69,6 +69,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **OpenCV 裁剪构建清单补齐与全仓 4,100+ 用例回归修复**：
+  - `cvcheck.py` 补全新增的 8 个 OpenCV 符号（`COLOR_BGR2RGB`、`COLOR_BGRA2RGB`、`COLOR_GRAY2RGB`、`CV_32S`、`REDUCE_SUM`、`bitwise_or`、`boxFilter`、`reduce`，均归属现有 `core`/`imgproc` 裁剪模块），确保发布自检 `cvcheck.missing()` 与 `test_opencv_build.py` 全部通过。
+  - `tasks/donate.py` 在 `_give()` 仅对未替换的真实 `read_cards` 与 `ndarray` 帧走 `_refresh_availability()` 快路径并增加非数组守卫；`tasks/attack.py` 为 `_detect_zone()` 增加 `_REAL_ZONE_DETECT` 守卫兼容 2 参桩函数；`tasks/builder.py` 新增 `_battle_area()` 兼容无 `.region()` 轻量对象。
+  - `logshare.py` 的 `report()` 将 `crash.log` 7 天过滤窗口锚定至日志最新记录时间与当前时间的较小值（`_latest_log_time()`），既在实时汇报时继续过滤陈旧历史崩溃，又在分析历史归档日志时正确保留对应日期的硬崩溃栈；同步对齐 `test_diag.py` 与 `test_i18n.py` 至 YunCOC 命名与中英双语严格发布门禁策略。
 - **Web 监控鉴权、部落竞赛/都城/助手中止保护、AI 指挥官状态、安装卸载脚本与真机停止返航全面加固**：
   - `web.py` 改用 RFC 6265 宽松解析全部 `Cookie` 请求头（修复同域 `127.0.0.1`/`localhost` 下其他本地服务写入含 `@`/空格/未闭合引号 Cookie 时触发 `SimpleCookie` 锁死监控面板 401 循环的问题），允许 `port == 80` 时无端口 `Host` 头，保护前端 `.people` 滚回空指针与 `/logo.png` 空图异常；`webdata.py` 保留纯符号/表情账号名避免在切换列表丢失。
   - `wordbuttons.py` 将 `game.refresh()` 移出 `tap_safe_word()` 的 `try/except` 防止吞掉 `Stopped`/`GameNotInFront`/`DeviceError`；`commander.py` 在 `command()` 与 `begin()` 中放行全部中止/设备断连异常，将 `army.heroes` 纳入 `farm_plan` 缓存键避免英雄升级后误用旧滑步方案，并在 `finish()` 中修复空字典 `star_plan == {}` 丢弃写入及重置 `game.commanding = False`；`bot.py` 在停止后跳过夜世界返航（修复真机停止瞬间触发 `Couldn't sail home: `）。

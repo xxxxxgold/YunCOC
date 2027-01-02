@@ -149,6 +149,12 @@ def test_hard_crashes_are_put_in_and_scrubbed(tmp_path):
     assert "jdoe" not in text and r"C:\Users\<user>\cocfarm" in text
     crash.write_text("--- COCFARM 1.5.4 started 2026-11-12 09:00:00\n", "utf-8")
     assert "Hard crashes" not in logshare.report([], files=[log], words=PC)[0]
+    crash.write_text("--- COCFARM 1.5.4 started 2026-10-01 09:00:00\n"
+                     "Windows fatal exception: stale crash\n"
+                     "--- COCFARM 1.5.4 started 2026-11-12 10:00:00\n"
+                     "Windows fatal exception: fresh crash\n", "utf-8")
+    anchored, _, _ = logshare.report([], files=[log], words=PC)
+    assert "fresh crash" in anchored and "stale crash" not in anchored
 
 
 def test_the_emulator_section_says_what_the_device_said(monkeypatch):

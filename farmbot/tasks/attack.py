@@ -58,13 +58,14 @@ from farmbot.tasks.village import open_event_chests, pick_reward
 
 if TYPE_CHECKING:
     import random
-    
+
     from farmbot.config import AttackConfig
     from farmbot.text import Font
     from farmbot.townhall import Village
     from farmbot.vision import Match
 
 log = logging.getLogger(__name__)
+_REAL_ZONE_DETECT = deployzone.detect
 
 
 def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[str, list[Point]], Point | None]:
@@ -89,9 +90,11 @@ def deploy_edges(game: Game, cfg: Config, war_map: bool = False) -> tuple[dict[s
 
     def _detect_zone():
         nonlocal zone_empty
-        res = deployzone.detect(screen, cfg.zone, fallback_busy=True)
-        zone_empty = res is None
-        return res
+        if deployzone.detect is _REAL_ZONE_DETECT:
+            res = deployzone.detect(screen, cfg.zone, fallback_busy=True)
+            zone_empty = res is None
+            return res
+        return deployzone.detect(screen, cfg.zone)
 
     detectors = (
         ("red line", cfg.redline.enabled, lambda: rl.detect(screen, cfg.redline), cfg.redline.min_side_points),

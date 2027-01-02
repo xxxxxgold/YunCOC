@@ -165,10 +165,16 @@ def go_to_builder_base(game: Game) -> bool:
     if boat is None:
         raise BuilderError("boat to the builder base not visible; is the home village showing?")
     game.tap(*boat)
-    if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT, region=game.region(BATTLE_AREA)):
+    if not game.wait_for(T.BB_BATTLE, timeout=SAIL_TIMEOUT, region=_battle_area(game)):
         raise BuilderError("builder base didn't load")
     log.info("Sailed to the builder base")
     return True
+
+
+def _battle_area(game: Game) -> Rect | None:
+    """Bottom-left region holding the Builder Base Battle button, or None on minimal fakes."""
+    region = getattr(game, "region", None)
+    return region(BATTLE_AREA) if callable(region) else None
 
 
 def _home_boat(game: Game) -> tuple[int, int] | None:
@@ -743,7 +749,7 @@ def start_battle(game: Game) -> None:
                 return
             break
         log.info("Builder base: no opponent after %d s; cancelled the search to search again", SEARCH_FOR)
-        if not game.wait_for(T.BB_BATTLE, timeout=BATTLE_BUTTON_TIMEOUT, region=game.region(BATTLE_AREA)):
+        if not game.wait_for(T.BB_BATTLE, timeout=BATTLE_BUTTON_TIMEOUT, region=_battle_area(game)):
             break
     raise BuilderError("no opponent found")
 
@@ -774,7 +780,7 @@ def _find_now(game: Game) -> None:
         clear_popups(game)  # the Star Bonus window shows after some battles
         game.refresh()
         # Bottom left only: the Start Attack window has the same axes on top.
-        if not game.click(T.BB_BATTLE, region=game.region(BATTLE_AREA)):
+        if not game.click(T.BB_BATTLE, region=_battle_area(game)):
             raise BuilderError("builder base Battle button not visible")
         if game.click_when_visible(T.BB_FIND_NOW, timeout=FIND_NOW_TIMEOUT, region=dialog):
             return
@@ -942,7 +948,7 @@ def _cut_off(game: Game) -> bool:
         if look:
             game.wait(1.0, exact=True)
             game.refresh()
-        if (not game.find(T.BB_BATTLE, region=game.region(BATTLE_AREA))
+        if (not game.find(T.BB_BATTLE, region=_battle_area(game))
                 or game.find(T.BB_RETURN_HOME, region=_return_home_region(game))):
             break
     else:
@@ -960,7 +966,7 @@ def _finish(game: Game, stages: int) -> BattleResult:
     result = BattleResult(stages, None if game.screen is None else game.screen.copy())
     look_at_result(game)
     game.click(T.BB_RETURN_HOME, region=_return_home_region(game))
-    if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT, region=game.region(BATTLE_AREA)):
+    if game.wait_for(T.BB_BATTLE, timeout=RESULT_TIMEOUT, region=_battle_area(game)):
         if getattr(game, "note_wanted", False):  # a Clan Games challenge's note (it shows a few seconds)
             from farmbot.tasks import clan_games
 

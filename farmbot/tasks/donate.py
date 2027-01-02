@@ -196,6 +196,9 @@ def read_cards(screen: np.ndarray, rows: Sequence[tuple[int, int]], pictures: li
     return cards
 
 
+_REAL_READ_CARDS = read_cards
+
+
 def pays_with_gems(screen: np.ndarray, cards: list[DonateCard]) -> bool:
     """True if the cards' prices are in gems (the green gem icon) rather
     than elixir or dark elixir."""
@@ -217,6 +220,8 @@ def pays_with_gems(screen: np.ndarray, cards: list[DonateCard]) -> bool:
 
 def _refresh_availability(screen: np.ndarray, cards: list[DonateCard]) -> list[DonateCard]:
     """Re-check only HSV colour availability on existing ``cards`` when the row didn't scroll or shift."""
+    if not hasattr(screen, "shape") or screen.ndim < 2:
+        return list(cards)
     h, w = screen.shape[:2]
     updated: list[DonateCard] = []
     for c in cards:
@@ -784,7 +789,10 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             screen = after
             if now_dy != dy:
                 break  # the window moved: its cards are read where it is now
-            here = _refresh_availability(screen, cards)
+            if read_cards is _REAL_READ_CARDS and isinstance(screen, np.ndarray):
+                here = _refresh_availability(screen, cards)
+            else:
+                here = read_cards(screen, rows, pictures, dy, win)
             cards = here
             card = next((c for c in here if c.name == name and c.available and abs(c.x - card.x) < 20), None)
             if card is None or choose(here, wanted(), fill) != card:

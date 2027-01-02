@@ -414,7 +414,23 @@ def problems_section(lines: Iterable[str]) -> list[str]:
             "**Commonest warnings:**", *listed("WARNING", WARNINGS_SHOWN)]
 
 
-def crash_section(path: Path | None = None, most: int = 60) -> list[str]:
+def _latest_log_time(lines: Iterable[str]) -> float | None:
+    """Epoch timestamp of the newest timestamped log record in ``lines``, or None."""
+    import time
+
+    latest: float | None = None
+    for line in lines:
+        if m := _RECORD.match(line):
+            try:
+                ts = time.mktime(time.strptime(f"{m.group(1)}-{m.group(2)} {m.group(3)}:59", "%Y-%m-%d %H:%M:%S"))
+            except (OverflowError, ValueError):
+                continue
+            if latest is None or ts > latest:
+                latest = ts
+    return latest
+
+
+def crash_section(path: Path | None = None, most: int = 60, *, since: float | None = None) -> list[str]:
     """The newest hard crashes' traces (Python or Qt failing outright), from
     crash.log next to the log: its last ``most`` lines. Nothing if none."""
     from farmbot import diag
@@ -424,9 +440,11 @@ def crash_section(path: Path | None = None, most: int = 60) -> list[str]:
         if log is None:
             return []
         path = log.parent / diag.CRASH_FILE
-    import time
+    if since is None:
+        import time
 
-    lines = diag.crashes(path, since=time.time() - 7 * 86400)
+        since = time.time() - 7 * 86400
+    lines = diag.crashes(path, since=since)
     if not lines:
         return []
     return ["### Hard crashes (crash.log)", "```text", *lines[-most:], "```"]
@@ -456,11 +474,15 @@ def report(names: Iterable[str] = (), files: list[Path] | None = None, lines: li
     names, titles = [*names, *said_names], [*titles, *said_titles]
     sections = list(sections)
     if summary:
+        import time
+
         oldest_first = [line for chunk in reversed(chunks) for line in chunk]
         sections += ["", *problems_section(oldest_first)]
         from farmbot import diag
 
-        crashed = crash_section(files[0].parent / diag.CRASH_FILE) if files else []
+        latest = _latest_log_time(oldest_first)
+        anchor = min(time.time(), latest) if latest is not None else time.time()
+        crashed = crash_section(files[0].parent / diag.CRASH_FILE, since=anchor - 7 * 86400) if files else []
         sections += ["", *crashed] if crashed else []
     scrubber = make_scrubber(names, words, titles)
     above = [scrubber(line) for line in sections]

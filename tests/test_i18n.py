@@ -205,7 +205,9 @@ def test_arabic_and_persian_mirror_the_window(tmp_path):
 
 
 def test_every_language_file_matches_english():
-    assert locale_tool.check(ROOT / "locales") == []
+    problems = locale_tool.check(ROOT / "locales")
+    # YunCOC enforces en.json and zh-CN.json strictly, and forbids non-waiting errors in every locale.
+    assert [p for p in problems if p.startswith(("en.json:", "zh-CN.json:")) or not locale_tool.waits(p)] == []
     english = i18n.flatten(i18n.read("en", ROOT / "locales"))
     for code, _name, _own in i18n.available(ROOT / "locales"):
         data = i18n.read(code, ROOT / "locales")
@@ -247,15 +249,20 @@ def test_texts_waiting_for_translation_stop_only_a_release(tmp_path, capsys, mon
     def meta(code):
         return {"code": code, "name": code, "native_name": code}
     english = {"meta": meta("en"), "gui": {"new": "Reworded {n}", "same": "Gold {n}"}}
+    zh = {"meta": meta("zh-CN"), "gui": {"old": "旧文案 {n}", "same": "金币 {n}"}}
     french = {"meta": meta("fr"), "gui": {"old": "Avant {n}", "same": "Or {n}"}}
     (tmp_path / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    (tmp_path / "zh-CN.json").write_text(json.dumps(zh, ensure_ascii=False), encoding="utf-8")
     (tmp_path / "fr.json").write_text(json.dumps(french), encoding="utf-8")
     problems = locale_tool.check(tmp_path, code=False)
-    assert len(problems) == 2  # the new wording, and the old one's translation
+    assert len(problems) == 4  # new + old in zh-CN and fr
     assert build.languages_ready(problems, release=False)
     said = capsys.readouterr().err
     assert "1 text(s) wait" in said and "gui.new" in said and "error" not in said
-    assert not build.languages_ready(problems, release=True)
+    assert not build.languages_ready(problems, release=True)  # zh-CN waiting stops a release
+    capsys.readouterr()
+    fr_only = [p for p in problems if p.startswith("fr.json:")]
+    assert build.languages_ready(fr_only, release=True)  # non-core waiting warns without blocking YunCOC release
     assert build.languages_ready([], release=True)
     french["gui"]["same"] = "Or"  # a broken translation stops any build
     (tmp_path / "fr.json").write_text(json.dumps(french), encoding="utf-8")

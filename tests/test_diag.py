@@ -137,7 +137,7 @@ def test_the_window_shows_a_failure_without_its_traceback():
 
 
 def test_startup_says_versions():
-    assert diag.startup().startswith("COCFARM ") and "Python " in diag.startup()
+    assert diag.startup().startswith("YunCOC ") and "Python " in diag.startup()
 
 
 def test_the_log_carries_on_when_another_window_holds_it_at_midnight(tmp_path, monkeypatch):
