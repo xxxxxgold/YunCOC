@@ -713,3 +713,20 @@ def test_refind_card_scrolls_back_and_finds_the_heroes_again(monkeypatch):
     assert attack.refind_card(game, Config(), later, scroll=False) is None  # not on show, not scrolled
     assert attack.refind_card(game, Config(), later) is spell_card and pages["at"] == 0
     assert later.heroes == [hero]
+
+
+def test_cast_due_updates_sibling_later_spells_sharing_a_moved_card(monkeypatch):
+    orig = _card(300, "spell")
+    moved = _card(520, "spell")
+    s1 = attack.LaterSpell(orig, roles.HEAL, 1.0, (400, 300), 1, name="healing_spell", one=True, page=1)
+    s2 = attack.LaterSpell(orig, roles.HEAL, 10.0, (450, 320), 1, name="healing_spell", one=True, page=1)
+    s3 = attack.LaterSpell(orig, roles.HEAL, 20.0, (500, 340), 1, name="healing_spell", one=True, page=1)
+    cast = []
+    monkeypatch.setattr(attack, "refind_card", lambda game, cfg, spell, scroll=True: moved)
+    monkeypatch.setattr(attack, "cast_one", lambda game, card, spot, cfg: cast.append((card.left, spot)))
+    game = SimpleNamespace(clock=lambda: 2.0, screen=None, later_spells=[s1, s2, s3], bar_page=2)
+    attack.cast_due(game, Config())
+    assert cast == [(520, (400, 300))]
+    assert game.later_spells == [s2, s3]
+    assert s2.card is moved and s2.page == 2
+    assert s3.card is moved and s3.page == 2

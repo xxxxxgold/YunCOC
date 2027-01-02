@@ -130,6 +130,27 @@ def test_ranked_confirm_attack_is_answered_on_its_own_attack(monkeypatch):
     assert len(device.taps) == 1
 
 
+def test_ranked_confirm_attack_works_on_widescreen_16_9():
+    import numpy as np
+
+    orig = fixture("ranked_confirm.png")
+    h, w = orig.shape[:2]
+    wide_w = round(h * 16 / 9)
+    pad = (wide_w - w) // 2
+    wide_confirm = np.zeros((h, wide_w, 3), np.uint8)
+    wide_confirm[:, pad:pad + w] = orig
+    state = {"at": "confirm"}
+    shots = {"confirm": wide_confirm, "battle": fixture("scout.webp")}
+
+    def tap(x, y):
+        state["at"] = "battle" if 606 + pad < x < 826 + pad and 532 < y < 628 else "confirm"
+
+    device, clock = FakeDevice(lambda d: shots[state["at"]], tap), FakeClock()
+    game = Game(device, Vision(TemplateLibrary(TEMPLATES), default_threshold=0.85), sleep=clock.sleep, clock=clock)
+    assert ranked._to_battle(game)
+    assert len(device.taps) == 1
+
+
 @pytest.mark.parametrize("left", [True, False])
 def test_the_ranked_army_is_made_once_and_only_with_an_attack_to_make(make_game, monkeypatch, left):
     # Discord suggestion: ranked battles with an army of their own.

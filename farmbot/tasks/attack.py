@@ -539,8 +539,9 @@ def cast_due(game: Game, cfg: Config) -> None:
                     later.remove(spell)
                     log.info("%s Spell: its card wasn't found on the bar any more", spell.role.capitalize())
                     continue
+                old_card = spell.card
                 for other in later:  # (the card's other spells, one at a time: where it is now)
-                    if other.card is spell.card or other is spell:
+                    if other.card is old_card or other is spell:
                         other.card, other.page = card, getattr(game, "bar_page", other.page)
             later.remove(spell)
             if spell.role in roles.FROZEN:
@@ -1186,6 +1187,7 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
     loot_read_at = None  # when the loot was last read (league: not on every look)
     star = StarStay(damage_font(game)) if acfg.stay_for_star and not (for_stars or league or dark) else None
     reconnected = False
+    back_home = False
     while True:
         # Nothing is tapped while the battle plays out, so the check made before
         # taps is made here: a game that crashed or closed shows no loot, and
@@ -1201,8 +1203,9 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         if lost_connection(game) and game.clock() - started < acfg.battle_timeout and reconnect(game, look=False):
             reconnected, last_change = True, game.clock()  # (no loot came in meanwhile: not a stalled battle)
             continue
-        if reconnected and game.find(T.BATTLE) and game.find(T.BUILD):
-            break  # (it reloaded into the village: the result wait knows it)
+        if reconnected and game.find(T.BATTLE) and (not game.has(T.BUILD) or game.find(T.BUILD)):
+            back_home = True
+            break  # (it reloaded into the village: already home)
         cast_due(game, cfg)
         ability_again(game, cfg)
         if not leave and speed_up(game, cfg):
@@ -1296,8 +1299,11 @@ def finish_battle(game: Game, cfg: Config, target: Loot | None = None,
         taken = None  # (its dark elixir never read: no telling)
     elif taken is not None:
         log.info("Took %d%% of the base's loot", taken * 100)
-    game.wait(1.0)
-    found = game.find(T.RETURN_HOME) or _wait_for_result(game, RESULT_TIMEOUT)
+    if back_home:
+        found = HOME
+    else:
+        game.wait(1.0)
+        found = (game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME)) or _wait_for_result(game, RESULT_TIMEOUT)
     if found == HOME:
         # (the game went home by itself, the result screen never shown: a reconnect reloads it in the village)
         log.warning("Back in the village without a result screen (the game reloaded, a reconnect?); "
@@ -1452,9 +1458,9 @@ def _wait_for_result(game: Game, timeout: float) -> bool | str:
         game.refresh()
         if getattr(game, "screen", None) is not None:
             frames[:] = [*frames[-(RESULT_WAIT_FRAMES - 1):], game.screen]
-        if game.find(T.RETURN_HOME):  # (its pictures include "Claim Reward")
+        if game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME):  # (its pictures include "Claim Reward")
             return True
-        if game.find(T.BATTLE) and game.find(T.BUILD):  # (the home village's Battle and Build buttons)
+        if game.find(T.BATTLE) and (not game.has(T.BUILD) or game.find(T.BUILD)):  # (the home village's Battle and Build buttons)
             return HOME
         if pick_reward(game) and game.clock() < deadline:
             continue  # (True while its taps miss too: a popup that stays mustn't outlast the wait)
@@ -2536,7 +2542,7 @@ def place_reward_troops(game: Game, cfg: Config) -> int:
     game.reward_picked = False
     waiting, game.reward_cards = getattr(game, "reward_cards", []), []
     points = getattr(game, "reward_points", None)
-    if not waiting or points is None or game.find(T.RETURN_HOME):  # (the battle over: nothing to use)
+    if not waiting or points is None or (game.has(T.RETURN_HOME) and game.find(T.RETURN_HOME)):  # (the battle over: nothing to use)
         return 0
     shift, game.bar_shift = game.bar_shift, ()  # (the bar as it is: taps where the cards really are)
     used = 0

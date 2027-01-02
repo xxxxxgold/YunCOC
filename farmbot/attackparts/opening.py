@@ -77,14 +77,22 @@ def into_battle(game: Game, timeout: float, who: str) -> bool:
             if used:
                 deadline = game.clock() + USED_WAIT
             continue
-        if game.find(T.WAR_CONFIRM_TITLE):
+        title = game.find(T.WAR_CONFIRM_TITLE) if game.has(T.WAR_CONFIRM_TITLE) else None
+        if title is not None:
             # Only its own green Attack!: a tap beside the question closes it.
-            if game.click(T.WAR_CONFIRM_ATTACK, region=game.region(CONFIRM)):
+            # Center horizontally around the matched title so 16:9+ displays don't clip the button.
+            size = getattr(game, "size", None)
+            if isinstance(size, tuple) and len(size) == 2 and size[0] > 0:
+                confirm_box = Rect(max(0, title.x - CONFIRM.w // 2), CONFIRM.y, CONFIRM.w, CONFIRM.h)
+            else:
+                confirm_box = game.region(CONFIRM)
+            if game.has(T.WAR_CONFIRM_ATTACK) and game.click(T.WAR_CONFIRM_ATTACK, region=confirm_box):
                 log.debug("%s: confirmed the attack", who)
                 if not used:
                     used, deadline = True, game.clock() + USED_WAIT
             continue
-        if game.click(T.WAR_ARMY_ATTACK) or (game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK)):
+        if ((game.has(T.WAR_ARMY_ATTACK) and game.click(T.WAR_ARMY_ATTACK))
+                or (game.has(T.ARMY_ATTACK) and game.click(T.ARMY_ATTACK))):
             log.debug("%s: the army's Attack!", who)
             continue
         if game.has(T.LAYOUT_OBSTRUCTED) and game.find(T.LAYOUT_OBSTRUCTED):
