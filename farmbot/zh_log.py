@@ -316,9 +316,13 @@ _BASE_REGEX: tuple[tuple[str, object], ...] = (
     (r"^Ending battle: (.+)$", _end_reason),
     (r"^Base (\d+): gold ([\d,?]+), elixir ([\d,?]+), dark ([\d,?]+)(.*)$",
      lambda m: f"搜鱼 #{m.group(1)}：金币 {m.group(2)}，圣水 {m.group(3)}，黑油 {m.group(4)}"
-               + m.group(5).replace(" → attack", " → 开打").replace(" (star bonus)", "（胜利之星）")
+               + re.sub(r" \((\d+)x shown\)", r"（\1倍显示）", m.group(5))
+                 .replace(" → attack", " → 开打").replace(" (star bonus)", "（胜利之星）")
                  .replace(" (league bonus)", "（联赛奖励）").replace(" (Clan Games)", "（部落竞赛）")
                  .replace(" (dark run)", "（速刷黑油）")),
+    (r"^Result: (\d+) stars?, (.+?) damage$", r"战果：\1 星，摧毁率 \2"),
+    (r"^(MuMu Player|LDPlayer|BlueStacks) starting: (.+)$",
+     lambda m: f"{zh_terms.zh_emulator(m.group(1))}启动中：{m.group(2)}"),
     (r"^The emulator's Android is in Chinese \(([^)]+)\)\. COCFARM needs Clash of Clans in English:.*$",
      r"模拟器系统为中文（\1）；请确保《部落冲突》游戏内语言已设为 English（设置 → 语言）"),
     (r"^Playing on game ([^,]+), Android ([^,]+), display ([^,]+), density (\d+)$",

@@ -186,6 +186,8 @@ TEMPLATES: list[tuple[str, str]] = [
     ("Grand Warden: set to %s, %s", "大守护者已切换至{1:mode}（{2}）"),
     ("Grand Warden: the walk/fly picker didn't show him %s: left as he is", "大守护者空/地切换面板未显示{1:mode}选项，保持当前模式"),
     ("Heal: %d one at a time along the push, %.0f s apart", "疗伤法术：沿推进路线依次释放 {1} 发，每发间隔 {2} 秒"),
+    ("Poison: %d one at a time, %.0f s apart", "毒药法术：依次释放 {1} 发，每发间隔 {2} 秒"),
+    ("%s: %d one at a time, %.0f s apart", "{1:spell}法术：依次释放 {2} 发，每发间隔 {3} 秒"),
     ("Hero/siege/Clan Castle card at x=%d was not placed after %d tries%s", "位置 x={1} 的英雄/攻城/援兵卡尝试 {2} 次仍未成功投放{3}"),
     ("Hero/siege/Clan Castle card at x=%d was not placed after %d tries", "位置 x={1} 的英雄/攻城/援兵卡尝试 {2} 次仍未成功投放"),
     ("Heroes and siege go on the %s side, with the troops", "英雄与攻城机器随大部队从{1:side}侧进场"),
