@@ -681,7 +681,6 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
         if pick_reward(game):
             continue
         health = armybar.hero_health(screen, done.hero)
-        bar = armybar.hero_bar(screen, done.hero) if screen is not None and health is not None else None
         now = game.clock()
         if seen and _down(screen, done.hero, cfg, done.fired):
             # Her card greys out once she's down (its bar still shows, red): the army goes in.
@@ -713,16 +712,23 @@ def _watch(game: Game, cfg: Config, done: Walk, left: dict[int, int | None], nam
             pass
         else:
             seen = True
-            # Unseen a while, she may be further off: the reach grows as she walks, from when she was
-            # last seen or else went down (18 Nov: first hurt 270 px in, past a fixed reach, she
-            # was never found and every spell went on where she went down).
-            since = now - (done.seen_at if done.found else done.began)
-            reach = min(FIELD_REACH, FIELD_STEP + FIELD_WALK * max(0.0, since))
-            card_hue = bar[1] if bar else None
-            sighting = sight(screen, done.before, done.seen, health, reach, card_hue, max(0.0, since))
-            sighting = _confirmed(done, sighting, now, _scale(screen))
-            spot = sighting.spot if sighting else None
-            hid = sighting is not None and hidden(sighting, health, card_hue, done.strongest)
+            # On a Queen walk without Invisibility Spells or Spirit Fox, full-screen BGR->HSV tracking is unused.
+            needs_sight = bool(done.invisibility) or bool(level) or acfg.hero_walk != "queen"
+            sighting = None
+            spot = None
+            hid = False
+            if needs_sight:
+                bar = armybar.hero_bar(screen, done.hero) if screen is not None else None
+                # Unseen a while, she may be further off: the reach grows as she walks, from when she was
+                # last seen or else went down (18 Nov: first hurt 270 px in, past a fixed reach, she
+                # was never found and every spell went on where she went down).
+                since = now - (done.seen_at if done.found else done.began)
+                reach = min(FIELD_REACH, FIELD_STEP + FIELD_WALK * max(0.0, since))
+                card_hue = bar[1] if bar else None
+                sighting = sight(screen, done.before, done.seen, health, reach, card_hue, max(0.0, since))
+                sighting = _confirmed(done, sighting, now, _scale(screen))
+                spot = sighting.spot if sighting else None
+                hid = sighting is not None and hidden(sighting, health, card_hue, done.strongest)
             if spot is not None:
                 # (Over a second or so, not look to look: looks a tenth of a second apart see her
                 # walk a few px.)
