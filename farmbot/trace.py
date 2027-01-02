@@ -106,6 +106,15 @@ def _frame_diff(a: np.ndarray | None, b: np.ndarray) -> float:
     return float(cv2.absdiff(a, b).mean())
 
 
+def _json_default(obj: Any) -> Any:
+    """Serialize numpy scalars/arrays and Paths safely so trace dumps never abort."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    return str(obj)
+
+
 def _encode_image(image: np.ndarray, fmt: str, quality: int) -> bytes | None:
     ext = ".png" if fmt == "png" else ".webp"
     params = [cv2.IMWRITE_WEBP_QUALITY, int(quality)] if ext == ".webp" else []
@@ -402,14 +411,15 @@ class TraceRecorder:
     def _allocate_dir(self, suffix: str) -> Path:
         self.root.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        base = self.root / f"{stamp}_{suffix}"
-        candidate = base
+        candidate = self.root / f"{stamp}_{suffix}"
         idx = 2
-        while candidate.exists():
-            candidate = self.root / f"{stamp}_{suffix}_{idx}"
-            idx += 1
-        candidate.mkdir(parents=True, exist_ok=True)
-        return candidate
+        while True:
+            try:
+                candidate.mkdir(parents=True, exist_ok=False)
+                return candidate
+            except FileExistsError:
+                candidate = self.root / f"{stamp}_{suffix}_{idx}"
+                idx += 1
 
     def _rel_t(self) -> float:
         return round(max(0.0, float(self.clock()) - self._started_mono), 3)
@@ -871,7 +881,7 @@ class TraceRecorder:
     def _handle_event(self, event: dict[str, Any]) -> None:
         if self.mode == "full":
             if self._jsonl_file is not None:
-                line = json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n"
+                line = json.dumps(event, ensure_ascii=False, separators=(",", ":"), default=_json_default) + "\n"
                 raw_bytes = line.encode("utf-8")
                 self._jsonl_file.write(line)
                 self._bytes_written += len(raw_bytes)
@@ -941,36 +951,43 @@ class TraceRecorder:
 
         # Blackbox mode: materialize the buffered WebP frames + events into a new bundle.
         target = self._allocate_dir(f"farm{self.farm}_blackbox_{_slug(reason)}")
-        frames_dir = target / "frames"
-        frames_dir.mkdir(parents=True, exist_ok=True)
-        saved_ids: set[str] = set()
-        for frame_id, _, data, raw_data in list(self._ring_frames):
-            (frames_dir / f"{frame_id}.{ext}").write_bytes(data)
-            saved_ids.add(frame_id)
-            if raw_data is not None:
-                (frames_dir / f"{frame_id}_raw.{ext}").write_bytes(raw_data)
-        with (target / "events.jsonl").open("w", encoding="utf-8") as f:
-            for ev in list(self._ring_events):
-                f.write(json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n")
-        self._write_meta(target, trigger=reason, detail=detail, frames_in_bundle=len(saved_ids))
-        write_summary(target)
-        self.last_dump = target
-        with self._state_lock:
-            self._stats["dumps"] += 1
-        # Unblock caller (e.g. GUI "Save snapshot") once core bundle files are on disk, before slow rendering.
-        if box is not None:
-            box[0] = target
-        if done is not None:
-            done.set()
-        if self.cfg.annotate_on_close:
-            try:
-                from farmbot import trace_report
+        resolved_target = target.resolve()
+        with _ACTIVE_DIRS_LOCK:
+            _ACTIVE_DIRS.add(resolved_target)
+        try:
+            frames_dir = target / "frames"
+            frames_dir.mkdir(parents=True, exist_ok=True)
+            saved_ids: set[str] = set()
+            for frame_id, _, data, raw_data in list(self._ring_frames):
+                (frames_dir / f"{frame_id}.{ext}").write_bytes(data)
+                saved_ids.add(frame_id)
+                if raw_data is not None:
+                    (frames_dir / f"{frame_id}_raw.{ext}").write_bytes(raw_data)
+            with (target / "events.jsonl").open("w", encoding="utf-8") as f:
+                for ev in list(self._ring_events):
+                    f.write(json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=_json_default) + "\n")
+            self._write_meta(target, trigger=reason, detail=detail, frames_in_bundle=len(saved_ids))
+            write_summary(target)
+            self.last_dump = target
+            with self._state_lock:
+                self._stats["dumps"] += 1
+            # Unblock caller (e.g. GUI "Save snapshot") once core bundle files are on disk, before slow rendering.
+            if box is not None:
+                box[0] = target
+            if done is not None:
+                done.set()
+            if self.cfg.annotate_on_close:
+                try:
+                    from farmbot import trace_report
 
-                trace_report.render_session(target)
-            except Exception:  # noqa: BLE001
-                pass
-        prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(target,))
-        return target
+                    trace_report.render_session(target)
+                except Exception:  # noqa: BLE001
+                    pass
+            prune_recordings(self.root, self.cfg.max_mb, self.cfg.keep_days, keep=(target,))
+            return target
+        finally:
+            with _ACTIVE_DIRS_LOCK:
+                _ACTIVE_DIRS.discard(resolved_target)
 
     def _handle_stop(self) -> None:
         if self.mode == "full" and self.session_dir is not None:
@@ -1022,7 +1039,8 @@ class TraceRecorder:
         meta_path = target / "meta.json"
         temp = target / f".meta.json.tmp{os.getpid()}-{threading.get_ident()}"
         try:
-            temp.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            temp.write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=_json_default) + "\n",
+                            encoding="utf-8")
             os.replace(temp, meta_path)
         except OSError:
             temp.unlink(missing_ok=True)
@@ -1246,7 +1264,13 @@ def write_summary(session_dir: Path) -> Path:
         f"- Export redacted bundle: `farmbot trace export \"{session_dir.name}\" --redact`",
     ]
     out = session_dir / "summary.md"
-    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    temp = session_dir / f".summary.md.tmp{os.getpid()}-{threading.get_ident()}"
+    try:
+        temp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(temp, out)
+    except OSError:
+        temp.unlink(missing_ok=True)
+        raise
     return out
 
 
@@ -1254,7 +1278,7 @@ def list_sessions(root: Path, limit: int = 20) -> list[dict[str, Any]]:
     """Return recent recording bundles under ``root``, newest first."""
     if not root.is_dir():
         return []
-    found: list[tuple[float, dict[str, Any]]] = []
+    found: list[tuple[float, Path, dict[str, Any]]] = []
     for entry in root.iterdir():
         if not entry.is_dir():
             continue
@@ -1262,23 +1286,24 @@ def list_sessions(root: Path, limit: int = 20) -> list[dict[str, Any]]:
         if not meta_path.is_file() and not (entry / "events.jsonl").is_file():
             continue
         try:
-            mtime = entry.stat().st_mtime
-            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+            mtime = _effective_mtime(entry)
+            loaded = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
         except (OSError, ValueError):
             continue
-        found.append((mtime, {
-            "path": entry,
-            "session_id": meta.get("session_id", entry.name),
-            "mode": meta.get("mode", "?"),
-            "trigger": meta.get("trigger", "?"),
-            "farm": meta.get("farm", 1),
-            "started_at": meta.get("started_at", ""),
-            "duration_s": meta.get("duration_s", 0.0),
-            "stats": meta.get("stats", {}),
-            "size_bytes": _dir_size(entry),
-        }))
+        meta = loaded if isinstance(loaded, dict) else {}
+        found.append((mtime, entry, meta))
     found.sort(key=lambda item: item[0], reverse=True)
-    return [item[1] for item in found[:limit]]
+    return [{
+        "path": entry,
+        "session_id": meta.get("session_id", entry.name),
+        "mode": meta.get("mode", "?"),
+        "trigger": meta.get("trigger", "?"),
+        "farm": meta.get("farm", 1),
+        "started_at": meta.get("started_at", ""),
+        "duration_s": meta.get("duration_s", 0.0),
+        "stats": meta.get("stats", {}),
+        "size_bytes": _dir_size(entry),
+    } for _, entry, meta in found[:limit]]
 
 
 def open_recorder(config: Config, farm: int = 1, device: Any = None,

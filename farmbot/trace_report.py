@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import zipfile
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -376,91 +377,110 @@ def export_bundle(
             return {k: _scrub_obj(v) for k, v in obj.items()}
         return obj
 
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for text_name in ("meta.json", "summary.md", "events.jsonl"):
-            p = session_dir / text_name
-            if not p.is_file():
-                continue
-            if text_name == "events.jsonl" and redact and parsed_events is not None:
-                out_lines = [
-                    json.dumps(_scrub_obj(obj), ensure_ascii=False) if obj is not None else _scrub_str(raw_line)
-                    for raw_line, obj in parsed_events
-                ]
-                payload = ("\n".join(out_lines) + "\n") if out_lines else ""
-                zf.writestr(f"{session_dir.name}/{text_name}", payload.encode("utf-8"))
-                continue
-            raw_text = p.read_text(encoding="utf-8", errors="replace")
-            if text_name == "meta.json" and redact:
-                try:
-                    data = _scrub_obj(json.loads(raw_text))
-                    if isinstance(data, dict):
-                        data["redacted"] = True
-                    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    temp = target.with_name(f".{target.name}.tmp{os.getpid()}-{threading.get_ident()}")
+    try:
+        with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for text_name in ("meta.json", "summary.md", "events.jsonl"):
+                p = session_dir / text_name
+                if not p.is_file():
+                    continue
+                if text_name == "events.jsonl" and redact and parsed_events is not None:
+                    out_lines = [
+                        json.dumps(_scrub_obj(obj), ensure_ascii=False) if obj is not None else _scrub_str(raw_line)
+                        for raw_line, obj in parsed_events
+                    ]
+                    payload = ("\n".join(out_lines) + "\n") if out_lines else ""
                     zf.writestr(f"{session_dir.name}/{text_name}", payload.encode("utf-8"))
                     continue
-                except ValueError:
-                    pass
-            zf.writestr(f"{session_dir.name}/{text_name}", _scrub_str(raw_text).encode("utf-8"))
+                raw_text = p.read_text(encoding="utf-8", errors="replace")
+                if text_name == "meta.json" and redact:
+                    try:
+                        data = _scrub_obj(json.loads(raw_text))
+                        if isinstance(data, dict):
+                            data["redacted"] = True
+                        payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+                        zf.writestr(f"{session_dir.name}/{text_name}", payload.encode("utf-8"))
+                        continue
+                    except ValueError:
+                        pass
+                zf.writestr(f"{session_dir.name}/{text_name}", _scrub_str(raw_text).encode("utf-8"))
 
-        areas_by_stem: dict[str, list[Any]] = {}
-        workers = min(4, os.cpu_count() or 2)
+            areas_by_stem: dict[str, list[Any]] = {}
+            workers = min(4, os.cpu_count() or 2)
 
-        def _encode(img_path: Path, safe_img: np.ndarray) -> bytes | None:
-            ext = img_path.suffix.lower() or ".webp"
-            params = [cv2.IMWRITE_WEBP_QUALITY, 82] if ext == ".webp" else []
-            ok, encoded = cv2.imencode(ext, safe_img, params)
-            return encoded.tobytes() if ok else None
+            def _encode(img_path: Path, safe_img: np.ndarray) -> bytes | None:
+                ext = img_path.suffix.lower() or ".webp"
+                params = [cv2.IMWRITE_WEBP_QUALITY, 82] if ext == ".webp" else []
+                ok, encoded = cv2.imencode(ext, safe_img, params)
+                return encoded.tobytes() if ok else None
 
-        def _process_frame(img_path: Path) -> tuple[str, str, list[Any], bytes] | None:
-            img = imagefile.read(img_path, cv2.IMREAD_COLOR)
-            if img is None:
-                return None
-            blocked = redact_mod.block(img, prepared)
-            areas = blocked.areas
-            safe_img = blocked.image if isinstance(blocked.image, np.ndarray) else redact_mod.cover(img, areas)
-            payload = _encode(img_path, safe_img)
-            if payload is None:
-                return None
-            return f"{session_dir.name}/frames/{img_path.name}", img_path.stem, areas, payload
-
-        def _process_annotated(img_path: Path) -> tuple[str, bytes] | None:
-            img = imagefile.read(img_path, cv2.IMREAD_COLOR)
-            if img is None:
-                return None
-            areas = areas_by_stem.get(img_path.stem)
-            if areas is not None:
-                safe_img = redact_mod.cover(img, areas)
-            else:
+            def _process_frame(img_path: Path) -> tuple[str, str, list[Any], bytes] | None:
+                img = imagefile.read(img_path, cv2.IMREAD_COLOR)
+                if img is None:
+                    return None
                 blocked = redact_mod.block(img, prepared)
-                safe_img = (blocked.image if isinstance(blocked.image, np.ndarray)
-                            else redact_mod.cover(img, blocked.areas))
-            payload = _encode(img_path, safe_img)
-            return (f"{session_dir.name}/annotated/{img_path.name}", payload) if payload is not None else None
+                areas = blocked.areas
+                safe_img = blocked.image if isinstance(blocked.image, np.ndarray) else redact_mod.cover(img, areas)
+                payload = _encode(img_path, safe_img)
+                if payload is None:
+                    return None
+                return f"{session_dir.name}/frames/{img_path.name}", img_path.stem, areas, payload
 
-        for sub in ("frames", "annotated"):
-            folder = session_dir / sub
-            if not folder.is_dir():
-                continue
-            files = [p for p in sorted(folder.iterdir()) if p.is_file()]
-            if not files:
-                continue
-            if not redact:
-                for img_path in files:
-                    zf.write(img_path, f"{session_dir.name}/{sub}/{img_path.name}", compress_type=zipfile.ZIP_STORED)
-                continue
-            fn = _process_frame if sub == "frames" else _process_annotated
-            if workers > 1 and len(files) > 1:
-                with ThreadPoolExecutor(max_workers=min(workers, len(files))) as pool:
-                    results = list(pool.map(fn, files))
-            else:
-                results = [fn(p) for p in files]
-            for item in results:
+            def _process_annotated(img_path: Path) -> tuple[str, bytes] | None:
+                img = imagefile.read(img_path, cv2.IMREAD_COLOR)
+                if img is None:
+                    return None
+                areas = areas_by_stem.get(img_path.stem)
+                if areas is not None:
+                    safe_img = redact_mod.cover(img, areas)
+                else:
+                    blocked = redact_mod.block(img, prepared)
+                    safe_img = (blocked.image if isinstance(blocked.image, np.ndarray)
+                                else redact_mod.cover(img, blocked.areas))
+                payload = _encode(img_path, safe_img)
+                return (f"{session_dir.name}/annotated/{img_path.name}", payload) if payload is not None else None
+
+            def _write_item(sub: str, item: Any) -> None:
                 if item is None:
-                    continue
+                    return
                 if sub == "frames":
                     arcname, stem, areas, payload = item
                     areas_by_stem[stem] = areas
                 else:
                     arcname, payload = item
                 zf.writestr(arcname, payload, compress_type=zipfile.ZIP_STORED)
+
+            for sub in ("frames", "annotated"):
+                folder = session_dir / sub
+                if not folder.is_dir():
+                    continue
+                files = [p for p in sorted(folder.iterdir()) if p.is_file()]
+                if not files:
+                    continue
+                if not redact:
+                    for img_path in files:
+                        zf.write(img_path, f"{session_dir.name}/{sub}/{img_path.name}",
+                                 compress_type=zipfile.ZIP_STORED)
+                    continue
+                fn = _process_frame if sub == "frames" else _process_annotated
+                if workers > 1 and len(files) > 1:
+                    max_workers = min(workers, len(files))
+                    max_in_flight = max_workers * 2
+                    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        pending: deque = deque()
+                        it = iter(files)
+                        for _ in range(min(max_in_flight, len(files))):
+                            pending.append(pool.submit(fn, next(it)))
+                        while pending:
+                            _write_item(sub, pending.popleft().result())
+                            nxt = next(it, None)
+                            if nxt is not None:
+                                pending.append(pool.submit(fn, nxt))
+                else:
+                    for img_path in files:
+                        _write_item(sub, fn(img_path))
+        os.replace(temp, target)
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
     return target

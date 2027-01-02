@@ -4338,6 +4338,9 @@ class FarmbotWindow(MakingMixin, ControlsMixin, DashboardMixin, StatusMixin, His
             if account:
                 claims.release(claims.account_name(account))
             claims.release(instance)
+            current_instance = claims.instance_name(device_cfg)
+            if current_instance != instance:
+                claims.release(current_instance)
             self.events.put(("finished", None))
 
     def _wait_to_restart(self, stop_event: threading.Event, seconds: float, exc: Exception) -> bool:

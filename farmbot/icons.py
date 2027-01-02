@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache, QRadialGradient
 
 # Light, main, dark (outline) colour of each.
 COLOURS = {
@@ -64,12 +64,19 @@ def draw(painter: QPainter, rect: QRectF, key: str) -> None:
 
 def pixmap(key: str, size: int, ratio: float = 2.0) -> QPixmap:
     """The icon as a transparent pixmap, sharp at ``ratio`` x pixel density."""
+    cache_key = f"yuncoc:icon:{key}:{size}:{ratio}"
+    cached = QPixmapCache.find(cache_key)
+    if cached is not None and not cached.isNull():
+        return cached
     image = QPixmap(round(size * ratio), round(size * ratio))
     image.fill(Qt.transparent)
     painter = QPainter(image)
-    draw(painter, QRectF(0, 0, image.width(), image.height()), key)
-    painter.end()
+    try:
+        draw(painter, QRectF(0, 0, image.width(), image.height()), key)
+    finally:
+        painter.end()
     image.setDevicePixelRatio(ratio)
+    QPixmapCache.insert(cache_key, image)
     return image
 
 
@@ -81,29 +88,47 @@ def icon(key: str, size: int = 32) -> QIcon:
 REWARDS = Path(__file__).parent / "assets" / "rewards"  # Supercell's artwork (see THIRD_PARTY_NOTICES.md)
 
 
+def _reward_art(key: str) -> QPixmap:
+    cache_key = f"yuncoc:reward_art:{REWARDS}:{key}"
+    cached = QPixmapCache.find(cache_key)
+    if cached is not None and not cached.isNull():
+        return cached
+    art = QPixmap(str(REWARDS / f"{key}.png"))
+    if not art.isNull():
+        QPixmapCache.insert(cache_key, art)
+    return art
+
+
 def rewards_icon(keys: list[str], size: int, ratio: float = 3.0) -> QIcon:
     """One picture for what a reward gives (names of the pictures in
     :data:`REWARDS`): several share it, four at most."""
+    keys = keys[:4] or ["gift"]
+    cache_key = f"yuncoc:rewards:{REWARDS}:{','.join(keys)}:{size}:{ratio}"
+    cached = QPixmapCache.find(cache_key)
+    if cached is not None and not cached.isNull():
+        return QIcon(cached)
     side = round(size * ratio)
     image = QPixmap(side, side)
     image.fill(Qt.transparent)
     painter = QPainter(image)
-    painter.setRenderHint(QPainter.SmoothPixmapTransform)
-    keys = keys[:4] or ["gift"]
-    across = 1 if len(keys) == 1 else 2
-    cell = side / across
-    for n, key in enumerate(keys):
-        art = QPixmap(str(REWARDS / f"{key}.png"))
-        if art.isNull():
-            continue
-        row, column = divmod(n, across)
-        down = (side - cell) / 2 if len(keys) == 2 else row * cell
-        aside = cell / 2 if len(keys) == 3 and n == 2 else 0  # (the third, in the middle under the two)
-        room = cell * 0.96
-        scale = room / max(art.width(), art.height())
-        w, h = art.width() * scale, art.height() * scale
-        painter.drawPixmap(QRectF(column * cell + aside + (cell - w) / 2, down + (cell - h) / 2, w, h), art,
-                           QRectF(art.rect()))
-    painter.end()
+    try:
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        across = 1 if len(keys) == 1 else 2
+        cell = side / across
+        for n, key in enumerate(keys):
+            art = _reward_art(key)
+            if art.isNull():
+                continue
+            row, column = divmod(n, across)
+            down = (side - cell) / 2 if len(keys) == 2 else row * cell
+            aside = cell / 2 if len(keys) == 3 and n == 2 else 0  # (the third, in the middle under the two)
+            room = cell * 0.96
+            scale = room / max(art.width(), art.height())
+            w, h = art.width() * scale, art.height() * scale
+            painter.drawPixmap(QRectF(column * cell + aside + (cell - w) / 2, down + (cell - h) / 2, w, h), art,
+                               QRectF(art.rect()))
+    finally:
+        painter.end()
     image.setDevicePixelRatio(ratio)
+    QPixmapCache.insert(cache_key, image)
     return QIcon(image)

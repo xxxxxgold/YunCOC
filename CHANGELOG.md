@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **模拟器注册表缓存、诊断导出流式压缩与图标资源缓存提速**：
+  - `ldplayer.py` 与 `mumu.py` 为 Windows 卸载表 3 根键扫描增加 60 秒 TTL 缓存（免除多开/前端轮询每轮 ~34ms 同步注册表遍历），`mumu.find_install()` 优先校验显式 `extra` 路径；`ldplayer.py` 缓存 `_user32()` 句柄并把 `EnumWindows` 回调内的 `ctypes` 缓冲区外提，消除每 3 秒上百次重复分配与 `LoadLibraryW` 泄漏。
+  - `trace_report.py` 在 `export_bundle()` 中改为有界滑动窗口（`2×workers`）流式落盘图片，大幅降低大录制会话导出时的内存峰值；`trace.py` 的 `list_sessions()` 改为先排序切片 `[:limit]` 再统计目录体积 `_dir_size()`。
+  - `icons.py` 借助 `QPixmapCache` 缓存矢量资源图标与奖励 PNG，消除多开窗口与奖励页刷新时的重复重绘与磁盘解码。
 - **英雄漫步 10Hz 追踪、夜世界战斗轮询、兵栏初筛、刷墙与部署环提速**：
   - `tasks/walk.py` 将 `_strip()` 改为先裁剪 `~16×26` 小区再转 `int`（单候选血条内存分配由 8.6MB 降至 <4KB，缩减 `>2000×`），在 `sight()`→`find()`→`_bars()` 间共享单次全帧 HSV 转换并去除 `_bars()` 无谓的全帧 `int64` 拷贝（最高免除 4× 冗余全图 BGR→HSV），合并 `_watch()` 中相邻的 `hero_health`/`hero_bar` 调用，并在 `_like()` 复用刚刷新的兵栏帧。
   - `tasks/builder.py` 与 `builderparts/battle.py` 复用当前帧已读取的战局星数与摧毁率，消除夜世界战斗每 0.5 秒轮询中的双倍 `battle_stars()`/`overall_damage()` OCR；将 `start_battle`/`_cut_off`/`_finish` 的 `T.BB_BATTLE` 收敛至 `BATTLE_AREA`，跳过 `_sized_match()` 对缓存缩放 `last` 的重复匹配，并免除 `_home_boat()` 查标船时的冗余截屏。
@@ -51,6 +55,12 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **诊断录制防丢包、剪贴板原生内存安全、中文通知/日志补漏、多开互斥锁与模拟器边界加固**：
+  - `trace.py` 新增 `_json_default()` 支持 `np.generic`/`np.ndarray`/`Path` 序列化（彻底消除黑匣子转储与全量模式遇非原生 JSON 类型静默中断丢包），修复 `list_sessions()` 遇非字典 `meta.json` 崩溃并改用 `_effective_mtime()` 准确排序，将 `_allocate_dir()` 改为原子 `mkdir(exist_ok=False)`、`write_summary()` 改为原子替换，并在黑匣子渲染期间将目标目录纳入 `_ACTIVE_DIRS` 防止多开并发误删；`trace_report.py` 的 `export_bundle()` 与 `onboarding.py` 同步补齐原子写盘与临时文件清理。
+  - `platform/win_clipboard.py` 缓存私有 `WinDLL` 句柄不再篡改全局 `ctypes.windll`，修复 `set_text()` 先清空剪贴板及 `GlobalLock`/`SetClipboardData` 失败泄漏 `HGLOBAL` 原生内存的缺陷；`icons.py` 为 `QPainter` 补齐 `try/finally: painter.end()`。
+  - `zh_notify.py` 修复连续失败与夜世界失败通知正则不匹配/死分支、目标达成金额残留英文、切号动态原因未翻译及都城负增量漏匹配问题；`zh_log.py` 为 `_TS` 与 `_FARM_PREFIX` 补齐 `re.S` 修复多行日志整段漏译。
+  - `ldplayer.py` 修复 `read_settings()`/`_write()` 遇非字典 JSON 抛出未捕获 `AttributeError`、`start_ad_watch()` 跨线程竞态与过期 `installs`、`open_device()` 迁移共享端口后未设 `stopped_by_us=True` 导致关闭自动启动时报错、`set_up()` 末次失败多余等待 2 秒，并与 `mumu.py` 同步修复 `DisplayIcon` 尾随引号与空路径退化为当前目录的问题。
+  - `claims.py`、`gui.py` 与 `cli.py` 为跨进程认领补充排他文件锁并在 LDPlayer 迁号后同步切换与释放认领；`text.py` 修复 `_split_joined()` 对极扁宽连通块产生非单调重复切分；`catalog.py` 拦截非法/跨目录 `variant` 路径穿越；`portmap.py` 将 `ldplayer_avoid()` 实例名比对改为大小写不敏感。
 - **战斗状态清理、商店自动更新防卡死、宝箱 Skip 遮蔽、兵栏/漫步防崩与夜世界/刷墙逻辑修复**：
   - `tasks/attack.py` 将 `attack()` 整体纳入 `try/finally` 清理 `game.during_wait`、`game.bar_shift` 与 `game.bar_top`，彻底杜绝下兵阶段抛异常后奖励弹窗钩子与偏移坐标泄漏污染后续恢复与村落点击；并在 `lay_points()` 中同步更新 `game.reward_points` 修复 `rescue()` 缩屏后保留过期坐标。
   - `armybar.py` 修复 `is_empty_slot()`、`_health_bar_share()` 与 `hero_bar()` 在贴边/窄卡下先调 `cv2.cvtColor()` 后判空触发的 `cv2.error` 并钳位 `is_selected()` 负索引；`tasks/walk.py` 修复 `_fill()` 负坐标切片产生 `NaN` 导致 `ValueError` 并记录实际钳位落点 `target` 至 `done.cast_on`；`human.py` 保护 `curve(steps <= 0)` 与 `slide_path(ms <= 0 / 点数不足)` 防除零与越界。

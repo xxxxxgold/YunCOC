@@ -119,7 +119,10 @@ def translate_body(text: str) -> str:
     if (m := re.fullmatch(r"Storage full \((.+?)\): the bot stopped attacking and goes on donating, collecting and upgrading\. It attacks again once there's room\.", text)):
         return f"资源库已满（{_res_list(m.group(1))}）：已暂停进攻，继续捐兵、收资源与自动升级，腾出空间后将自动恢复打鱼。"
     if (m := re.fullmatch(r"You have (.+?), so the bot stopped\.", text)):
-        return f"已达到资源目标（{m.group(1)}），挂机已停止。"
+        amounts = re.sub(r"\b(dark elixir|gold|elixir|dark)\b",
+                         lambda rm: _RES_ZH.get(rm.group(1).lower(), rm.group(1)),
+                         m.group(1), flags=re.IGNORECASE).replace(", ", "、")
+        return f"已达到资源目标（{amounts}），挂机已停止。"
     if (m := re.fullmatch(r"Finished after ([\d,]+) attacks?\.", text)):
         return f"本轮挂机结束，共完成 {m.group(1)} 场进攻。"
     if (m := re.fullmatch(r"Storage is full in the (home village|builder base)\. Now farming the (home village|builder base)\.", text)):
@@ -127,7 +130,20 @@ def translate_body(text: str) -> str:
     if (m := re.fullmatch(r"(\d+) attacks on (.+?)\. Now farming (.+?)\.", text)):
         return f"账号 {m.group(2)} 已完成 {m.group(1)} 场进攻，现切换至 {m.group(3)}。"
     if (m := re.fullmatch(r"(.+?)\. Now farming (.+?)\.", text)):
-        return f"{i18n.tr(m.group(1))}。现切换至 {m.group(2)}。"
+        why = m.group(1)
+        for suffix, zh_tmpl in (
+            ("'s storages are full", "账号 {0} 资源库已满"),
+            ("'s builders are all busy", "账号 {0} 所有建筑工人忙碌中"),
+            (" has no dark elixir run to make", "账号 {0} 暂无黑油突袭可打"),
+            ("'s upgrade is done", "账号 {0} 有升级已完工"),
+            ("'s clan war is due", "账号 {0} 部落战时间已到"),
+        ):
+            if why.endswith(suffix):
+                why = zh_tmpl.format(why[:-len(suffix)])
+                break
+        else:
+            why = i18n.tr(why)
+        return f"{why}。现切换至 {m.group(2)}。"
     if (m := re.fullmatch(r"Finished: (.+?)\.", text)):
         return f"已完工：{zh_terms.zh_entity(m.group(1))}。"
     if (m := re.fullmatch(r"Someone opened this account elsewhere, so the farm (.+)", text)):
@@ -157,8 +173,10 @@ def translate_body(text: str) -> str:
         return (zh_line.replace("the Battle button wasn't found", "未识别到进攻按钮")
                 .replace("the Build button wasn't found", "未识别到建造按钮")
                 .replace("your gold, elixir and dark elixir couldn't be read", "无法读取金币/圣水/黑油余额"))
-    if "\n```" in text and "Failure " in text:
-        out = re.sub(r"Failure (\d+) of (\d+)\.", r"连续失败第 \1/\2 次。", text)
+    if "\n```" in text and ("Failure " in text or "The home village carries on." in text):
+        out = re.sub(r"Failure (\d+) of (\d+) in a row before the bot stops\.",
+                     r"连续失败第 \1/\2 次（达到上限后将停止挂机）。", text)
+        out = re.sub(r"Failure (\d+) of (\d+)\.?", r"连续失败第 \1/\2 次。", out)
         return out.replace("The home village carries on.", "主世界挂机继续运行。")
     if ", done " in text:
         items = []
@@ -169,7 +187,7 @@ def translate_body(text: str) -> str:
     lines = []
     changed = False
     for line in text.splitlines():
-        dm = re.fullmatch(r"([^:]+): (\S+ → \S+(?: \(\+\d+\))?)", line)
+        dm = re.fullmatch(r"([^:]+): (\S+ → \S+(?: \([+-]\d+\))?)", line)
         if dm and dm.group(1) in _DISTRICTS_ZH:
             lines.append(f"{_DISTRICTS_ZH[dm.group(1)]}：{dm.group(2)}")
             changed = True

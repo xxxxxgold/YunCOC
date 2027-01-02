@@ -177,13 +177,16 @@ def _split_joined(found: list[tuple[int, np.ndarray]]) -> list[tuple[int, np.nda
         if w <= JOINED_WIDTH * h:
             out.append((x, mask))
             continue
-        n = max(2, round(w / (DIGIT_WIDTH * h)))
+        n = min(w, max(2, round(w / (DIGIT_WIDTH * h))))
         columns = (mask > 0).sum(axis=0)
         cuts, reach = [0], max(1, int(w / n * 0.3))
         for k in range(1, n):
+            if cuts[-1] >= w - 1:
+                break
             guess = round(k * w / n)
             lo, hi = max(guess - reach, cuts[-1] + 1), min(guess + reach, w - 1)
-            cuts.append(lo + int(columns[lo:hi + 1].argmin()) if hi >= lo else guess)
+            if hi >= lo:
+                cuts.append(lo + int(columns[lo:hi + 1].argmin()))
         cuts.append(w)
         for a, b in zip(cuts, cuts[1:]):
             part = mask[:, a:b]

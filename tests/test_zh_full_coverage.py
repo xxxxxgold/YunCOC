@@ -172,6 +172,11 @@ def test_notifications_and_console_disk_log_separation():
         assert zh_notify.translate_title("Daily summary · Sat 19 Dec") == "每日战报 · 12月19日（周六）"
         assert "进攻" in zh_notify.translate_body("Finished after 12 attacks.")
         assert zh_notify.translate_body("Inferno Tower → 10, done Sat 14:20.") == "地狱之塔 → 10 级（预计 周六 14:20 完工）。"
+        assert "连续失败第 2/5 次" in zh_notify.translate_body("**Error**\n```boom```\nFailure 2 of 5 in a row before the bot stops.")
+        assert "主世界挂机继续运行" in zh_notify.translate_body("**Error**\n```boom```\nThe home village carries on.")
+        assert "金币" in zh_notify.translate_body("You have 5,000,000 gold, 3,000,000 elixir, so the bot stopped.")
+        assert "资源库已满" in zh_notify.translate_body("Ava's storages are full. Now farming Max.")
+        assert "本轮执行失败（连续第 1 次）" in zh_log.translate_log("12:00:00  Cycle failed (1 in a row): boom\nline2 [emu]")[0]
         assert zh_notify.translate_fields([("⚔️ Attacks", "12"), ("⏱️ Ran for", "2h 05m")]) == [
             ("⚔️ 进攻场次", "12"), ("⏱️ 运行时长", "2小时05分")]
         assert zh_notify.translate_loot_line("Loot: gold 1M · elixir 2M · dark 10k") == "战利品：金币 1M · 圣水 2M · 黑油 10k"

@@ -25,22 +25,38 @@ class WindowsClipboard:
         """On Windows only."""
         return sys.platform == "win32"
 
+    _cached_api: tuple | None = None
+
     def _api(self):
+        if WindowsClipboard._cached_api is not None:
+            return WindowsClipboard._cached_api
         import ctypes
         from ctypes import wintypes
-        user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.OpenClipboard.restype = wintypes.BOOL
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wintypes.BOOL
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = wintypes.BOOL
         user32.GetClipboardData.restype = wintypes.HANDLE
         user32.GetClipboardData.argtypes = [wintypes.UINT]
         user32.SetClipboardData.restype = wintypes.HANDLE
         user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
         user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+        user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
         kernel32.GlobalLock.restype = ctypes.c_void_p
         kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
         kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
         kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
         kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
-        return ctypes, user32, kernel32
+        kernel32.GlobalFree.restype = wintypes.HGLOBAL
+        kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        WindowsClipboard._cached_api = (ctypes, user32, kernel32)
+        return WindowsClipboard._cached_api
 
     @contextlib.contextmanager
     def _open(self, user32) -> Iterator[bool]:
@@ -83,11 +99,18 @@ class WindowsClipboard:
         with self._open(user32) as opened:
             if not opened:
                 return False
-            user32.EmptyClipboard()
             handle = kernel32.GlobalAlloc(self.GMEM_MOVEABLE, size)
-            pointer = kernel32.GlobalLock(handle) if handle else None
-            if not pointer:
+            if not handle:
                 return False
-            ctypes.memmove(pointer, data, size)
-            kernel32.GlobalUnlock(handle)
-            return bool(user32.SetClipboardData(self.CF_UNICODETEXT, handle))
+            pointer = kernel32.GlobalLock(handle)
+            if not pointer:
+                kernel32.GlobalFree(handle)
+                return False
+            try:
+                ctypes.memmove(pointer, data, size)
+            finally:
+                kernel32.GlobalUnlock(handle)
+            if not user32.EmptyClipboard() or not user32.SetClipboardData(self.CF_UNICODETEXT, handle):
+                kernel32.GlobalFree(handle)
+                return False
+            return True

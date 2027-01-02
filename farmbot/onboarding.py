@@ -112,13 +112,16 @@ def finished(config_path: str | Path) -> bool:
 
 
 def _write(config_path: str | Path, done: bool) -> None:
+    import threading
+
     path = _state(Path(config_path))
+    temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f".{path.name}.tmp{os.getpid()}")
         temp.write_text(json.dumps({"done": done}), encoding="utf-8")
         os.replace(temp, path)  # (atomic: a torn file reads as "done" never, the tour every time)
     except OSError as exc:  # (a read-only folder: the tour just shows this once)
+        temp.unlink(missing_ok=True)
         log.debug("Onboarding: couldn't write %s: %s", path, exc)
 
 

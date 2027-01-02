@@ -11,8 +11,8 @@ from functools import lru_cache
 
 from farmbot import i18n, zh_terms
 
-_TS = re.compile(r"^(\d{2}:\d{2}:\d{2}\s+)(.*)$")
-_FARM_PREFIX = re.compile(r"^\[farm (\d+)\]\s+(.*)$")
+_TS = re.compile(r"^(\d{2}:\d{2}:\d{2}\s+)(.*)$", re.S)
+_FARM_PREFIX = re.compile(r"^\[farm (\d+)\]\s+(.*)$", re.S)
 _FMT_SPEC = re.compile(r"%(?:\([^)]+\))?[#0\- +]?(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?([diouxXeEfFgGcrsa%])")
 _REPL_REF = re.compile(r"\{(\d+)(?::([a-z]+))?\}")
 

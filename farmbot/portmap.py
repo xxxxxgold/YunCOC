@@ -94,7 +94,8 @@ def ldplayer_avoid(install: str, others: Iterable[DeviceConfig], found: Iterable
         if cfg.mode != "bluestacks":
             taken |= ports_of(cfg, found)
     avoid = {k for k in range(LDPLAYER_MOST) if ldplayer_port(k) in taken}
-    avoid |= {int(c.key) for c in found if c.mode == "ldplayer" and c.install and c.install != install}
+    want = install.strip().lower()
+    avoid |= {int(c.key) for c in found if c.mode == "ldplayer" and c.install and c.install.strip().lower() != want}
     return avoid
 
 

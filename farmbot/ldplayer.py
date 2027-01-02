@@ -105,10 +105,20 @@ def _version(path: Path) -> int:
     return int(match.group(1)) if match else 0
 
 
+_REG_CACHE_TTL = 60.0
+_reg_cache: tuple[float, list[Path]] | None = None
+_reg_lock = threading.Lock()
+
+
 def _registry_dirs() -> list[Path]:
     """Install folders from the Windows "Apps" list (dnplayer.exe's folder)."""
     if sys.platform != "win32":
         return []
+    global _reg_cache
+    now = time.monotonic()
+    with _reg_lock:
+        if _reg_cache is not None and now - _reg_cache[0] < _REG_CACHE_TTL:
+            return list(_reg_cache[1])
     import winreg
 
     found = []
@@ -124,11 +134,24 @@ def _registry_dirs() -> list[Path]:
                 try:
                     with winreg.OpenKey(root, winreg.EnumKey(root, i)) as sub:
                         name = str(winreg.QueryValueEx(sub, "DisplayName")[0])
-                        icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0])
+                        try:
+                            icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0])
+                        except OSError:
+                            icon = ""
+                        try:
+                            loc = str(winreg.QueryValueEx(sub, "InstallLocation")[0])
+                        except OSError:
+                            loc = ""
                 except OSError:
                     continue
-                if name.lower().startswith("ldplayer") and "dnplayer" in icon.lower():
-                    found.append(Path(icon.strip('"').split(",")[0]).parent)
+                if name.lower().startswith("ldplayer"):
+                    raw_icon = icon.split(",")[0].strip().strip('"')
+                    if raw_icon and "dnplayer" in raw_icon.lower():
+                        found.append(Path(raw_icon).parent)
+                    elif loc.strip().strip('"'):
+                        found.append(Path(loc.strip().strip('"')))
+    with _reg_lock:
+        _reg_cache = (time.monotonic(), list(found))
     return found
 
 
@@ -185,7 +208,8 @@ def instances(install: Install, run: Runner = _run) -> list[Instance]:
 def read_settings(install: Install, index: int) -> dict:
     """The instance's config file (empty if it can't be read)."""
     try:
-        return json.loads(install.config_file(index).read_text(encoding="utf-8"))
+        data = json.loads(install.config_file(index).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -257,7 +281,7 @@ def set_up(install: Install, inst: Instance, changes: dict[str, object], run: Ru
         if not _quit(install, inst, run, sleep):
             log.warning("%s (instance %d) didn't close; its settings may not take", install.name, inst.index + 1)
     left = changes
-    for _ in range(2):
+    for attempt in range(2):
         _write(install, inst, left, run)
         now = next((i for i in instances(install, run) if i.index == inst.index), None)
         if now is None:
@@ -266,8 +290,9 @@ def set_up(install: Install, inst: Instance, changes: dict[str, object], run: Ru
         left = {k: v for k, v in setup_needed(now, settings, cfg or DeviceConfig()).items() if k in changes}
         if not left:
             return
-        log.info("%s didn't take: %s; writing them again", install.name, describe_changes(now, settings, left))
-        sleep(2)
+        if attempt == 0:
+            log.info("%s didn't take: %s; writing them again", install.name, describe_changes(now, settings, left))
+            sleep(2)
     log.warning("%s kept its old %s: the game may be drawn at a size COCFARM's pictures don't match. Set %s "
                 "by hand in its settings", install.name, ", ".join(k.lstrip("-") for k in left),
                 ", ".join(f"{k.lstrip('-')} {v}" for k, v in left.items()))
@@ -283,6 +308,8 @@ def _write(install: Install, inst: Instance, changes: dict[str, object], run: Ru
         path = install.config_file(inst.index)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("settings file is not a JSON object")
             data.update(keys)
             # (Whole or not at all: LDPlayer doesn't start an instance whose settings are cut short.)
             temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
@@ -323,20 +350,31 @@ AD_WATCH = 300  # seconds after connecting that LDPlayer's ad windows are looked
 AD_WATCH_EVERY = 3  # seconds between looks
 
 
-def _user32():
-    import ctypes
-    from ctypes import wintypes
+_user32_dll = None
+_user32_lock = threading.Lock()
 
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    user32.GetClassNameW.restype = ctypes.c_int
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-    user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
-    user32.EnumWindows.restype = wintypes.BOOL
-    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.PostMessageW.restype = wintypes.BOOL
-    return user32
+
+def _user32():
+    global _user32_dll
+    if _user32_dll is not None:
+        return _user32_dll
+    with _user32_lock:
+        if _user32_dll is not None:
+            return _user32_dll
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetClassNameW.restype = ctypes.c_int
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.PostMessageW.restype = wintypes.BOOL
+        _user32_dll = user32
+        return _user32_dll
 
 
 def _ad_windows() -> list[tuple[int, Path | None]]:
@@ -348,13 +386,14 @@ def _ad_windows() -> list[tuple[int, Path | None]]:
 
     user32 = _user32()
     found: list[tuple[int, Path | None]] = []
+    name = ctypes.create_unicode_buffer(64)
+    pid = wintypes.DWORD()
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def each(hwnd, _):
-        name = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(hwnd, name, 64)
         if name.value == AD_WINDOW_CLASS:
-            pid = wintypes.DWORD()
+            pid.value = 0
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             found.append((hwnd, ports.process_path(pid.value)))
         return True
@@ -401,6 +440,7 @@ def watch_ad_windows(installs: list[Install], seconds: float = AD_WATCH, sleep: 
 
 
 _ad_watch: dict = {"until": 0.0, "thread": None}
+_ad_watch_lock = threading.Lock()
 
 
 def start_ad_watch(installs: list[Install]) -> None:
@@ -409,18 +449,25 @@ def start_ad_watch(installs: list[Install]) -> None:
     again while it watches only makes it watch longer."""
     if sys.platform != "win32":
         return
-    import threading
+    with _ad_watch_lock:
+        _ad_watch["until"] = time.monotonic() + AD_WATCH
+        _ad_watch["installs"] = list(installs)
+        thread = _ad_watch["thread"]
+        if thread is not None and thread.is_alive():
+            return
 
-    _ad_watch["until"] = time.monotonic() + AD_WATCH
-    thread = _ad_watch["thread"]
-    if thread is not None and thread.is_alive():
-        return
+        def watch() -> None:
+            first = True
+            while True:
+                with _ad_watch_lock:
+                    left = _ad_watch["until"] - time.monotonic()
+                    current = list(_ad_watch.get("installs") or installs)
+                if left <= 0 and not first:
+                    return
+                first = False
+                watch_ad_windows(current, seconds=max(left, 0.0))
 
-    def watch() -> None:
-        while (left := _ad_watch["until"] - time.monotonic()) > 0:
-            watch_ad_windows(installs, seconds=left)
-
-    _ad_watch["thread"] = thread = threading.Thread(target=watch, name="ldplayer-ads", daemon=True)
+        _ad_watch["thread"] = thread = threading.Thread(target=watch, name="ldplayer-ads", daemon=True)
     thread.start()
 
 
@@ -596,7 +643,14 @@ def move_off_shared_port(cfg: DeviceConfig, install: Install, inst: Instance, in
         raise DeviceError(f"{install.name} has no instance {int(key) + 1} after copying")
     log.warning("This farm now plays %s instance %d (port %d). Instance %d is kept: delete it on the Farms page "
                 "if you don't need it", install.name, moved.index + 1, moved.port, inst.index + 1)
+    from farmbot import claims
+
+    old_claim = claims.instance_name(cfg)
     cfg.ldplayer_index = moved.index
+    new_claim = claims.instance_name(cfg)
+    if new_claim != old_claim:
+        claims.claim(new_claim, me)
+        claims.release(old_claim)
     farms.hook("moved", inst.index, moved.index)  # kept in its settings straight away
     return moved
 
@@ -661,6 +715,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         # later farm, or this one if the other is already playing.
         me = farms.current() or 1
         if other in farms.connected or other < me or not wait_for_move(inst, other, sleep, clock):
+            stopped_by_us = stopped_by_us or bool(inst.running)
             inst = move_off_shared_port(cfg, install, inst, installs, other, run, sleep)
         elif inst.running and (owner_of or ports.owner)(inst.port) is None:
             # It started while the other held the port: no connection until started again.
@@ -679,6 +734,7 @@ def open_device(cfg: DeviceConfig, run: Runner = _run, sleep: Callable[[float], 
         cleared = clear_port(install, inst, installs, run, sleep, owner_of)
     except PortHeldByFarm as exc:
         # Another farm's MuMu or BlueStacks holds the port: this farm moves.
+        stopped_by_us = stopped_by_us or bool(inst.running)
         inst = move_off_shared_port(cfg, install, inst, installs, exc.farm, run, sleep, owner_of or ports.owner,
                                     exc.holder)
         cleared = clear_port(install, inst, installs, run, sleep, owner_of)

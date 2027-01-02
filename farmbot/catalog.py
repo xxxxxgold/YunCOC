@@ -569,7 +569,11 @@ def lookalike_score(screen: np.ndarray, crop: np.ndarray) -> float:
 def save_crop(root: Path, picture: Picture, crop: np.ndarray, variant: str = "") -> Path:
     """Saves ``crop`` as ``picture`` (its look ``variant``) under ``root``.
     Its path; raises OSError if it couldn't be written."""
+    if variant and (any(ch in variant for ch in '/\\<>:"|?*\x00') or ".." in variant or variant.strip() in (".", "..")):
+        raise OSError(f"invalid variant name: {variant!r}")
     path = picture.file_for(root, variant)
+    if variant and path.resolve().parent != (root / picture.name).resolve():
+        raise OSError(f"invalid variant path: {variant!r}")
     path.parent.mkdir(parents=True, exist_ok=True)
     if not imagefile.write(str(path), crop):
         raise OSError(f"could not write {path}")

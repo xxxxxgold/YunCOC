@@ -231,3 +231,12 @@ def test_a_listening_port_is_found_in_any_language():
         assert ports.listening_pid(5555, netstat) == 42, state
         assert ports.listening_pid(15555, netstat) == 9
         assert ports.listening_pid(555, netstat) is None
+
+
+def test_ldplayer_avoid_matches_install_name_case_insensitively():
+    from farmbot import instances, portmap
+
+    choices = [instances.Choice(key="2", label="LDPlayer 9 #3", mode="ldplayer", install="LDPlayer 9")]
+    assert 2 not in portmap.ldplayer_avoid("ldplayer 9", [], choices)
+    assert 2 in portmap.ldplayer_avoid("LDPlayer 14", [], choices)
+

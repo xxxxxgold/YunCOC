@@ -89,3 +89,15 @@ def test_pictures_page_saves_a_crop(tmp_path):
         assert "no device" in window.crop_info.text()
     finally:
         window.close()
+
+
+def test_save_crop_rejects_path_traversal_and_nested_variants(tmp_path):
+    import numpy as np
+    from farmbot import catalog
+
+    pic = next(p for p in catalog.PICTURES if p.folder)
+    crop = np.zeros((10, 10, 3), dtype=np.uint8)
+    for bad in ("../escape", "sub/dir", r"sub\dir", "bad:name"):
+        with pytest.raises(OSError):
+            catalog.save_crop(tmp_path, pic, crop, bad)
+

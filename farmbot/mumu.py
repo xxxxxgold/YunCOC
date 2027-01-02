@@ -18,6 +18,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -168,10 +169,20 @@ def _tools(folder: Path) -> Path | None:
     return folder if (folder / MANAGER_EXE).is_file() else None
 
 
+_REG_CACHE_TTL = 60.0
+_reg_cache: tuple[float, list[Path]] | None = None
+_reg_lock = threading.Lock()
+
+
 def _registry_dirs() -> list[Path]:
     """Install folders from the Windows "Apps" list."""
     if sys.platform != "win32":
         return []
+    global _reg_cache
+    now = time.monotonic()
+    with _reg_lock:
+        if _reg_cache is not None and now - _reg_cache[0] < _REG_CACHE_TTL:
+            return list(_reg_cache[1])
     import winreg
 
     found = []
@@ -187,17 +198,35 @@ def _registry_dirs() -> list[Path]:
                 try:
                     with winreg.OpenKey(root, winreg.EnumKey(root, i)) as sub:
                         name = str(winreg.QueryValueEx(sub, "DisplayName")[0])
-                        icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0])
+                        try:
+                            icon = str(winreg.QueryValueEx(sub, "DisplayIcon")[0])
+                        except OSError:
+                            icon = ""
+                        try:
+                            loc = str(winreg.QueryValueEx(sub, "InstallLocation")[0])
+                        except OSError:
+                            loc = ""
                 except OSError:
                     continue
                 if "mumu" in name.lower():
-                    found.append(Path(icon.strip('"').split(",")[0]).parent)
+                    raw_icon = icon.split(",")[0].strip().strip('"')
+                    if raw_icon:
+                        found.append(Path(raw_icon).parent)
+                    elif loc.strip().strip('"'):
+                        found.append(Path(loc.strip().strip('"')))
+    with _reg_lock:
+        _reg_cache = (time.monotonic(), list(found))
     return found
 
 
 def find_install(extra: list[Path] | None = None) -> Install | None:
     """MuMu Player, if installed."""
-    dirs = list(extra or []) + _registry_dirs()
+    for d in (extra or ()):
+        for folder in (d, d.parent):
+            tools = _tools(folder)
+            if tools is not None:
+                return Install(tools)
+    dirs = _registry_dirs()
     for root in DEFAULT_ROOTS:
         try:
             if root.is_dir():

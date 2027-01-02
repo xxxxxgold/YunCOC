@@ -11,12 +11,14 @@ process id and start time: a claim whose program has ended is taken over
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 from farmbot.config import DeviceConfig
@@ -134,6 +136,38 @@ def _read(path: Path) -> dict:
         return {}
 
 
+@contextlib.contextmanager
+def _claim_lock(path: Path):
+    """Short cross-process lock around claim read-check-replace (2s wait, 30s stale expiry)."""
+    lock_path = path.with_suffix(".lock")
+    deadline = time.monotonic() + 2.0
+    fd = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock_path.stat().st_mtime > 30.0:
+                    lock_path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.02)
+        except OSError:
+            break
+    try:
+        yield
+    finally:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            with contextlib.suppress(OSError):
+                lock_path.unlink(missing_ok=True)
+
+
 def claim(name: str, farm: int, folder: Path | None = None, pid: int | None = None) -> int | None:
     """Claim ``name`` for this program's farm ``farm``. Returns the farm of
     another running COCFARM program that holds it (and claims nothing), or
@@ -143,17 +177,18 @@ def claim(name: str, farm: int, folder: Path | None = None, pid: int | None = No
     path = _path(name, folder)
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        held = _read(path)
-        if _holder(held, pid):
-            return _as_int(held.get("farm"))
-        temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
-        try:
-            temp.write_text(json.dumps({"pid": pid, "started": _started(pid), "farm": farm, "name": name}),
-                            encoding="utf-8")
-            os.replace(temp, path)
-        except OSError:
-            temp.unlink(missing_ok=True)
-            raise
+        with _claim_lock(path):
+            held = _read(path)
+            if _holder(held, pid):
+                return _as_int(held.get("farm"))
+            temp = path.with_name(f".{path.name}.tmp{os.getpid()}-{threading.get_ident()}")
+            try:
+                temp.write_text(json.dumps({"pid": pid, "started": _started(pid), "farm": farm, "name": name}),
+                                encoding="utf-8")
+                os.replace(temp, path)
+            except OSError:
+                temp.unlink(missing_ok=True)
+                raise
     except OSError as exc:  # (claims are a safety net: never stop a farm over one)
         log.info("Couldn't claim %s: %s", name, exc, extra={"file_only": True})
     return None

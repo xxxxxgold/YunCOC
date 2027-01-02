@@ -877,3 +877,37 @@ def test_packaging_build_nested_licenses_and_languages_ready(tmp_path, monkeypat
     assert (app / "licenses" / "numpy" / "LICENSE.txt").read_text(encoding="utf-8") == "root"
     assert (app / "licenses" / "numpy" / "openblas" / "LICENSE.txt").read_text(encoding="utf-8") == "sub"
 
+
+def test_trace_handles_numpy_values_and_non_dict_meta_and_text_split_monotonic(tmp_path):
+    from farmbot import text
+    from farmbot.config import Config
+
+    cfg = Config()
+    cfg.trace.mode = "blackbox"
+    cfg.trace.folder = str(tmp_path)
+    cfg.trace.annotate_on_close = False
+    rec = trace.TraceRecorder(cfg, root=tmp_path, farm=1)
+    try:
+        rec.record_vision("read_number", "fonts/loot", value=np.int64(12345), ms=np.float32(3.5))
+        rec.record_phase("Scanning", extra_path=tmp_path / "x")
+        saved = rec.trigger_snapshot(reason="manual", detail="numpy_test")
+        assert saved is not None
+        events = trace.read_events(saved)
+        assert any(e.get("value") == 12345 for e in events)
+        assert (saved / "summary.md").is_file()
+    finally:
+        rec.close()
+
+    # Valid non-dict meta.json does not crash list_sessions().
+    bad_dir = tmp_path / "20270102-000001_farm1_full"
+    bad_dir.mkdir()
+    (bad_dir / "meta.json").write_text("[]", encoding="utf-8")
+    sessions = trace.list_sessions(tmp_path, limit=10)
+    assert any(s["session_id"] == bad_dir.name for s in sessions)
+
+    # Thin 1x8 mask split in text._split_joined emits strictly increasing x offsets.
+    thin = np.ones((1, 8), dtype=np.uint8) * 255
+    parts = text._split_joined([(10, thin)])
+    xs = [x for x, _ in parts]
+    assert xs == sorted(xs) and len(xs) == len(set(xs))
+

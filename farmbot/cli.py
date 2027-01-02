@@ -215,6 +215,9 @@ def cmd_run(args: argparse.Namespace) -> int:
             if saved is not None:
                 print(f"trace saved: {saved}")
         claims.release(instance)
+        current_instance = claims.instance_name(cfg.device)
+        if current_instance != instance:
+            claims.release(current_instance)
     return 0
 
 
