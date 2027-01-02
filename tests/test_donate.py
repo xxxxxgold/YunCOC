@@ -592,3 +592,11 @@ def test_the_units_a_request_names_are_given_before_the_rest(monkeypatch):
     D.donate_open_window(game, cfg, np.zeros((10, 10, 3), np.uint8), (391, 779))
     assert calls[:2] == [("troops", ["Wizard"], False), ("spells", ["Lightning Spell"], False)]
     assert ("troops", ["Dragon"], True) in calls[2:] and ("spells", ["Rage Spell"], False) in calls[2:]
+
+
+def test_pays_with_gems_and_columns_handle_clipped_cards():
+    screen = np.zeros((767, 1177, 3), np.uint8)
+    clipped = D.DonateCard("Lightning Spell", 500, 700, 84, 114, True)  # y + 0.82*h = 793 > 767
+    assert D.pays_with_gems(screen, [clipped]) is False
+    assert D._columns(screen, -20, 94) == []
+    assert D._columns(screen, 800, 914) == []

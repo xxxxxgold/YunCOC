@@ -66,10 +66,21 @@ def idle_bubble(game: Game, helper: Helper = APPRENTICE) -> Match | None:
     return None
 
 
+def _window_close_region(game: Game) -> Rect:
+    """Region where the centered helper/confirm modal's close X sits (shifts right on 16:9+ displays)."""
+    size = getattr(game, "size", None)
+    if isinstance(size, tuple) and len(size) == 2 and size[0] > 1177:
+        left = max(0, size[0] // 2 + (WINDOW_CLOSE.x - 1177 // 2))
+        return Rect(left, WINDOW_CLOSE.y, max(WINDOW_CLOSE.w, size[0] - left), WINDOW_CLOSE.h)
+    return WINDOW_CLOSE
+
+
 def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
     """With the list's tab for ``helper`` open: an idle helper is put on
     what's under way with the most time left. True if he was. The list is
     left open."""
+    from farmbot.game import GameNotInFront, Stopped
+
     if not all(game.has(n) for n in needed(helper)):
         return False
     game.refresh()
@@ -81,6 +92,7 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
         log.info("%s: his window didn't open", helper.name)
         return False
     done = False
+    aborted = False
     try:
         game.refresh()
         rows = game.find_all(T.HELPER_ASSIGN)
@@ -105,12 +117,18 @@ def assign_helper(game: Game, helper: Helper = APPRENTICE) -> bool:
         else:
             log.info("%s: couldn't tell he was put to work", helper.name)
         return done
+    except (Stopped, GameNotInFront):
+        aborted = True
+        raise
     finally:
-        for _ in range(2):  # his window (and the confirm one, if it stayed): not the list
-            game.refresh()
-            if not game.click(T.CLOSE, region=WINDOW_CLOSE):
-                break
-            game.wait(CLOSE_WAIT)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            close_reg = _window_close_region(game)
+            for _ in range(2):  # his window (and the confirm one, if it stayed): not the list
+                game.refresh()
+                if not game.click(T.CLOSE, region=close_reg):
+                    break
+                game.wait(CLOSE_WAIT)
 
 
 def idle_apprentice(game: Game) -> Match | None:

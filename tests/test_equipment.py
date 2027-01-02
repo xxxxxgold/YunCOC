@@ -170,3 +170,71 @@ def test_the_first_hero_comes_at_town_hall_4():
     hall = {townhall.LABORATORY: (5, 1), townhall.CLAN_CASTLE: (3, 1)}
     assert "Town Hall 4" in townhall.locked(townhall.Village(3, dict(hall)))["heroes"]
     assert townhall.locked(townhall.Village(5, dict(hall)))["heroes"] == "no hero in the village yet"
+
+
+def test_equipment_upgrade_exits_early_on_max_tries_any_size_and_rejects_empty_title(monkeypatch):
+    import numpy as np
+    from farmbot.game import T
+    from farmbot.vision import Match
+
+    class _EqGame:
+        def __init__(self, confirm_on_any_size=False):
+            self.now = 0.0
+            self.size = (1177, 920)
+            self.screen = np.zeros((920, 1177, 3), np.uint8)
+            self.refreshes = 0
+            self.confirm_on_any_size = confirm_on_any_size
+            self.list_scrolled = False
+
+        def clock(self):
+            return self.now
+
+        def wait(self, s, exact=False):
+            self.now += s
+
+        def refresh(self):
+            self.refreshes += 1
+            return self.screen
+
+        def prefetch(self, looks):
+            pass
+
+        def tap(self, x, y):
+            pass
+
+        def tap_match(self, m):
+            pass
+
+        def swipe(self, *a, **k):
+            pass
+
+        def find(self, name, threshold=None, region=None):
+            return Match(T.CLOSE, 1140, 40, 0.99, 30, 30) if name == T.CLOSE else None
+
+        def find_all(self, name, threshold=None, region=None):
+            if name == T.CLOSE:
+                return [Match(T.CLOSE, 1140, 40, 0.99, 30, 30), Match(T.CLOSE, 950, 180, 0.99, 30, 30)]
+            return []
+
+    any_size_calls = []
+    g_max = _EqGame()
+    monkeypatch.setattr(equipment, "green_confirm",
+                        lambda g, any_size=False: (any_size_calls.append(any_size), None)[1])
+    monkeypatch.setattr(equipment, "close_windows", lambda g, y: None)
+    assert equipment._upgrade(g_max, "Rage Vial", 300, equipment.HOME) == "max"
+    assert True in any_size_calls
+    assert g_max.refreshes <= 3  # exited once window opened instead of spinning full 3.0s / 6 refreshes
+
+    # Empty OCR title after Confirm must NOT be treated as a false-positive "upgraded".
+    g_empty = _EqGame()
+    titles = iter(["Upgrade Rage Vial to Level 10?", ""])
+    monkeypatch.setattr(equipment, "green_confirm",
+                        lambda g, any_size=False: Match(T.UPGRADE_CONFIRM, 580, 720, 0.95, 120, 40))
+    monkeypatch.setattr(equipment, "window_title", lambda g, y: next(titles))
+    monkeypatch.setattr(equipment, "short_of_ore", lambda s, x, y: False)
+    monkeypatch.setattr(equipment, "asks_for_gems", lambda g, y: False)
+    assert equipment._upgrade(g_empty, "Rage Vial", 300, equipment.HOME) == "failed"
+
+    # _scroll stops cleanly if the Build list closed instead of dragging the village map.
+    monkeypatch.setattr(equipment, "list_shown", lambda g: False)
+    assert equipment._scroll(g_empty) is False

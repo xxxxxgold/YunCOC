@@ -114,6 +114,8 @@ def same_badge(a: np.ndarray | None, b: np.ndarray | None) -> bool:
 
 def green_ribbons(game: Game, band: Rect) -> list:
     """The green "Use" ribbons showing in the strip, left to right."""
+    if not game.has(T.SNACK_USE):
+        return []
     return sorted(game.find_all(T.SNACK_USE, region=band), key=lambda m: m.x)
 
 
@@ -185,11 +187,16 @@ def use_snacks(game: Game) -> int:
     """Open the box when it shows a number and use every green ("Use")
     item, then close it. Returns how many were used; -1 when the box shows
     no number (nothing to look at)."""
+    from farmbot.game import GameNotInFront, Stopped
+
+    if not (game.has(T.SNACK_USE) and game.has(T.SNACK_USE_WINDOW)):
+        return -1
     game.refresh()
     box = _box(game)
     if box is None or badge(game, box) is None:
         return -1
     used = 0
+    aborted = False
     game.tap(box.x, box.y)  # the strip opens
     game.wait(STRIP_OPEN_WAIT)
     game.refresh()
@@ -216,12 +223,17 @@ def use_snacks(game: Game) -> int:
                 log.info("Snacks: a window stayed open after Use; closed it and left the rest")
                 return used
             used += 1
+    except (Stopped, GameNotInFront):
+        aborted = True
+        raise
     finally:
-        game.refresh()
-        again = _box(game)
-        if again is not None and _strip_open(game, again):  # a second tap on the box closes it
-            game.tap(again.x, again.y)
-            game.wait(STRIP_CLOSE_WAIT)
+        stop = getattr(game, "stop_event", None)
+        if not aborted and not (stop is not None and stop.is_set()):
+            game.refresh()
+            again = _box(game)
+            if again is not None and _strip_open(game, again):  # a second tap on the box closes it
+                game.tap(again.x, again.y)
+                game.wait(STRIP_CLOSE_WAIT)
     if used:
         log.info("Snacks: used %d", used)
     return used

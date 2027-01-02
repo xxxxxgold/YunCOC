@@ -148,8 +148,11 @@ def name_card(card: np.ndarray, pictures: list[tuple[str, np.ndarray]]) -> str |
 def _columns(screen: np.ndarray, y0: int, y1: int, win: Layout | None = None) -> list[tuple[int, int]]:
     """Left and right edge of each whole card in a row, from the gaps between them."""
     win = win or CHAT
+    top, bot = y0 + 7, y1 - 7
+    if top < 0 or bot <= top or top >= screen.shape[0]:
+        return []
     x0, x1 = win.panel_x
-    band = screen[y0 + 7:y1 - 7, x0:x1].astype(np.int16)
+    band = screen[top:bot, x0:x1].astype(np.int16)
     gap = list((np.abs(band - np.array(win.gap)).max(axis=2) < 14).mean(axis=0) > 0.5)
     # A greyed-out card's picture can have a stripe as light as the gap:
     # not a gap unless it's as wide as one (or the card is split and lost).
@@ -193,13 +196,34 @@ def read_cards(screen: np.ndarray, rows: Sequence[tuple[int, int]], pictures: li
 def pays_with_gems(screen: np.ndarray, cards: list[DonateCard]) -> bool:
     """True if the cards' prices are in gems (the green gem icon) rather
     than elixir or dark elixir."""
+    h, w = screen.shape[:2]
     for c in cards:
-        icon = screen[c.y + int(c.h * 0.82):c.y + int(c.h * 0.96), c.x + int(c.w * 0.78):c.x + c.w - 3]
+        y0, y1 = max(0, c.y + int(c.h * 0.82)), min(h, c.y + int(c.h * 0.96))
+        x0, x1 = max(0, c.x + int(c.w * 0.78)), min(w, c.x + c.w - 3)
+        if y1 <= y0 or x1 <= x0:
+            continue
+        icon = screen[y0:y1, x0:x1]
+        if not icon.size:
+            continue
         hsv = cv2.cvtColor(icon, cv2.COLOR_BGR2HSV)
         green = (hsv[:, :, 0] >= 35) & (hsv[:, :, 0] <= 85) & (hsv[:, :, 1] > 120) & (hsv[:, :, 2] > 120)
-        if icon.size and green.mean() > 0.25:
+        if green.mean() > 0.25:
             return True
     return False
+
+
+def _refresh_availability(screen: np.ndarray, cards: list[DonateCard]) -> list[DonateCard]:
+    """Re-check only HSV colour availability on existing ``cards`` when the row didn't scroll or shift."""
+    h, w = screen.shape[:2]
+    updated: list[DonateCard] = []
+    for c in cards:
+        y0, y1 = max(0, c.y), min(h, c.y + c.h)
+        x0, x1 = max(0, c.x), min(w, c.x + c.w)
+        patch = screen[y0:y1, x0:x1]
+        art = _art(patch) if patch.size else patch
+        sat = float(cv2.cvtColor(art, cv2.COLOR_BGR2HSV)[:, :, 1].mean()) if art.size else 0.0
+        updated.append(DonateCard(c.name, c.x, c.y, c.w, c.h, sat >= IN_COLOUR))
+    return updated
 
 
 def choose(cards: list[DonateCard], main: list[str], fill: bool) -> DonateCard | None:
@@ -485,7 +509,10 @@ def _title_on(game: Game, screen: np.ndarray | None, win: Layout = CHAT) -> int 
     """The window's offset on this very screenshot (``None``: closed)."""
     if screen is None:
         return None
-    match = game.vision.find(screen, T.DONATE_WINDOW)
+    if screen is getattr(game, "screen", None) and callable(getattr(game, "find", None)):
+        match = game.find(T.DONATE_WINDOW)
+    else:
+        match = game.vision.find(screen, T.DONATE_WINDOW)
     return None if match is None else match.y - win.title_y
 
 
@@ -627,7 +654,7 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
         return fill and pages > 0 and not went_back and any(
             n not in main and not (n in BY_NAME and BY_NAME[n].kind == "siege") for n in coloured)
 
-    screen = game.refresh()
+    screen = game.screen if game.screen is not None else game.refresh()
     dy = _title_on(game, screen, win)
     if dy is not None and to_end:
         # Straight to the row's end, unless what's wanted is in colour
@@ -728,7 +755,8 @@ def _give(game: Game, rows, main: list[str], fill: bool, pictures, limit: int,
             screen = after
             if now_dy != dy:
                 break  # the window moved: its cards are read where it is now
-            here = read_cards(screen, rows, pictures, dy, win)
+            here = _refresh_availability(screen, cards)
+            cards = here
             card = next((c for c in here if c.name == name and c.available and abs(c.x - card.x) < 20), None)
             if card is None or choose(here, wanted(), fill) != card:
                 break  # greyed out, given enough, or something better is on show now
@@ -780,7 +808,6 @@ def _give_requested(game: Game, rows, kinds: tuple[str, ...], pictures, limit: i
         if not n:
             break
         given += n
-        game.screen = None
     return given
 
 

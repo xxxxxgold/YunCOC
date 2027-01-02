@@ -65,7 +65,9 @@ def _button(game: Game):
 def _gift(game: Game):
     """FREE in a card's price's place, whole on the screen; None without one."""
     w, h = game.size
-    for match in game.find_all(T.SHOP_FREE_GIFT, threshold=SURE):
+    top = max((int(h * PRICES) - 40) & ~1, 0)
+    band = Rect(0, top, w, h - top)
+    for match in game.find_all(T.SHOP_FREE_GIFT, threshold=SURE, region=band):
         if match.y > h * PRICES and match.x - SIDE * match.w > 0 and match.x + SIDE * match.w < w and _alone(game, match):
             return match
     return None
@@ -116,8 +118,10 @@ def claim_free(game: Game) -> bool:
     button = _button(game)
     if button is None:
         return False
+    w, h = game.size
+    offers_top = Rect(0, 0, w, max(h // 4, 120))
     game.tap_match(button)
-    if game.wait_for(T.SHOP_OFFERS, OPEN_WAIT) is None:
+    if game.wait_for(T.SHOP_OFFERS, OPEN_WAIT, region=offers_top) is None:
         log.info("Shop: it didn't open on the offers; leaving it")
         return _leave(game)
     game.wait(STILL_WAIT)
@@ -137,7 +141,7 @@ def claim_free(game: Game) -> bool:
     while game.clock() < until:
         game.wait(0.5)
         game.refresh()
-        if game.find(T.SHOP_OFFERS) is None:
+        if game.find(T.SHOP_OFFERS, region=offers_top) is None:
             _put_down(game)
             return True
     log.info("Shop: the free gift didn't come")

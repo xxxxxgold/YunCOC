@@ -32,8 +32,8 @@ import numpy as np
 
 from farmbot.game import Game, T
 from farmbot.tasks.build_list import (HOME, LIST_PAGE, LIST_SWIPE_FROM_BOTTOM, LIST_SWIPE_X, SLOW_SWIPE_MS,
-                                      BuildList, asks_for_gems, close_windows, green_confirm, list_ends_here,
-                                      list_still, open_tab, tab_open, to_top)
+                                      BuildList, _list_top, asks_for_gems, close_windows, green_confirm,
+                                      list_ends_here, list_shown, list_still, open_tab, tab_open, to_top)
 
 log = logging.getLogger(__name__)
 
@@ -223,13 +223,19 @@ def _names(game: Game, lst: BuildList) -> list[tuple[int, str | None]] | None:
 
 
 def _scroll(game: Game) -> bool:
-    """One page down the list; False if it didn't move (the end)."""
+    """One page down the list; False if it didn't move (the end) or the list closed."""
     w, h = game.size
     x, y = w - LIST_SWIPE_X, h - LIST_SWIPE_FROM_BOTTOM
     before = game.refresh().copy()
     game.swipe(x, y, x, y - LIST_PAGE, duration_ms=SLOW_SWIPE_MS)
     game.wait(SCROLL_WAIT)
-    return not list_still(before, game.refresh())
+    after = game.refresh()
+    if not list_shown(game):
+        return False
+    moved = not list_still(before, after)
+    if moved:
+        game.list_scrolled = True
+    return moved
 
 
 def window_title(game: Game, list_y: int) -> str | None:
@@ -251,24 +257,37 @@ def _upgrade(game: Game, name: str, y: int, lst: BuildList) -> str:
     window's green Confirm. "upgraded", or why not: "short" (not enough
     ore), "max" (no Confirm: as high as it goes for now), "gems", "failed"."""
     game.refresh()
-    list_close = game.find(T.CLOSE)
+    top = _list_top(game)
+    list_close = game.find(T.CLOSE, region=top) if top is not None else game.find(T.CLOSE)
     list_y = list_close.y if list_close else 0
     w, _ = game.size
     confirm, title = None, None
+    opened = False
     for _ in range(2):  # a tap just after the tab opens can be missed: once more if nothing opened
         game.tap(w - 280, y)
         deadline = game.clock() + WINDOW_TIMEOUT
+        seen_open = 0
         while game.clock() < deadline:
             game.wait(WINDOW_POLL)
             game.refresh()
+            game.prefetch([(T.UPGRADE_CONFIRM, None), (T.CLOSE, None)])
             confirm = green_confirm(game)
             if confirm is not None:
                 break
-        opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
+            opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
+            if opened:
+                seen_open += 1
+                if seen_open >= 2:
+                    # A window opened without a 1x Confirm: try alternate modal densities once before calling it max.
+                    confirm = green_confirm(game, any_size=True)
+                    break
+        if confirm is None and not opened:
+            opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
+            if opened:
+                confirm = green_confirm(game, any_size=True)
         if confirm is not None or opened:
             break
     if confirm is None:
-        opened = any(m.y > list_y + 40 for m in game.find_all(T.CLOSE))
         log.info("Upgrades: %s: %s", name, "no Confirm (at its highest level for now)" if opened
                  else "its window didn't open")
         close_windows(game, list_y)
@@ -295,7 +314,7 @@ def _upgrade(game: Game, name: str, y: int, lst: BuildList) -> str:
     # gone (None), or the piece's own window now ("Invisibility Vial Level 13",
     # the upgrade's banner over it): its level as the OCR reads it ("Level B")
     # can't be relied on, the question being gone can
-    went = (after_title is None or not asks_to_upgrade(after_title)
+    went = (after_title is None or (bool(after_title) and not asks_to_upgrade(after_title))
             or (before is not None and after is not None and after > before))
     if not went and before is not None and after == before and green_confirm(game) is None:
         went = True  # (now at its highest: the same title, without a Confirm)

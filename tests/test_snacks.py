@@ -193,6 +193,38 @@ def test_a_window_after_use_is_answered_or_closed_never_swiped_under(monkeypatch
     assert game.looks == (2 if used else 1)
 
 
+def test_snacks_guards_missing_templates_and_skips_finally_on_stopped(monkeypatch):
+    import threading
+    from farmbot.game import Stopped
+    from farmbot.geometry import Rect
+
+    game = _Asked(())
+    game.has = lambda name: name != T.SNACK_USE
+    assert snacks.green_ribbons(game, Rect(0, 0, 100, 100)) == []
+    assert snacks.use_snacks(game) == -1
+
+    # When Stopped unwinds mid-use, finally must NOT refresh or tap the box.
+    game2 = _Asked(())
+    game2.stop_event = threading.Event()
+    taps = []
+    refreshes = []
+    game2.tap = lambda x, y: taps.append((x, y))
+    game2.refresh = lambda: refreshes.append(1) or np.zeros((920, 1177, 3), np.uint8)
+    monkeypatch.setattr(snacks, "_box", lambda g: Match("buttons/snack_box", 860, 880, .95, 60, 60))
+    monkeypatch.setattr(snacks, "badge", lambda g, box: np.zeros((2, 2), np.uint8))
+
+    def boom(g, box, band):
+        g.stop_event.set()
+        raise Stopped()
+
+    monkeypatch.setattr(snacks, "_find_green", boom)
+    monkeypatch.setattr(snacks, "_strip_open", lambda g, box: True)
+    with pytest.raises(Stopped):
+        snacks.use_snacks(game2)
+    assert len(taps) == 1  # only the initial tap to open, never a cleanup tap after Stopped
+    assert len(refreshes) == 2  # initial + after open, never a cleanup refresh after Stopped
+
+
 def test_snacks_are_used_unless_switched_off(tmp_path):
     from farmbot.config import Config, load_config
 
