@@ -462,6 +462,23 @@ def test_the_list_is_open_by_its_own_x_not_a_windows(real_vision):
         assert list_shown(game) is shown, name
 
 
+def test_town_hall_row_and_find_row_handle_list_closed(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.tasks import build_list
+
+    game = SimpleNamespace(
+        size=(1177, 920), screen=object(),
+        has=lambda n: True, refresh=lambda: None,
+        find_all=lambda *a, **k: [], swipe=lambda *a, **k: None,
+    )
+    monkeypatch.setattr(build_list, "rows", lambda *a, **k: [])
+    monkeypatch.setattr(build_list, "list_ends_here", lambda g: False)
+    monkeypatch.setattr(build_list, "settle_list", lambda g: (_ for _ in ()).throw(build_list.ListClosed()))
+    row, seen = build_list.town_hall_row(game)
+    assert row is None and seen is False
+    assert build_list.find_row(game, "gold", 1000, "Cannon") is None
+
+
 def test_the_walls_are_told_the_builders_the_upgrades_left_free(monkeypatch):
     from types import SimpleNamespace
 

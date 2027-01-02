@@ -45,7 +45,7 @@ def open_board(game: Game) -> bool:
     if button is None and game.has(T.CG_UNFOLD) and game.click(T.CG_UNFOLD):
         game.wait(UNFOLD_WAIT)
         game.refresh()
-        button = game.find(T.CG_ICON)
+        button = game.find(T.CG_ICON) if game.has(T.CG_ICON) else None
     if button is None and game.has(T.CG_CHOOSE):
         button = game.find(T.CG_CHOOSE)
     if button is None:
@@ -66,7 +66,8 @@ def close_board(game: Game) -> None:
 
     for _ in range(3):
         game.refresh()
-        if game.find(T.CG_TITLE) is None and game.find(T.CG_TRASH_TITLE) is None:
+        trash = game.find(T.CG_TRASH_TITLE) if game.has(T.CG_TRASH_TITLE) else None
+        if game.find(T.CG_TITLE) is None and trash is None:
             return
         if not game.click(T.CG_CLOSE):
             break

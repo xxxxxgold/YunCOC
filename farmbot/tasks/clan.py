@@ -80,6 +80,8 @@ def close_chat(game: Game) -> None:
 
 
 def _close_chat(game: Game) -> None:
+    if not game.has(T.CLOSE_CHAT):
+        return
     game.refresh()
     if game.click(T.CLOSE_CHAT):
         game.wait(CHAT_SLIDE)
@@ -415,7 +417,10 @@ def bubble(screen: np.ndarray, point: tuple[int, int]) -> np.ndarray:
     """The chat bubble beside the button at ``point``, in grey."""
     x, y, w, h = BUBBLE
     x0, y0 = max(0, point[0] + x), max(0, point[1] + y)
-    return cv2.cvtColor(screen[y0:point[1] + y + h, x0:point[0] + x + w], cv2.COLOR_BGR2GRAY)
+    x1, y1 = min(screen.shape[1], point[0] + x + w), min(screen.shape[0], point[1] + y + h)
+    if x1 <= x0 or y1 <= y0:
+        return np.empty((0, 0), np.uint8)
+    return cv2.cvtColor(screen[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
 
 
 def same_bubble(a: np.ndarray, b: np.ndarray) -> bool:
@@ -527,7 +532,8 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
         if not _chat_shown(game):
             break
         chat = game.screen  # the requests' bubbles, before a window covers them
-        requests = [m for m in sorted(game.find_all(T.DONATE), key=lambda m: m.y)
+        chat_area = game.region(CHAT_PANEL)
+        requests = [m for m in sorted(game.find_all(T.DONATE, region=chat_area), key=lambda m: m.y)
                     if not any(same_bubble(bubble(chat, m.point), b) for b in handled)]
         more = further and not (top or back or pages >= CHAT_PAGES)
         if more:
@@ -562,7 +568,7 @@ def donate(game: Game, cfg: ClanConfig, close: bool = True, further: bool = True
         # didn't move): not opened again unless it changes. (One that moved
         # is opened again, gives nothing more, and is known by then.)
         after = game.refresh()
-        still = [m for m in game.find_all(T.DONATE) if abs(m.y - request.y) <= SAME_PLACE]
+        still = [m for m in game.find_all(T.DONATE, region=chat_area) if abs(m.y - request.y) <= SAME_PLACE]
         if still:
             handled.append(bubble(after, still[0].point))
     if pages and not back and _chat_shown(game):

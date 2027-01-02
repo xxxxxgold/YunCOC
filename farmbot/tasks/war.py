@@ -152,7 +152,8 @@ def on_war_screen(game: Game) -> bool:
     the button that switches between the two sides' maps."""
     if not (game.has(T.WAR_RETURN_HOME) and game.find(T.WAR_RETURN_HOME)):
         return False
-    return game.find(T.WAR_TO_ENEMY) is not None or game.find(T.WAR_TO_HOME) is not None
+    return ((game.has(T.WAR_TO_ENEMY) and game.find(T.WAR_TO_ENEMY) is not None)
+            or (game.has(T.WAR_TO_HOME) and game.find(T.WAR_TO_HOME) is not None))
 
 
 def war_button(game: Game) -> Match | None:
@@ -174,7 +175,10 @@ def time_left(game: Game, button: Match) -> timedelta | None:
     or battle day: the button doesn't say which): nothing once it says the
     war has "Ended", None if it can't be read."""
     dx, dy, w, h = CLOCK
-    font = game.vision.font(CLOCK_FONT)
+    try:
+        font = game.vision.font(CLOCK_FONT)
+    except (FileNotFoundError, ValueError):
+        return None
     said = ""
     for style in CLOCK_STYLES:
         read = [font.classify(mask) for mask in segment(game.screen, Rect(button.x + dx, button.y + dy, w, h), style)]
@@ -364,6 +368,8 @@ def attack_button(game: Game) -> Match | None:
 
 def greyed_out(game: Game) -> bool:
     """Whether the panel's Attack! is seen, and grey (``attack_button`` finds none either where there's none)."""
+    if not game.has(T.WAR_ATTACK):
+        return False
     r = PANEL
     panel = game.screen[r.y:r.y + r.h, r.x:r.x + r.w]
     grey = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)

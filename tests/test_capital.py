@@ -858,3 +858,19 @@ def test_a_count_read_off_the_card_is_dropped_in_quick_taps_the_first_time(repo_
     assert bar.count == 1 and len(bar.field) == 10  # never a tap more
     assert game.clock() - start < slow / 2
 
+
+def test_heal_fallback_activates_when_bar_template_found_without_army_count(monkeypatch):
+    from types import SimpleNamespace
+    from farmbot.game import T
+    from farmbot.vision import Match
+
+    seen_card = []
+    game = SimpleNamespace(
+        has=lambda n: n == T.CAPITAL_BATTLE_HEAL,
+        find=lambda n, *a, **k: Match(T.CAPITAL_BATTLE_HEAL, 310, 840, 0.95, 60, 60) if n == T.CAPITAL_BATTLE_HEAL else None,
+    )
+    monkeypatch.setattr(capital, "_heal_miners", lambda g, card, heal_at, dropped: seen_card.append(card))
+    army = capital.Army(troops=[("super_miner", 10)], spells=[], xs=[90])
+    capital._heal(game, army, 0.7, 0.0)
+    assert seen_card == [310]
+

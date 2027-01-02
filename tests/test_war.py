@@ -393,3 +393,20 @@ def test_a_failed_look_at_the_war_is_tried_again_soon_but_not_for_ever(make_game
         waits.append((bot._war_after - now) // timedelta(minutes=1))
         now = bot._war_after
     assert waits == [5, 5, 5, 30, 30, 5] and len(looks) == 6
+
+
+def test_war_helpers_guard_missing_templates_and_font(tmp_path):
+    import numpy as np
+    from farmbot.game import Game, T
+    from farmbot.tasks import war
+    from farmbot.vision import Match, TemplateLibrary, Vision
+
+    class _Dev:
+        def screenshot(self):
+            return np.zeros((920, 1177, 3), np.uint8)
+
+    game = Game(_Dev(), Vision(TemplateLibrary(tmp_path)), reference_height=920)
+    game.refresh()
+    assert war.greyed_out(game) is False
+    assert war.on_war_screen(game) is False
+    assert war.time_left(game, Match(T.WAR_BUTTON, 80, 620, 0.9, 40, 40)) is None

@@ -300,7 +300,6 @@ def _page_down(game: Game, x: int, y: int) -> None:
     game.swipe(x, y, x, y - LIST_PAGE, duration_ms=SLOW_SWIPE_MS)
 
 
-@_swiping
 def town_hall_row(game: Game, kinds: tuple[str, ...] = ("gold",),
                   lst: BuildList = HOME) -> tuple[Row | None, bool]:
     """In a tab sorted Cost Max, the Town Hall's priced row (its upgrade),
@@ -315,22 +314,26 @@ def town_hall_row(game: Game, kinds: tuple[str, ...] = ("gold",),
     everything = replace(lst, left_out=tuple(n for n in lst.left_out if n != T.TOWN_HALL_ROW))
     game.refresh()
     seen = False
-    for _ in range(TOWN_HALL_SCROLLS):
-        names = [m.y for m in game.find_all(T.TOWN_HALL_ROW)]
-        seen = seen or bool(names)
-        found = [r for r in rows(game, kinds, everything)
-                 if any(WALL_ROW_BAND[0] <= n - r.y <= WALL_ROW_BAND[1] for n in names)]
-        if found:
-            return found[0], True
-        if names:
-            return None, True  # there, but its price isn't readable: red
-        if list_ends_here(game):
-            return None, seen  # all of it on show: nothing to scroll to
-        before = game.screen
-        _page_down(game, x, y)
-        settle_list(game)
-        if list_still(before, game.screen):
-            return None, seen
+    try:
+        for _ in range(TOWN_HALL_SCROLLS):
+            names = [m.y for m in game.find_all(T.TOWN_HALL_ROW)]
+            seen = seen or bool(names)
+            found = [r for r in rows(game, kinds, everything)
+                     if any(WALL_ROW_BAND[0] <= n - r.y <= WALL_ROW_BAND[1] for n in names)]
+            if found:
+                return found[0], True
+            if names:
+                return None, True  # there, but its price isn't readable: red
+            if list_ends_here(game):
+                return None, seen  # all of it on show: nothing to scroll to
+            before = game.screen
+            _page_down(game, x, y)
+            settle_list(game)
+            if list_still(before, game.screen):
+                return None, seen
+    except ListClosed:
+        log.warning("Upgrades: the list closed under a swipe; not swiping on (the village would be dragged)")
+        return None, seen
     return None, seen
 
 
@@ -559,6 +562,7 @@ def picked_rows(game: Game, budget: dict[str, int], lst: BuildList, picks: tuple
     return out
 
 
+@_swiping
 def find_row(game: Game, kind: str, price: int, name: str, lst: BuildList = HOME,
              which: str = "buildings") -> Row | None:
     """Bring back into view the row of ``name`` priced ``price`` in
@@ -818,7 +822,10 @@ def place(game: Game) -> bool:
 
 def list_shown(game: Game) -> bool:
     """Whether the list is open: its own X, top right (a window's X sits lower)."""
-    return any(m.y < LIST_TOP for m in game.find_all(T.CLOSE))
+    size = getattr(game, "size", None)
+    top = (Rect(0, 0, size[0], min(size[1], LIST_TOP + 60))
+           if isinstance(size, tuple) and len(size) == 2 and size[0] > 0 and size[1] > 0 else None)
+    return any(m.y < LIST_TOP for m in game.find_all(T.CLOSE, region=top))
 
 
 def free_rows(game: Game, lst: BuildList = HOME) -> list[Match]:
