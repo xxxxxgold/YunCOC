@@ -18,7 +18,7 @@ from farmbot.timings import Timings
 from farmbot.notify import Notifier
 from farmbot.config import AttackConfig, BotConfig, Config, search_minimums_for, unreachable_minimums, unreachable_note
 from farmbot.device import Device, DeviceError, GameNotInstalled, GaveUp
-from farmbot.game import Game, GameNotInFront, Stopped, T, TakenOver, off_centre, view_shift
+from farmbot.game import CENTRE_NEAR, Game, GameNotInFront, Stopped, T, TakenOver, off_centre, view_shift
 from farmbot.history import AttackRecord
 # (What's imported in this block and used only in farmbot/botparts now is kept, as are the names that
 # moved there: farmbot.bot.<name> is how tests and older code reach them)
@@ -518,7 +518,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             while (screen := screens.identify(self.game)) is screens.Screen.UNKNOWN:
                 if self.game.clock() >= words_at:  # still loading, or the game's update window (its words)
                     words_at = self.game.clock() + UPDATE_LOOK
-                    if self._update_game(package):
+                    is_real = getattr(self._update_game, "__func__", None) is Bot._update_game
+                    if (self._update_game(package, refresh=False) if is_real else self._update_game(package)):
                         deadline = self.game.clock() + STARTUP_TIMEOUT
                         continue
                 if self.game.clock() >= deadline:
@@ -532,7 +533,11 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self._home_view, self._home_fresh = None, True
                 # Its "Update Available!" window can also open over the loaded village, which then
                 # reads as home round it: its words are looked for once each start.
-                self._update_game(package)
+                is_real = getattr(self._update_game, "__func__", None) is Bot._update_game
+                if is_real:
+                    self._update_game(package, refresh=False)
+                else:
+                    self._update_game(package)
                 return
             log.info("The game closed while loading; starting it again")
 
@@ -619,7 +624,8 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         screen = self.game.screen
         if screen is not None and screen is getattr(self, "_stars_screen", None):
             return self._stars_cached
-        self.game.refresh()
+        if screen is None:
+            self.game.refresh()
         stars = self._bonus_before = starbonus.read(self.game)  # (also: whether a window can follow the battle)
         due = None if not self.config.attack.star_bonus or stars is None or stars.done else stars
         self._stars_screen, self._stars_cached = self.game.screen, due
@@ -910,17 +916,20 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 # quick ones of Game.recentre fling the map on (one of 219
                 # px moved it 330), and missed by 30 to 100 px.
                 returned = False
+                dragged = False
                 for _ in range(village.OBSTACLE_PUT_BACK):
                     shift = view_shift(centred, self.game.refresh())
+                    dragged = False
                     if shift is None:
                         break
-                    if off_centre(centred, self.game.screen) is None:
+                    if max(abs(shift[0]), abs(shift[1])) <= CENTRE_NEAR:
                         returned = True
                         break
                     self.game._drag_view(*middle, -shift[0], -shift[1])
-                if not returned:
+                    dragged = True
+                if not returned and dragged:
                     shift = view_shift(centred, self.game.refresh())
-                    returned = shift is not None and off_centre(centred, self.game.screen) is None
+                    returned = shift is not None and max(abs(shift[0]), abs(shift[1])) <= CENTRE_NEAR
                 if not returned:
                     log.info("The village view didn't go back after looking behind the buttons: obstacles left for now")
                     break
@@ -1009,6 +1018,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         cfg = self.config
         self.game.habits = cfg.human.active()  # a profile switched in may differ
         self.game.during_wait = None  # (a battle that failed part way: no more looks for its reward popups)
+        self.game.bar_shift, self.game.bar_top = (), None
         self._closed_for = None  # playing: whatever it was closed for is over
         self._tire()
         self.ensure_game_running()
@@ -1172,10 +1182,14 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                                self.village.town_hall if self.village else None, target, room)
         kept.battle(fills=tuner.fills_storages(target, room))
         self.game.castle_awaited = self._castle_awaited()  # (what came for a war attack isn't spent here)
-        self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
-                                            for_stars=for_stars,
-                                            push=False,  # (fought to its end; the sides stay the army's)
-                                            village=self.village)
+        try:
+            self._pending.taken = attack.attack(self.game, learning.cfg, target, room=room,
+                                                for_stars=for_stars,
+                                                push=False,  # (fought to its end; the sides stay the army's)
+                                                village=self.village)
+        finally:
+            self.game.during_wait = None
+            self.game.bar_shift, self.game.bar_top = (), None
         fought = getattr(self.game, "last_result", None)
         if fought is not None:
             self._pending.stars, self._pending.damage = fought.stars, fought.damage
@@ -1431,6 +1445,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         except Stopped:
             log.info("Stopped")
         except Exception as exc:
+            try:
+                self._settle_attack(None)
+            except Exception:  # noqa: BLE001 - never mask the stop cause
+                log.debug("Couldn't settle pending attack on stop", exc_info=True)
             rec = getattr(self.game, "recorder", None)
             if rec is not None:
                 rec.record_error("bot_stopped", str(exc), where=diag.where(exc), screen=self.game.screen)
@@ -1496,7 +1514,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         Resume. What the dropped round was in the middle of is forgotten."""
         game, minutes, watcher = self.game, self.config.bot.manual_wait, self._watcher
         log.info("You're playing in the emulator: farming again once it's left alone for %d min", minutes)
-        game.during_wait, game.later_spells, game.bar_shift, game.screen = None, [], (), None
+        game.during_wait, game.later_spells, game.bar_shift, game.bar_top, game.screen = None, [], (), None, None
         self.status(f"You're playing in the emulator: farming again {minutes} min after your last click")
         while (self.config.bot.manual_pause and not self.pause_event.is_set()
                and (left := watcher.left(minutes * 60)) > 0):
@@ -1561,16 +1579,18 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 self._round_failed(exc)
             except search.SearchBlocked as exc:  # a battle left midway: closing the game a while clears it
                 if self._too_often("blocked", exc):
-                    self._round_failed(exc)
+                    if self._round_failed(exc):
+                        continue
                 else:
                     self._wait_out_blocked(exc)
+                    continue
             except screens.MaintenanceBreak as exc:  # over in an hour or so: waited out
                 self._wait_out_maintenance(exc)
                 continue
             except village.OtherDevice:  # you're playing it elsewhere: left to you a while
                 self._wait_for_other_device()
                 continue
-            except (screens.NotLoggedIn, SameAccount, GameNotInstalled,
+            except (screens.NotLoggedIn, SameAccount, GameNotInstalled, GaveUp,
                     builder.DeploymentCountError) as exc:  # restarting won't help
                 log.error("%s: stopping", exc)
                 self._record_trace_error(type(exc).__name__, str(exc), diag.where(exc))
@@ -1593,13 +1613,15 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                         self.recover()
                     except village.OtherDevice:
                         self._wait_for_other_device()
+                        continue
                     except (Stopped, GaveUp, GameNotInstalled):
                         raise
                     except Exception as again:  # noqa: BLE001 - the next round tries again
                         log.error("Recovery failed: %s", diag.failure(again))
                     self._rest_after_round(max(self.config.bot.loop_delay, IDLE_WAIT))
                     continue
-                self._round_failed(exc)
+                if self._round_failed(exc):
+                    continue
             self.take_break()
             if not attacked and not self.errors and self.playing() != playing_before:
                 # Switched villages (e.g. Home storages full -> Builder Base): move straight on
@@ -1623,9 +1645,10 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
         log.warning("%s: %d times in a row now, so it counts as a failed round", exc, self._repeats[what])
         return True
 
-    def _round_failed(self, exc: Exception) -> None:
+    def _round_failed(self, exc: Exception) -> bool:
         """A round failed (not one to stop on): counted, its screen kept, and the game restarted.
-        Raises :class:`RoundsFailed` after MAX_CONSECUTIVE_ERRORS in a row."""
+        Raises :class:`RoundsFailed` after MAX_CONSECUTIVE_ERRORS in a row.
+        Returns True when recovery already waited out ``OtherDevice`` so the caller skips idle wait."""
         if not isinstance(exc, DeviceError):
             is_real = getattr(self._update_game, "__func__", None) is Bot._update_game
             updated = (self._update_game(self.config.device.package, refresh=False) if is_real
@@ -1635,7 +1658,7 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
                 # the start's look): what the round's taps hit. Updated, the game is started again.
                 log.warning("A round failed under the game's update window (%s): updated it instead of restarting",
                             diag.failure(exc))
-                return
+                return False
         self.errors += 1
         log.error("Cycle failed (%d in a row): %s [%s]", self.errors, diag.failure(exc),
                   self._diagnostics())
@@ -1655,7 +1678,9 @@ class Bot(ScheduleMixin, ClanMixin, ClanGamesMixin, WarsMixin, BuilderBaseMixin,
             self.recover()
         except village.OtherDevice:  # the game restarted onto "Another device is connecting": left to you
             self._wait_for_other_device()
+            return True
         except (Stopped, GaveUp, GameNotInstalled):  # GaveUp: the emulator was started 3 times, never answering
             raise
         except Exception as exc:  # the next round tries again
             log.error("Recovery failed: %s", diag.failure(exc))
+        return False

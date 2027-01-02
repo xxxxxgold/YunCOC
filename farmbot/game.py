@@ -19,7 +19,8 @@ from farmbot.device import Device
 from farmbot.timings import Ledger
 from farmbot.geometry import Rect
 from farmbot.text import TextStyle
-from farmbot.vision import Match, Vision, _resized, _scale_pool, _score, best_scale, match_template, passing_scale
+from farmbot.vision import (Match, Vision, _at_size, _half, _resized, _scale_pool, _score, best_scale,
+                            match_template, passing_scale)
 # (What farmbot/gameparts holds, and what's imported here only for it, stays farmbot.game.<name>)
 from farmbot.gameparts.names import T
 from farmbot.gameparts.scale import (ANCHORS, COARSE_MARGIN, detect_ui_scale, normalize, normalize_screen,
@@ -33,6 +34,7 @@ log = logging.getLogger(__name__)
 
 WATCH_EVERY = 0.5  # s: in battle, how often a longer wait looks for a reward popup
 CALIBRATE_RETRY = 5.0  # seconds before an anchor that didn't give the UI scale is measured again
+ANY_SIZE_REST = 15  # misses before a learned ANY_SIZE template re-runs its 36-scale fallback sweep
 
 # Window buttons that give the windows' size when it isn't the HUD's: MuMu
 # draws the game's windows (the battle menu, the army screen) about 0.95x the
@@ -165,6 +167,7 @@ class Game:
         # the game loads it's tried again every CALIBRATE_RETRY seconds, not on every screenshot.
         self._calibration_tried: dict[str, float] = {}
         self._any_sizes: dict[str, float] = {}  # ANY_SIZE picture -> the size it last matched at
+        self._any_rest: dict[str, int] = {}  # learned ANY_SIZE picture -> misses left before re-sweeping all scales
         self._selected_sizes: dict[str, float] = {}  # the same, under a selected building (no list open)
         self._zoomed_views: list[np.ndarray] = []  # recent screens full zoom-outs ended on
         # Finds on the screenshot in ``_seen_on``: (name, threshold, region) -> matches.
@@ -345,6 +348,12 @@ class Game:
         # Sizes found before were relative to the old scale.
         self.vision.scales.clear()
         self.vision.scales.update(self.picture_scales)
+        self.vision._rest.clear()
+        self.vision._nearly.clear()
+        self._any_sizes.clear()
+        self._any_rest.clear()
+        self._selected_sizes.clear()
+        self._seen_on = None
         self._rescale()
         return True
 
@@ -365,14 +374,13 @@ class Game:
             if score >= threshold and abs(size - now) >= 0.02:
                 log.info("Windows on this screen are %.2fx the pictures' size; looking for their buttons at it", size)
                 self.window_scale = size
+                self.vision.window_scale = size
                 self.vision.scales.clear()  # sizes found before were relative to the old one
                 self.vision.scales.update(self.picture_scales)
                 self.vision.scales.setdefault(tname, size)
-                if self.raw is not None:
-                    self._rescale()
-                else:
-                    self.vision.window_scale = size
-                    self._seen_on = None
+                self.vision._rest.clear()
+                self.vision._nearly.clear()
+                self._seen_on = None
                 return True
         return False
 
@@ -390,6 +398,13 @@ class Game:
         self.ui_scale = scale
         self.vision.scales.clear()
         self.vision.scales.update(self.picture_scales)
+        self.vision._rest.clear()
+        self.vision._nearly.clear()
+        self._any_sizes.clear()
+        self._any_rest.clear()
+        self._selected_sizes.clear()
+        self._zoomed_views.clear()
+        self.zoom_reference = None
         self._seen_on = None
         self._rescale()
         return True
@@ -401,7 +416,7 @@ class Game:
         best = 0.0
         for tname, image in self.vision.library.get(name):
             for size in {1.0, self.vision.scales.get(tname, 1.0), self.vision.window_scale}:
-                best = max(best, _score(screen, _resized(image, size), region))
+                best = max(best, _score(screen, _at_size(image, size), region))
         return best
 
     def scores(self, *names: str) -> str:
@@ -455,8 +470,9 @@ class Game:
         if not cached:
             found = self.vision.find_all(screen, name, threshold, region)
             if not found and name in ANY_SIZE:
-                found = self._find_any_size(screen, name, threshold, region)
+                found = self._find_any_size(screen, name, threshold, region, throttle=True)
             if not found and name in WINDOW_ANCHORS and self._calibrate_window(screen, name, threshold, region):
+                self._seen_on, self._seen = self.screen, {}
                 found = self.vision.find_all(self.screen, name, threshold, region)
             self._seen[key] = found
         result = list(self._seen[key])
@@ -491,6 +507,8 @@ class Game:
                 and self.has(name) and self.vision.library.has(name)]
         if len(todo) < 2:
             return
+        if any(region is None for _, region in todo):
+            _half(screen)  # build the shared full-screen pyramid once before worker threads fan out
         pool = find_pool()
         futures = [(name, region, pool.submit(self.vision.find_all, screen, name, None, region))
                    for name, region in todo]
@@ -526,22 +544,33 @@ class Game:
         return found
 
     def _find_any_size(self, screen: np.ndarray, name: str, threshold: float | None,
-                       region: Rect | None, sizes: tuple[float, ...] = ANY_SIZES) -> list[Match]:
+                       region: Rect | None, sizes: tuple[float, ...] = ANY_SIZES,
+                       throttle: bool = False) -> list[Match]:
         """``name`` at a size near one of ``sizes`` (the one that last
         matched is tried first, on its own: quick)."""
         threshold = self.vision.default_threshold if threshold is None else threshold
         for tname, image in self.vision.library.get(name):
             last = self._any_sizes.get(tname)
             if last:
-                found = match_template(screen, _resized(image, last), threshold, region, tname)
+                found = match_template(screen, _at_size(image, last), threshold, region, tname)
                 if found:
+                    self._any_rest.pop(tname, None)
                     return found
+                if throttle:
+                    left = self._any_rest.get(tname, 0)
+                    if left > 0:
+                        self._any_rest[tname] = left - 1
+                        continue
+            skip = (image, _at_size(image, last)) if last else (image,)
             # (Only a size that passes is of use. Each looked for at full size, eight at once, took 400 MB.)
-            size, score = passing_scale(screen, image, list(sizes), region, threshold)
+            size, score = passing_scale(screen, image, list(sizes), region, threshold, skip=skip)
             if score >= threshold:
                 log.debug("%s found at %.2fx its picture's size", tname, size)
                 self._any_sizes[tname] = size
-                return match_template(screen, _resized(image, size), threshold, region, tname)
+                self._any_rest.pop(tname, None)
+                return match_template(screen, _at_size(image, size), threshold, region, tname)
+            if throttle and last:
+                self._any_rest[tname] = ANY_SIZE_REST
         return []
 
     def likeness(self, name: str) -> float:
@@ -569,9 +598,8 @@ class Game:
         """Raise ``GameNotInFront`` if another app has come in front of the
         game (a crash drops to the emulator's home screen, whose icons and
         ads the next taps would open). Looked at every FRONT_CHECK seconds.
-        First, ``TakenOver`` if you're playing in the emulator."""
-        if self.hands_off is not None and self.hands_off():
-            raise TakenOver
+        First, ``Stopped`` / ``TakenOver`` if stopped or you're playing in the emulator."""
+        self.check_stopped()
         if not self.package or self.clock() - self._front_checked < FRONT_CHECK:
             return
         front = self.device.foreground_package()
@@ -913,7 +941,7 @@ class Game:
                     if score < self.vision.default_threshold:
                         continue
                     self._selected_sizes[tname] = size
-                if match_template(self.screen, _resized(image, size), self.vision.default_threshold, below, tname):
+                if match_template(self.screen, _at_size(image, size), self.vision.default_threshold, below, tname):
                     return True
         return False
 
@@ -978,9 +1006,9 @@ class Game:
         if not self.uses("scout_look"):
             return
         began = self.clock()
-        w, h = self.size
-        cx, cy = w // 2, round(h * SCOUT_Y)
         before = self.refresh().copy()
+        h, w = before.shape[:2]
+        cx, cy = w // 2, round(h * SCOUT_Y)
         dx, dy = human.scout_drag(self.rng)
         self._drag_view(cx, cy, dx, dy)
         self.wait(human.pause(self.rng, human.SCOUT_LOOK, spread=0.3, shortest=0.5), exact=True)
@@ -998,11 +1026,14 @@ class Game:
         the game centred it), if it has moved more than CENTRE_NEAR px. The
         drags go through the middle of the screen. Returns how far it had
         moved, or None if it hadn't (or the two views couldn't be matched)."""
-        w, h = self.size
-        cx, cy = w // 2, round(h * SCOUT_Y)
         first = None
+        cx = cy = 0
         for _ in range(RECENTRE_DRAGS):  # one drag; a second only if the first fell short
-            shift = off_centre(reference, self.refresh())
+            curr = self.refresh()
+            if not cx:
+                h, w = curr.shape[:2]
+                cx, cy = w // 2, round(h * SCOUT_Y)
+            shift = off_centre(reference, curr)
             if shift is None:
                 break
             if first is None:
@@ -1014,7 +1045,7 @@ class Game:
         if first is not None:
             # Still all the way out, only moved: wait for swipe inertia to settle so the kept
             # reference frame isn't caught mid-coast (which would make the next zoom-out pinch again).
-            prev = self.refresh()
+            prev = self.screen if self.screen is not None else self.refresh()
             for _ in range(RECENTRE_COAST_CHECKS):
                 self.wait(RECENTRE_SETTLE, exact=True)
                 curr = self.refresh()

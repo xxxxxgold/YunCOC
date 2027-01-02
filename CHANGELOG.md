@@ -7,6 +7,10 @@
 ## [未发布]
 
 ### 优化
+- **核心判屏预取、可变尺度防空扫、视觉模板缓存与主循环冗余截屏全面提速**：
+  - `game.py` 在 `prefetch()` 派发并行查找前先主线程预热一次 `_half(screen)`（消除多线程首次踩踏重复构建 6–8 份全屏图像金字塔，`screens.identify()` 实测耗时下降约 `15.7%`）；为已学习尺度的 `ANY_SIZE` 按钮（`T.UPGRADE` / `T.UPGRADE_MORE` / `T.ADD_WALL`）引入 `ANY_SIZE_REST`（15 次未命中休眠）节流并统一改用 `_at_size()` 缓存缩放图，避免刷墙轮询未命中时每次触发 133–973ms 的 36 尺度全扫。
+  - `vision.py` 为 `passing_scale()` 引入一次性 `_ephemeral=True` 路径跳过 16 次 `_shifted_score` 预检与 `_made` 缓存污染；将 `_MADE_MOST` 由 `512` 扩至 `2048` 并在命中时执行 LRU 提权以常驻高频 HUD 模板；让 `Vision._there_now()` 直接返回命中结果供 `_find_picture()` 复用并统一 `likeness()` 使用 `_at_size()`。
+  - `bot.py` 与 `game.py` 消除 `ensure_game_running()`（`_update_game(refresh=False)`）、`_stars_to_earn()`（复用刚读库截屏）、`look_around()`、`recentre()` 中的冗余 ADB 截屏，以及 `_remove_home_obstacles()` 归位循环内重复执行 ORB `BFMatcher` 的二次 `off_centre()` 计算。
 - **战斗结算轮询预取、英雄模板灰度缓存与守护者判别提速**：
   - `attackparts/heroes.py` 与 `tasks/attack.py` 为 `hero_pictures()` 增加按图库对象键控的灰度模板缓存，在 `name_heroes()` 中每个平移窗口仅执行一次卡面灰度转换，并在 `_revive_one()` 中跳过已识别英雄的 x 坐标槽位。
   - `tasks/attack.py` 在 `finish_battle()` 与 `_wait_for_result()` 中启用 `game.prefetch()` 并行预取回村/断线/结束按钮，并将 `T.END_BATTLE` 查找与点击收敛至左下角 `screens.end_battle_region(game)`；`attackparts/ending.py` 的 `StarStay.look()` 直接复用 `finish_battle()` 同帧已读取的摧毁率与星数（避免双倍 OCR）；`set_warden_mode()` 优先判断守护者在场再决定是否识别兵种并复用 `_attack_body()` 已读兵数与流派。
@@ -92,6 +96,10 @@
   - 收敛 `T.END_BATTLE` 检索至左下角 14.4% 区域（覆盖 `screens.identify()`、`popups.leave_battle()`、战斗开局/结束/点位与夜世界撤退）、`build_list.upgrade_row()` / `upgrade._open_list()` / `equipment._upgrade()` 顶栏 `T.CLOSE` 区域及商店 `SHOP_FREE_GIFT`（底 20%）与 `SHOP_OFFERS`（顶 25%）区域；`donate.py` 复用 `game.find` 标题缓存、同位置点击仅复检卡面饱和度并消除 `_give_requested()` 每单位 2 次冗余截屏；`device.foreground_package()` 优先改用轻量 `dumpsys window displays`（数据量缩减 ~3×，旧版安卓自动回退并缓存）；消除进攻前读兵栏（`_cards_like()`、`warden_card()`、`read_army_and_base()`、`commander._begin()`）、`game.zoom_out()` 首轮捏合前、部落聊天连续步骤及部落战翻页（`war.step()`）的冗余截屏；消除坐船与夜世界收菜的背靠背重复 `zoom_out()`，并为 `go_to_builder_base()` 补齐 `BATTLE_AREA` 区域收敛，在 `search._wait_for_base()` 与 `build_list.upgrade_row()` 轮询中加入并行模板预取，收敛建造列表右侧面板检索范围（`_left_out()`、`town_hall_row()`）。
 
 ### 修复
+- **主循环战中异常状态清理、`GaveUp` 误吞、缩放校准缓存失效与 ADB 链路永久降级修复**：
+  - `bot.py` 为 `cycle()` 内的 `attack.attack()` 增加 `try...finally` 强制清理 `during_wait` / `bar_shift` / `bar_top` 并同步修复 `_wait_for_you()` 漏清 `bar_top`；将 `GaveUp` 加入 `_rounds()` 不可恢复异常列表避免 `hand_off(0)` 失效后多做 3 轮无效重启；在 `run()` 致命退出前先安全结算 `_pending` 战绩记录；为 `SearchBlocked` 与 `recover()` 中的 `OtherDevice` 补齐 `continue` 跳过无意义的 60–90 秒空闲等待。
+  - `game.py` 修复 `_calibrate_window()` 在基准高度屏幕上未失效 `_seen`、在缩放屏幕上把新结果写入已废弃 `_seen` 字典以及校准/重校准后遗留 `vision._rest` / `_nearly` / `_any_sizes` / `_selected_sizes` / `_zoomed_views` 陈旧缓存的问题；在 `check_in_front()` 入口统一调用 `check_stopped()` 确保 `tap()` / `swipe()` / `zoom_out()` 即时响应停止信号。
+  - `device.py` 修复偶发空帧/截断原始截屏永久将 `AdbDevice` 降级为慢速 PNG、以及应用切换瞬间 `mCurrentFocus=null` 永久将 `foreground_package()` 降级为全量 `dumpsys window` 的缺陷；将 `_write_taps()` 可变间隔触控回放按 25 次拆批并使用紧凑 `skip=i` 防止旧版 `adbd` 4KB 命令超长禁用快速连点；在 `_reconnecting()` 与 `tap_many()` 排除 Android Shell 退出码 127（`cmd: not found`）误触发断线重连并在休眠前即时响应 `stop_asked()`。
 - **战斗收尾状态残留、多波次零兵误点、奖励卡延后失踪与致命异常吞没修复**：
   - `tasks/attack.py` 在 `finish_battle()` 的无回村图强退分支（`game.wait(3)` 前）及主循环自然结束后（`read_result` / `return_home` 前）立即清理 `bar_shift`、`bar_top`、`during_wait`、`later_spells` 与 `recharging`，防止自然结束后的“回营”点击发生坐标偏移或在桌面持续触发奖励监控。
   - `tasks/attack.py` 修复 `deploy_card()` 对剩余数为 `0` 或已灰卡仍派发点击、多波次非末波 `remaining == 0` 继续点击空卡，以及 `open_funnel(how="troops")` 在首卡兵力不足 `2 * FUNNEL_TROOPS` 时溢出点到下一张卡的缺陷。

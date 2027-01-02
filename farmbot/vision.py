@@ -152,6 +152,8 @@ def match_template(
     min_distance: int | None = None,
     mask: np.ndarray | None = None,
     quarter: float | None = None,
+    *,
+    _ephemeral: bool = False,
 ) -> list[Match]:
     """All matches of one template above ``threshold``, best first.
 
@@ -176,7 +178,7 @@ def match_template(
             ys, xs = np.where(scores >= threshold)
             hits = [(float(scores[y, x]), int(x), int(y)) for y, x in zip(ys, xs)]
     else:
-        hits = _coarse_hits(area, template, threshold, quarter)
+        hits = _coarse_hits(area, template, threshold, quarter, _ephemeral=_ephemeral)
     if hits is None:
         scores = _full_scores(area, template)
         ys, xs = np.where(scores >= threshold)
@@ -596,7 +598,7 @@ class _Small:
 
 # What's made from a picture (its small sizes, the picture at the window's
 # size), kept while the picture is: the library hands out the same arrays.
-_MADE_MOST = 512
+_MADE_MOST = 2048
 _made: dict[tuple, tuple[object, object]] = {}
 _made_lock = threading.RLock()  # (as _halves_lock: a picture freed while it's held drops its entries)
 
@@ -607,6 +609,7 @@ def _keep_made(image: np.ndarray, what: object, make: Callable[[], object]) -> o
     with _made_lock:
         kept = _made.get(key)
         if kept is not None and kept[0]() is image:
+            _made[key] = _made.pop(key)  # promote to MRU so hot HUD templates stay resident
             return kept[1]
     value = make()
 
@@ -617,6 +620,7 @@ def _keep_made(image: np.ndarray, what: object, make: Callable[[], object]) -> o
                 del made[key]
 
     with _made_lock:
+        _made.pop(key, None)
         while len(_made) >= _MADE_MOST:
             del _made[next(iter(_made))]
         _made[key] = (weakref.ref(image, forget), value)
@@ -631,6 +635,7 @@ def _keep_made_pair(image: np.ndarray, tag: str, mask: np.ndarray, make: Callabl
         if kept is not None and kept[0]() is image:
             mask_ref, val = kept[1]
             if mask_ref() is mask:
+                _made[key] = _made.pop(key)
                 return val
     val = make()
 
@@ -805,8 +810,17 @@ def _best_beside(small: _Level, picture: _Small, xs: np.ndarray, ys: np.ndarray,
     return sorted(set(zip((xs[passes] + dx - 1).tolist(), (ys[passes] + dy - 1).tolist())))
 
 
+def _smaller_ephemeral(template: np.ndarray) -> _Small:
+    """One-shot half-size prep for throwaway resizes (skips 16x _shifted_score & _made churn)."""
+    half = _halved(template)
+    if half.ndim != 3 or half.shape[2] != 3:
+        return _Small(half, None, 0.0, None, 0.0, (_Zeroed(half), None, None))
+    grey = cv2.cvtColor(half, cv2.COLOR_BGR2GRAY)
+    return _Small(half, grey, float(grey.std()), None, 0.0, (_Zeroed(half), _Zeroed(grey), None))
+
+
 def _coarse_hits(area: np.ndarray, template: np.ndarray, threshold: float,
-                 quarter: float | None = None) -> list[tuple[float, int, int]] | None:
+                 quarter: float | None = None, *, _ephemeral: bool = False) -> list[tuple[float, int, int]] | None:
     """``(score, x, y)`` of every full-size position scoring ``threshold``
     or more (top-left corners in ``area``), found coarse to fine; ``None``
     when the picture is too small for it, or too much comes near."""
@@ -814,7 +828,8 @@ def _coarse_hits(area: np.ndarray, template: np.ndarray, threshold: float,
     if min(th, tw) < COARSE_MIN or min(area.shape[:2]) < 2 * min(th, tw):
         return None
     small, grey, tiny = _half(area)
-    spots = _coarse_spots(small, grey, tiny, _smaller(template), threshold - COARSE_DROP, quarter)
+    pic = _smaller_ephemeral(template) if _ephemeral else _smaller(template)
+    spots = _coarse_spots(small, grey, tiny, pic, threshold - COARSE_DROP, quarter)
     if not spots:
         return spots
     found: dict[tuple[int, int], float] = {}
@@ -880,7 +895,7 @@ def passing_scale(screen: np.ndarray, template: np.ndarray, sizes: list[float], 
         return (1.0, 0.0)
 
     def score(pair: tuple[float, np.ndarray]) -> float:
-        return max((m.score for m in match_template(screen, pair[1], threshold, region)), default=0.0)
+        return max((m.score for m in match_template(screen, pair[1], threshold, region, _ephemeral=True)), default=0.0)
 
     area = _crop(screen, region)[0]
     if min(area.shape[:2]) >= COARSE_MIN:
@@ -1037,10 +1052,17 @@ class Vision:
         # 860 x 672 screen, popping in) mustn't lock that size in. Looked at
         # again now and then (each look costs a match).
         relook = self.scales.get(tname) == 1.0 and tname not in self.fixed_scales
-        if not found and self.adaptive and (tname not in self.scales or relook) and self.window_scale != 1.0 \
-                and (self._ready(tname) or self._there_now(screen, image, tname, threshold, region)):
-            nearly = match_template(screen, _at_size(image, self.window_scale), threshold - ADAPTIVE_NEAR, region,
-                                    quarter=QUARTER_NEAR if threshold - COARSE_DROP >= QUARTER_FROM else None)
+        if not found and self.adaptive and (tname not in self.scales or relook) and self.window_scale != 1.0:
+            if self._ready(tname):
+                nearly = match_template(screen, _at_size(image, self.window_scale), threshold - ADAPTIVE_NEAR, region,
+                                        quarter=QUARTER_NEAR if threshold - COARSE_DROP >= QUARTER_FROM else None)
+            elif there := self._there_now(screen, image, tname, threshold, region):
+                self.scales[tname] = self.window_scale
+                self._rest.pop(tname, None)
+                self._nearly.discard(tname)
+                return there
+            else:
+                nearly = []
             if nearly:
                 # Most misses are buttons that simply aren't on screen: one
                 # look at the window size rules them out before the fine search.
@@ -1076,18 +1098,19 @@ class Vision:
 
     def likeness(self, screen: np.ndarray, image: np.ndarray) -> float:
         """Best score of ``image`` at its own size or the window's."""
-        return max(_score(screen, _resized(image, s)) for s in {1.0, self.window_scale})
+        return max(_score(screen, _at_size(image, s)) for s in {1.0, self.window_scale})
 
     def _two_sizes(self, tname: str) -> bool:
         return any(tname == n or tname.startswith(n + "/") for n in self.two_sizes)
 
     def _there_now(self, screen: np.ndarray, image: np.ndarray, tname: str, threshold: float,
-                   region: Rect | None) -> bool:
+                   region: Rect | None) -> list[Match]:
         """Resting after a near miss, whether the picture now passes at the
         window size: a button caught popping in mustn't go unseen for the
         whole rest (the search's Next is only waited for so long)."""
-        return tname in self._nearly and bool(
-            match_template(screen, _at_size(image, self.window_scale), threshold, region))
+        if tname not in self._nearly:
+            return []
+        return match_template(screen, _at_size(image, self.window_scale), threshold, region, tname)
 
     def _ready(self, tname: str) -> bool:
         """Whether a fine size search for ``tname`` may run now (after one

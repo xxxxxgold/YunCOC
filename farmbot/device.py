@@ -174,7 +174,18 @@ DRAG_FILE = "/data/local/tmp/farmbot_drag"
 RELEASE_FILE = "/data/local/tmp/farmbot_release"
 PINCH_STEPS = 12
 INPUT_TAPS_PER_SHELL = 40  # keeps the fallback command short enough for old adb
+FAST_TAPS_PER_SHELL = 25  # keeps variable-pause touchscreen playback under old adbd's 4 KB shell cap
 TOUCH_LOOK_AGAIN = 30.0  # s after a touchscreen look that failed (a DeviceError) before the next
+
+
+def _is_dropped(exc: DeviceError) -> bool:
+    """Whether ``exc`` is an ADB transport drop (excluding Android shell command-not-found exit 127)."""
+    msg = str(exc)
+    if UNREACHED.search(msg) or "closed" in msg:
+        return True
+    if msg.startswith("adb failed (127)") or ": not found" in msg:
+        return False
+    return any(s in msg for s in DROPPED)
 
 
 class AdbDevice:
@@ -189,6 +200,7 @@ class AdbDevice:
         self._server = ["-P", str(server_port)] if server_port else []
         self._run = runner
         self._raw_screencap = True  # until the device sends something we can't decode
+        self._raw_ok = False  # True once raw screencap has decoded cleanly (transient empty frames won't disable it)
         self._touch: TouchScreen | None | bool = None  # None: not looked for yet; False: none usable
         self._touch_look_at = 0.0  # (monotonic) not before then: a look that failed waits TOUCH_LOOK_AGAIN
         # Tap bursts are written to the touchscreen. Switched off when they don't reach the game; pinches
@@ -225,17 +237,21 @@ class AdbDevice:
         try:
             out = send()
         except DeviceError as exc:
-            if not any(s in str(exc) for s in DROPPED):
+            if not _is_dropped(exc):
                 raise
             lost = exc
         else:
             self._gone = False
             return out
+        if self.stop_asked():
+            raise lost
         log.info("Lost the connection to %s; reconnecting", self.serial)
         since = _clock()
         time.sleep(1 if ":" in self.serial else 3)  # an emulator-NNNN serial is found again by itself
         afresh = "offline" in str(lost)
         while True:
+            if self.stop_asked():
+                raise lost
             try:
                 self.connect(afresh=afresh)
                 out = send()
@@ -253,6 +269,8 @@ class AdbDevice:
                 if _clock() - since >= RECONNECT_EVERY:
                     log.info("Connected to %s again after %.0fs", self.serial, _clock() - since)
                 return out
+            if self.stop_asked():
+                raise lost
             time.sleep(RECONNECT_EVERY)
             afresh = True  # (adb can go on calling a dead connection "already connected")
 
@@ -345,11 +363,14 @@ class AdbDevice:
 
     def _screencap(self) -> np.ndarray:
         if self._raw_screencap:
-            image = decode_raw(self._adb("exec-out", "screencap"))
+            raw = self._adb("exec-out", "screencap")
+            image = decode_raw(raw)
             if image is not None:
+                self._raw_ok = True
                 return image
-            log.info("Raw screenshots not understood; using PNG")
-            self._raw_screencap = False
+            if not self._raw_ok and raw:
+                log.info("Raw screenshots not understood; using PNG")
+                self._raw_screencap = False
         png = self._adb("exec-out", "screencap", "-p")
         image = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
         if image is None:
@@ -456,7 +477,7 @@ class AdbDevice:
                 # A dropped connection (30 Nov: once, in a battle's first wave) is passing: this burst
                 # goes by input tap, the next is written again. Until then every later deploy of the
                 # session went by input tap, three times slower.
-                passing = any(s in str(exc) for s in DROPPED)
+                passing = _is_dropped(exc)
                 log.info("Writing taps to the touchscreen failed (%s); using input tap%s", exc,
                          " for these taps" if passing else "")
                 if not passing:
@@ -503,13 +524,14 @@ class AdbDevice:
         block = tap_events(touch) * touch.event_size
         self.push_bytes(data, TAPS_FILE)
         if not isinstance(pause, (int, float)):
-            # A pause of its own after each tap: the taps written one by one.
-            # Starting dd takes ~50 ms already, so only longer pauses need a sleep.
+            # A pause of its own after each tap: the taps written one by one, chunked to stay under
+            # older adbd's 4 KB shell command limit. Starting dd takes ~50 ms already.
             steps = []
             for i, gap in enumerate(_gaps(pause, len(points))):
                 sleep = f"; sleep {gap - 0.05:.2f}" if gap - 0.05 >= 0.02 else ""
-                steps.append(f"i={i}; {self._write_block(TAPS_FILE, touch.path, block)}{sleep}")
-            self.shell("; ".join(steps))
+                steps.append(f"{self._write_block(TAPS_FILE, touch.path, block, index=str(i))}{sleep}")
+            for start in range(0, len(steps), FAST_TAPS_PER_SHELL):
+                self.shell("; ".join(steps[start:start + FAST_TAPS_PER_SHELL]))
             return
         # Starting dd takes ~50 ms already, so only longer pauses need a sleep.
         sleep = f"sleep {pause - 0.05:.2f}; " if pause - 0.05 >= 0.02 else ""
@@ -543,11 +565,13 @@ class AdbDevice:
             self._recover_frozen(exc)
             raise
 
-    def _write_block(self, source: str, device: str, block: int) -> str:
-        """Shell to copy block number ``$i`` of ``source`` into ``device``,
+    def _write_block(self, source: str, device: str, block: int, index: str = "$i") -> str:
+        """Shell to copy block number ``index`` of ``source`` into ``device``,
         in one write (the input device takes whole events only)."""
         if self._dd:
-            return f"dd if={source} of={device} bs={block} skip=$i count=1 2>/dev/null"
+            return f"dd if={source} of={device} bs={block} skip={index} count=1 2>/dev/null"
+        if index.isdigit():
+            return f"tail -c +{int(index) * block + 1} {source} | head -c {block} > {device}"
         return f"tail -c +$((i*{block}+1)) {source} | head -c {block} > {device}"
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 300) -> None:
@@ -623,11 +647,12 @@ class AdbDevice:
         """The focused app's package, from ``dumpsys window displays`` (falling back to
         full ``dumpsys window`` on older Android builds that omit focus lines there)."""
         if getattr(self, "_displays_focus", True):
-            found = self._parse_focus(self.shell("dumpsys", "window", "displays"))
+            out = self.shell("dumpsys", "window", "displays")
+            found = self._parse_focus(out)
             if found:
                 return found
             fallback = self._parse_focus(self.shell("dumpsys", "window"))
-            if fallback:
+            if fallback and "mCurrentFocus" not in out and "mFocusedApp" not in out:
                 self._displays_focus = False
             return fallback
         return self._parse_focus(self.shell("dumpsys", "window"))
